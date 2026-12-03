@@ -14,7 +14,7 @@ SECS/GEM 多单元（multi-unit）设备模拟器。
 | `secs-simulator-service/` | Java 后端（父 POM + 下表 8 个 Maven 模块）；脚本与工具统一收在 `scripts/`（后端门禁 `check.ps1`、`openapi.yaml` 与契约校验、`packaging/` 打进 Linux 包的启动素材、`tools/host-e2e/` 实机协议探针） |
 | `secs-simulator-ui/` | Web 前端（Vite + React）；门禁与 Playwright 探针统一收在 `scripts/`（`check.ps1`、`e2e/` mock 探针、`e2e-real/` 实机探针） |
 | `secs-simulator-gui/` | Tauri 桌面壳，`assets/`（图标源）与 `scripts/make-icon.py` |
-| `scripts/` | 全仓唯一脚本 `package.ps1`：生成安装包（产物落 `scripts/out/`） |
+| `scripts/` | 打包脚本：`package.ps1`（Windows 入口）与 `package-linux.sh`（Linux 入口），产物落 `scripts/out/` |
 | `docs/` | 文档（分区见 [docs/README.md](docs/README.md)） |
 
 ## 模块
@@ -532,10 +532,37 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1 -Target Linux
 - **Windows 安装程序** `scripts/out/SECS Simulator_<版本>_x64-setup.exe`：打开直接进界面
   （前端内嵌在壳里），默认启动内置的 `secs-sim.exe`（原生镜像，无需 JVM）连本机；
   右上角「连接」可随时切到远程服务端（本机后端自动停止），留空切回本机，选择会记住。
-- **Linux 服务端** `scripts/out/secs-sim-server-<版本>-linux.zip`：部署在设备所在的
+- **Linux 服务端** `scripts/out/secs-sim-server-<版本>-linux.tar.gz`：部署在设备所在的
   Linux 机器，`./start-server.sh` 以 server 模式对外并托管 web，被 Windows 端远程操作。
 - 构建需要 JDK 25（推荐 GraalVM 25，自带 `native-image`）+ Node；安装程序另需 Rust
   工具链（`tauri build` 用）。`-SkipNative` / `-SkipJars` / `-SkipFrontend` 可复用已有产物。
+
+在 Linux / WSL / macOS 上打 Linux 包用同目录的 Bash 版本（CI 的 ubuntu runner 走它）：
+
+```bash
+scripts/package-linux.sh              # 构建 jar 与前端后打包
+scripts/package-linux.sh --skip-jars  # 复用各模块 target/*.jar
+```
+
+两份脚本产出的目录结构、文件名与 README 占位替换必须一致，**改一处要同步另一处**。
+
+### 发版
+
+发版走 GitHub Actions（`.github/workflows/release.yml`），**不要**在本地打完包手传：
+
+```bash
+# 1. 把版本号同步到 16 处（pom / BuildInfo / 两个 package.json / tauri.conf.json / Cargo.toml）
+# 2. 写 docs/reports/release-notes-<版本>.md（Release 正文取自它，缺了流水线直接失败）
+# 3. 提交后打 tag 推送
+git tag v3.5.4 && git push origin v3.5.4
+```
+
+流水线依次做：版本一致性校验（tag 必须与 `pom.xml` 相等）→ 后端双平台测试 + 前端测试
+→ Windows 原生镜像冒烟（READY + `/api/v1/health`）→ 打 Windows NSIS 安装程序与
+Linux 服务端包 → 两个产物挂到同一个 GitHub Release。
+
+重发/补包用 `workflow_dispatch` 并填 tag（不必删 tag 重推）；已有的 Release 会被
+补传资产并覆盖（`--clobber`）。
 
 ## 能力边界
 
@@ -589,6 +616,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1 -Target Linux
 - [ADR 0018 · 内网工具全放行](docs/adr/0018-intranet-open-access.md) — 监听 0.0.0.0、移除 Host/Origin 防护（2026-11-14）
 - [结构收敛验收报告 2026-11-09](docs/reports/refactor-2026-11-09.md)
 - [前端代码与页面功能分析 2026-11-23](docs/reports/frontend-analysis-2026-11-23.md) — 规模/分层/数据流、页面功能清单、17 条问题与四批次改进建议；第八节是实施记录（已全部落地）
+- [3.5.4 发布说明](docs/reports/release-notes-3.5.4.md) — 缺陷修复版：全量评审 P0/P1 落地、后端停启时 Vite 代理刷屏从根上断掉、发版改由 GitHub Actions 产出 Windows 与 Linux 三种包
 - [3.5.3 发布说明](docs/reports/release-notes-3.5.3.md) — 缺陷修复版：全量评审的 P0/P1 全部修复（草稿基线、台账无界增长、发送阻塞心跳、HTTP 语义、跨站写），CI 的 error/warning 注解清零
 - [3.5.2 发布说明](docs/reports/release-notes-3.5.2.md) — 缺陷修复版：值来源校验收口、分段保存与心跳锁一致、P0 专项测试与门禁自证
 - [3.5.1 发布说明](docs/reports/release-notes-3.5.1.md) — 缺陷修复版：并发与一致性加固、S2F15 乐观锁、SSE 载荷校验、E2E/native 门禁补齐

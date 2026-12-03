@@ -1,0 +1,414 @@
+# 发版流水线：打 tag 即出安装包并建 GitHub Release。
+#
+# 触发：推送 v* 形式的 tag（如 v3.5.4、v3.6.0-rc1）。
+# 产出：
+#   - Windows：Tauri NSIS 安装程序（内含桌面壳 + 原生后端 secs-sim.exe）
+#   - Linux  ：服务端 tar.gz（模块 jar + 前端 + start-server.sh，目标机需 JDK 25+）
+# 两个产物都会挂到同一个 GitHub Release 上，Release 正文取自
+# docs/reports/release-notes-<版本>.md。
+#
+# 为什么不用 scripts/package.ps1 一把梭：那份脚本是 Windows 单机入口
+# （PowerShell + Start-Process + 本机 Maven 仓库嗅探），CI 需要的是
+# "两个平台各用自己的 runner 构建自己的产物"。这里只复用它的**约定**
+# （版本单一来源、产物命名、目录结构），不强行套用它的实现。
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  # 重发/补包：tag 已经推上去了但流水线失败，用这个入口重跑，不必删 tag。
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发的版本 tag（如 v3.5.4，必须已存在）'
+        required: true
+        type: string
+
+# 建 Release 需要写 contents；其余步骤只读
+permissions:
+  contents: write
+
+# 同一个 tag 只允许一条发版流水线在跑：重复触发时不产生两个半成品 Release
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # Maven Central 偶发 429：与 ci.yml / native-nightly.yml 同源的重试策略。
+  # 用 MAVEN_OPTS（JVM 属性）而不是命令行 -D：Windows runner 上命令行属性会被截断。
+  MAVEN_OPTS: >-
+    -Daether.connector.http.retryHandler.count=5
+    -Daether.connector.http.retryHandler.interval=2000
+
+jobs:
+  # 版本一致性先跑：版本号散落在 pom / BuildInfo / 两个 package.json /
+  # tauri.conf.json / Cargo.toml，漏同步时安装包文件名、应用版本与服务端 jar
+  # 会悄悄对不上，而那种包"装得上、跑得起来"，只有用户来问才暴露。
+  version:
+    name: 版本校验
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      tag: ${{ steps.read.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # 用 tag 触发时取到的是 tag 指向的提交；dispatch 时先按 branch 检出，
+          # 后面再切到指定 tag。
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: 读取版本并核对 tag
+        id: read
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 手动触发时 github.ref_name 是分支名，tag 只能从 input 取
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          V=$(grep -m1 -oP '(?<=<version>)[^<]+' secs-simulator-service/pom.xml)
+          echo "pom.xml 版本: $V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+          # tag 与代码里的版本必须一致：v3.5.4 的 tag 打出 3.5.3 的包，
+          # 事后只能靠删 Release 重发来收拾。
+          REF="${TAG#v}"
+          if [ "$REF" != "$V" ]; then
+            echo "::error::tag=$TAG 与 pom.xml 版本 $V 不一致（tag 应为 v$V）"
+            exit 1
+          fi
+
+          fail=0
+          check() {
+            if [ "$2" != "$V" ]; then
+              echo "::error file=$1::版本不一致，期望 $V，实际 $2"
+              fail=1
+            fi
+          }
+          for pom in secs-simulator-service/secs-*/pom.xml; do
+            check "$pom" "$(grep -m1 -oP '(?<=<version>)[^<]+' "$pom")"
+          done
+          check secs-simulator-service/secs-runtime/src/main/java/com/shimizukenta/secssim/runtime/BuildInfo.java \
+            "$(grep -oP '(?<=VERSION = ")[^"]+' secs-simulator-service/secs-runtime/src/main/java/com/shimizukenta/secssim/runtime/BuildInfo.java)"
+          for pkg in secs-simulator-ui/package.json secs-simulator-gui/package.json secs-simulator-gui/src-tauri/tauri.conf.json; do
+            check "$pkg" "$(grep -m1 -oP '(?<="version": ")[^"]+' "$pkg")"
+          done
+          check secs-simulator-gui/src-tauri/Cargo.toml \
+            "$(grep -m1 -oP '(?<=^version = ")[^"]+' secs-simulator-gui/src-tauri/Cargo.toml)"
+          [ "$fail" -eq 0 ] && echo "版本号一致：$V"
+          exit "$fail"
+
+      - name: 发版说明存在
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES="docs/reports/release-notes-${{ steps.read.outputs.version }}.md"
+          if [ ! -f "$NOTES" ]; then
+            echo "::error::缺少发版说明 $NOTES（Release 正文用它，没有就发不出去）"
+            exit 1
+          fi
+          echo "发版说明: $NOTES"
+
+  # 测试门禁：发版不能绕过 CI。CI 是 push 触发的，tag 指向的提交
+  # 未必跑过（或跑的是更早的一次）；这里在打包前把后端+前端测试再跑一遍。
+  test-backend:
+    name: 后端测试（${{ matrix.os }}）
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: secs-simulator-service
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - run: mvn -B -ntp test
+
+  test-frontend:
+    name: 前端测试
+    needs: version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: secs-simulator-ui
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: secs-simulator-ui/package-lock.json
+      - run: npm ci --no-fund --no-audit
+      - run: npx tsc --noEmit
+      - name: check-ui-words.ps1（界面文案）
+        shell: pwsh
+        run: ./scripts/check-ui-words.ps1
+      - run: npm test
+
+  # ---------------------------------------------------------------- Windows
+  # 桌面壳 + 原生后端 → NSIS 安装程序。
+  #
+  # 为什么用 GraalVM 而不是 Temurin：原生镜像（native-image）是安装包里的
+  # 本机后端，Temurin 不带这个工具。JDK 25 与 pom 的 maven.compiler.release=25 对齐。
+  windows:
+    name: Windows 安装程序
+    needs: [version, test-backend, test-frontend]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: secs-simulator-ui/package-lock.json
+
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: 'graalvm'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: maven
+
+      - name: 前端产物
+        working-directory: secs-simulator-ui
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+
+      - name: 原生后端（secs-sim.exe）
+        working-directory: secs-simulator-service
+        run: mvn -B -ntp -Pnative -pl secs-cli -am -DskipTests package
+
+      # 冒烟放在组装之前：native-image 一旦漏了 classpath 资源（seed/*.json），
+      # exe 会在播种内置模板那一步直接退出，桌面壳拿不到后端地址、界面只剩
+      # 「后端不可达」，而安装包看上去完全正常。坏 exe 在这里就拦住。
+      - name: 原生后端冒烟（READY + /api/v1/health）
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'secs-simulator-service/secs-cli/target/secs-sim.exe'
+          if (-not (Test-Path $exe)) { throw "缺少原生镜像: $exe" }
+          $work = Join-Path ([System.IO.Path]::GetTempPath()) ('secs-smoke-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $out = Join-Path $work 'stdout.txt'
+          $err = Join-Path $work 'stderr.txt'
+          $proc = Start-Process -FilePath $exe `
+            -ArgumentList @('--mode=integrated', '--port=0', "--work-dir=$work") `
+            -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -WindowStyle Hidden
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            $ready = $null
+            while ((Get-Date) -lt $deadline) {
+              if ($proc.HasExited) { break }
+              $text = '' + (Get-Content $out -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)
+              $ready = [regex]::Match($text, 'READY[^\r\n]*http=(\d+)')
+              if ($ready.Success) { break }
+              Start-Sleep -Milliseconds 300
+            }
+            if ($null -eq $ready -or -not $ready.Success) {
+              $detail = if (Test-Path $err) { (Get-Content $err -Tail 25 -Encoding UTF8) -join "`n" } else { '' }
+              throw "原生后端冒烟失败：90 秒内没有 READY`n$detail"
+            }
+            $port = $ready.Groups[1].Value
+            $health = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri "http://127.0.0.1:$port/api/v1/health"
+            if ($health.Content -notmatch '"ok"\s*:\s*true') {
+              throw "原生后端冒烟失败：/api/v1/health 没回 ok=true（$($health.Content)）"
+            }
+            Write-Host 'native smoke OK（READY + /api/v1/health）'
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: 填充 Tauri resources
+        run: |
+          $resources = Join-Path $env:GITHUB_WORKSPACE 'secs-simulator-gui/src-tauri/resources'
+          if (Test-Path $resources) { Remove-Item $resources -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $resources | Out-Null
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'secs-simulator-service/secs-cli/target/secs-sim.exe') `
+            (Join-Path $resources 'secs-sim.exe')
+
+          # sqlite-jdbc 平台本地库作为外部文件随包（3.0 M0 / ADR 0017）：
+          # exe 镜像内仍带一份用于自释放；这份放在旁边，排障时可直接替换验证。
+          $pom = [xml](Get-Content (Join-Path $env:GITHUB_WORKSPACE 'secs-simulator-service/pom.xml') -Raw)
+          $sqliteVersion = ($pom.project.dependencyManagement.dependencies.dependency |
+            Where-Object { $_.artifactId -eq 'sqlite-jdbc' }).version
+          if (-not $sqliteVersion) { throw 'pom.xml 里找不到 sqlite-jdbc 的版本号' }
+          $jar = Join-Path $env:USERPROFILE ".m2/repository/org/xerial/sqlite-jdbc/$sqliteVersion/sqlite-jdbc-$sqliteVersion.jar"
+          if (-not (Test-Path $jar)) { throw "缺少 sqlite-jdbc-$sqliteVersion.jar（先 mvn package 拉取依赖）" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($jar)
+          try {
+            $entry = $zip.Entries | Where-Object { $_.FullName -eq 'org/sqlite/native/Windows/x86_64/sqlitejdbc.dll' }
+            if ($null -eq $entry) { throw "sqlite-jdbc jar 里没有 Windows 本地库（版本 $sqliteVersion）" }
+            New-Item -ItemType Directory -Force -Path (Join-Path $resources 'native') | Out-Null
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile(
+              $entry, (Join-Path $resources 'native/sqlitejdbc.dll'), $true)
+          } finally { $zip.Dispose() }
+
+      - name: tauri build（NSIS）
+        working-directory: secs-simulator-gui
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+
+      - name: 收集安装包
+        shell: pwsh
+        run: |
+          $version = '${{ needs.version.outputs.version }}'
+          $nsis = Join-Path $env:GITHUB_WORKSPACE 'secs-simulator-gui/src-tauri/target/release/bundle/nsis'
+          $installer = Get-ChildItem $nsis -Filter '*-setup.exe' -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $installer) { throw "NSIS 安装程序未找到: $nsis" }
+          # 文件名由 Tauri 用 tauri.conf.json 的 version 拼出来；对不上说明版本又漂了
+          if ($installer.Name -notlike "*_${version}_*-setup.exe") {
+            throw "安装包文件名里没有版本 ${version}: $($installer.Name)"
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $installer.FullName (Join-Path $env:GITHUB_WORKSPACE "dist/$($installer.Name)")
+          Write-Host ("installer: {0} ({1:N1} MB)" -f $installer.Name, ($installer.Length / 1MB))
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-windows
+          path: dist/*-setup.exe
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------ Linux
+  # 两种形态都出，因为"能不能跑"取决于目标机有没有 JDK：
+  #   - JVM 包（模块 jar + start-server.sh）：包小，目标机需 JDK 25+
+  #   - 原生包（secs-sim 可执行文件）      ：自包含，目标机**不需要 JDK**，包大
+  #
+  # 原生包用 GraalVM：native-image 是它的工具链，Temurin 不带。
+  # 原生镜像跑在 ubuntu-latest（x64）上，产物架构就是 x64——包名里带架构，
+  # 免得 arm64 机器下错包只看到 "cannot execute binary file"。
+  linux:
+    name: Linux 包（JVM + 原生）
+    needs: [version, test-backend, test-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: secs-simulator-ui/package-lock.json
+
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: 'graalvm'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: maven
+
+      - name: 前端产物
+        working-directory: secs-simulator-ui
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+
+      - name: JVM 包（目标机需 JDK 25+）
+        # 用脚本而不是把命令内联进 YAML：本地（WSL/Linux 机器）能用同一条命令
+        # 复现 CI 的产物，出问题时不必靠 push 试探。
+        run: |
+          chmod +x scripts/package-linux.sh
+          scripts/package-linux.sh
+
+      - name: 原生镜像（secs-sim）
+        working-directory: secs-simulator-service
+        run: mvn -B -ntp -Pnative -pl secs-cli -am -DskipTests package
+
+      # 原生镜像跑一遍再打包：漏了 classpath 资源（seed/*.json）的 exe
+      # 会在播种内置模板那一步直接退出，包看上去完全正常。
+      - name: 原生镜像冒烟（READY + /api/v1/health）
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=secs-simulator-service/secs-cli/target/secs-sim
+          [ -f "$exe" ] || { echo "缺少原生镜像: $exe" >&2; exit 1; }
+          work="$(mktemp -d)"
+          "$exe" --mode=integrated --port=0 --work-dir="$work" >"$work/out.txt" 2>&1 &
+          pid=$!
+          trap 'kill $pid 2>/dev/null || true; rm -rf "$work"' EXIT
+          for _ in $(seq 1 300); do
+            if grep -qE 'READY.*http=[0-9]+' "$work/out.txt" 2>/dev/null; then break; fi
+            kill -0 $pid 2>/dev/null || { echo '原生镜像启动即退出：'; tail -30 "$work/out.txt"; exit 1; }
+            sleep 0.3
+          done
+          port="$(grep -oE 'http=[0-9]+' "$work/out.txt" | head -1 | cut -d= -f2)"
+          [ -n "$port" ] || { echo '90 秒内没有 READY'; tail -30 "$work/out.txt"; exit 1; }
+          curl -fsS --max-time 10 "http://127.0.0.1:$port/api/v1/health" | grep -q '"ok"'
+          echo "native smoke OK（READY + /api/v1/health）"
+
+      - name: 原生包（目标机无需 JDK）
+        run: |
+          chmod +x scripts/package-linux-native.sh
+          scripts/package-linux-native.sh
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-linux
+          # 两个包都挂 Release：用户按目标机有没有 JDK 自行选择
+          path: scripts/out/secs-sim*-linux*.tar.gz
+          if-no-files-found: error
+
+  # --------------------------------------------------------------- Release
+  publish:
+    name: 发布 Release
+    needs: [version, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      # 两个平台各自的 artifact 合并到同一个目录，再一次性挂到 Release
+      - uses: actions/download-artifact@v6
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 列出待发布文件
+        run: ls -la dist
+
+      - name: 创建/更新 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          NOTES="docs/reports/release-notes-${VERSION}.md"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            # --verify-tag：tag 必须已经存在（发版由推 tag 触发，流水线不替人建 tag）
+            gh release create "$TAG" \
+              --title "SECS Simulator $VERSION" \
+              --notes-file "$NOTES" \
+              --verify-tag
+          else
+            echo "Release $TAG 已存在，改为补传/覆盖资产"
+            gh release edit "$TAG" --notes-file "$NOTES"
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | "  \(.name)  \(.size) B")'

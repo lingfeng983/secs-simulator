@@ -93,9 +93,25 @@ export function useToasts(): Notifier {
     };
   }, []);
 
+  /* 最新列表的镜像：下面的通知对象靠它给出 toasts，自己不再随列表变化。 */
+  const toastsRef = useRef(toasts);
+  toastsRef.current = toasts;
+
+  /**
+   * <p><b>这个对象必须保持引用稳定</b>，只有 toasts 通过 getter 取最新值。</p>
+   *
+   * <p>以前它是 `useMemo(..., [toasts, ...])`：每弹一条提示就换一个新对象。
+   * 而调用方普遍把 notifier 写进 effect 的依赖数组（如模板清单的加载
+   * `useEffect(..., [client, notifier])`），于是"请求失败 → 弹错误提示 →
+   * notifier 换引用 → effect 重跑 → 再请求"成了一个自激循环：后端没启动时
+   * 一秒内能打出上百条代理错误，终端直接刷屏。提示列表本身通过 App 的
+   * 重渲染照常更新，不需要靠换引用来通知。</p>
+   */
   return useMemo<Notifier>(
     () => ({
-      toasts,
+      get toasts() {
+        return toastsRef.current;
+      },
       notify,
       success: (title, detail) => notify('success', title, detail),
       error: (title, detail) => notify('error', title, detail),
@@ -104,6 +120,6 @@ export function useToasts(): Notifier {
       dismiss,
       dismissAll,
     }),
-    [toasts, notify, dismiss, dismissAll],
+    [notify, dismiss, dismissAll],
   );
 }

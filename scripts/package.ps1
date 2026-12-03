@@ -422,13 +422,31 @@ function Invoke-LinuxPackage {
         Write-Warning 'PATH 里没有 bash，跳过 start-server.sh 语法自检（本次未改该脚本可忽略）'
     }
 
-    $zip = Join-Path $outDir "secs-sim-server-$version-linux.zip"
-    if (Test-Path $zip) { Remove-Item $zip -Force }
-    Compress-Archive -Path $stage -DestinationPath $zip
+    # 归档名与 scripts/package-linux.sh 保持一致（同一种包，两个平台各能产出）。
+    # tar.gz 而不是 zip：Linux 目标机上 tar 一定存在、unzip 未必，且 tar 能保留
+    # start-server.sh 的可执行位（zip 需要额外处理权限）。
+    # 必须先切到 outDir 再用相对名：PATH 里的 tar 若是 Git Bash 的 GNU tar，
+    # 它会把 "E:\..." 当成 host:path（Cannot connect to E: resolve failed）。
+    $archive = "secs-sim-server-$version-linux.tar.gz"
+    $tarball = Join-Path $outDir $archive
+    if (Test-Path $tarball) { Remove-Item $tarball -Force }
+    Push-Location $outDir
+    try {
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & tar -czf $archive "secs-sim-server-$version-linux" 2>&1 | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) { throw "tar 打包失败 (exit $LASTEXITCODE)" }
+        } finally {
+            $ErrorActionPreference = $prevPref
+        }
+    } finally {
+        Pop-Location
+    }
 
     Write-Host ''
     Write-Host ("package : {0}" -f $stage)
-    Write-Host ("zip     : {0} ({1:N1} MB)" -f $zip, ((Get-Item $zip).Length / 1MB))
+    Write-Host ("tarball : {0} ({1:N1} MB)" -f $tarball, ((Get-Item $tarball).Length / 1MB))
     Get-ChildItem $stage -Recurse -File |
         ForEach-Object { Write-Host ("  {0,-42} {1,8:N0} B" -f $_.FullName.Substring($stage.Length + 1), $_.Length) }
 }

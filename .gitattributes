@@ -1,0 +1,10 @@
+# 行尾统一：shell 脚本必须保持 LF。
+#
+# 仓库在 Windows 上开发（core.autocrlf=true 很常见），检出时 .sh 会被换成 CRLF。
+# 而 Linux 服务端包（scripts/package-linux.sh / scripts/package.ps1 -Target Linux）
+# 是把工作区里的 start-server.sh 原样塞进 tar.gz / zip 的：一旦带 CRLF，目标机执行
+# ./start-server.sh 会报 "bad interpreter: /usr/bin/env: no such file or directory"，
+# 而这种包在 Windows 上"打得出来"，CI 也看不出来。
+#
+# 只钉 *.sh，不加 * text=auto：后者会让整仓重新归一化，不值得为一个已知问题付这个代价。
+*.sh text eol=lf
