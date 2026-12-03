@@ -26,7 +26,9 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
   const [stormCount, setStormCount] = useState('100');
   const [stormInterval, setStormInterval] = useState('0');
   const [stormRunning, setStormRunning] = useState(false);
-  /* 卸载时中止风暴轮询，避免组件卸载后继续打后端、弹提示 */
+  /* 卸载时中止风暴轮询，避免组件卸载后继续打后端、弹提示。
+     本面板只有"报警风暴"一个操作，所以一份 controller 就够：
+     发送面板那两轮压测才需要各持一份（起一个会把另一个静默掐掉）。 */
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -94,7 +96,7 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
       /* 409 = 后端互斥保护：同一设备已有一轮压测/风暴在跑，不是失败。
          译成可操作的提示，而不是抛 "409 Conflict" 这种资源加载错误。 */
       if ((error as Error).name === 'AbortError') {
-        /* 卸载/取消：静默退出 */
+        /* 只有卸载会走到这里（面板没有"取消"按钮），静默退出即可 */
       } else if (error instanceof ApiError && error.status === 409) {
         notifier.info('已有压测正在进行', '请等当前这一轮结束后再点「报警风暴」');
       } else {

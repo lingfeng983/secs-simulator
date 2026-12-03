@@ -181,7 +181,9 @@ test('运行区·事件计划：离线禁用启动（§2.2 门控），上线后
   await expect(page.locator('#panel-events')).not.toContainText('事件周期预览');
 
   /* 上线后可启动：周期计划启动即触发一次（D2），状态徽标直接进「运行中」 */
-  line2.controlState = 'ONLINE';
+  if (line2 !== undefined) {
+    line2.controlState = 'ONLINE';
+  }
   await page.reload();
   const rowAfter = page.locator('#panel-events tbody tr', { hasText: 'beat' }).first();
   await rowAfter.getByRole('button', { name: '启动' }).click();

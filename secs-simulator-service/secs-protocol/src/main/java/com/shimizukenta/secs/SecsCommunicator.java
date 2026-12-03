@@ -113,6 +113,24 @@ public interface SecsCommunicator extends Closeable {
 	public void openAndWaitUntilCommunicating() throws IOException, InterruptedException;
 	
 	/**
+	 * Open and wait until communicating, bounded by a timeout.
+	 * 
+	 * <p>
+	 * The no-arg version waits forever. A caller that must not block forever
+	 * (the host simulator connecting to an unreachable device) needs a bounded
+	 * variant: a thread blocked in the unbounded wait is never released, so
+	 * every retry leaks one more thread.
+	 * </p>
+	 * 
+	 * @param timeoutMs timeout in milliseconds
+	 * @throws IOException if the communicator could not be opened
+	 * @throws SecsCommunicateTimeoutException if the timeout elapsed first
+	 * @throws InterruptedException if interrupted while waiting
+	 */
+	public void openAndWaitUntilCommunicating(long timeoutMs)
+			throws IOException, InterruptedException;
+		
+	/**
 	 * Send Primary-(Header-only)-Message and receive Reply-Message.
 	 * 
 	 * <p>

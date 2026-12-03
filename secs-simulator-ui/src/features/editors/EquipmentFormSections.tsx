@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NumberField, TextField } from '../../shared/ui/CommitFields';
-import { HintTitle } from '../../shared/ui/FieldLabel';
+import { HintTitle, useFieldIds } from '../../shared/ui/FieldLabel';
 import { ConfigItemModal } from './ConfigItemModal';
 import { SessionField } from './ConfigFormParts';
 import {
@@ -29,6 +29,9 @@ export function EquipmentForm({ root, edit, onPreviewSvid, onMutated, onSave, bu
   const equipment = isJsonObject(root.equipment) ? root.equipment : null;
   /* 「新增单元」弹窗：undefined = 关闭；null = 新建。 */
   const [addingUnit, setAddingUnit] = useState<boolean | undefined>(undefined);
+  /* 两个小节标题各自一组 id：标题名只取标题文字，说明挂 aria-describedby。 */
+  const globalHintIds = useFieldIds();
+  const unitHintIds = useFieldIds();
 
   if (equipment === null) {
     return (
@@ -64,8 +67,15 @@ export function EquipmentForm({ root, edit, onPreviewSvid, onMutated, onSave, bu
   return (
     <div className="cfg-section">
       <div className="template-head">
-        <h3>
-          <HintTitle text="这里只管号段规划、事件发送口径与单元标识。变量、设备常量、事件与报告分别到「变量配置」「设备常量」「事件与报告」页维护。">
+        <h3
+          aria-labelledby={globalHintIds.labelId}
+          aria-describedby={globalHintIds.helpId}
+        >
+          <HintTitle
+            text="这里只管号段规划、事件发送口径与单元标识。变量、设备常量、事件与报告分别到「变量配置」「设备常量」「事件与报告」页维护。"
+            labelId={globalHintIds.labelId}
+            helpId={globalHintIds.helpId}
+          >
             设备全局
           </HintTitle>
         </h3>
@@ -88,8 +98,15 @@ export function EquipmentForm({ root, edit, onPreviewSvid, onMutated, onSave, bu
       <EventThrottleForm root={root} edit={edit} />
 
       <div className="template-head" style={{ marginTop: '1.25rem' }}>
-        <h3>
-          <HintTitle text="单元只保留标识信息（unitId / 名称 / 是否自动注入 UNIT_ID）；单元里的变量、报告、事件到「变量配置」「事件与报告」页维护，避免同一份数据在几个地方填。">
+        <h3
+          aria-labelledby={unitHintIds.labelId}
+          aria-describedby={unitHintIds.helpId}
+        >
+          <HintTitle
+            text="单元只保留标识信息（unitId / 名称 / 是否自动注入 UNIT_ID）；单元里的变量、报告、事件到「变量配置」「事件与报告」页维护，避免同一份数据在几个地方填。"
+            labelId={unitHintIds.labelId}
+            helpId={unitHintIds.helpId}
+          >
             单元
           </HintTitle>
         </h3>

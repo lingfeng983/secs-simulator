@@ -3,7 +3,7 @@ import type { PanelBaseProps } from '../panels/types';
 import { Panel } from '../../shared/ui/Panel';
 import { DataTable, type Column } from '../../shared/ui/DataTable';
 import { Modal } from '../../shared/ui/Modal';
-import { HintTitle } from '../../shared/ui/FieldLabel';
+import { HintTitle, useFieldIds } from '../../shared/ui/FieldLabel';
 import { ConfirmModal } from '../../shared/ui/ConfirmModal';
 import { TextField } from '../../shared/ui/CommitFields';
 import { tokenizeJson } from '../../shared/lib/jsonHighlight';
@@ -174,6 +174,9 @@ export function SvidTemplatePage({ backend, notifier }: PanelBaseProps): JSX.Ele
       </Panel>
 
       <ParamTemplateForm
+        /* 换一条模板就重挂表单：字段状态跟着重置，
+           不用在渲染里比对再 setState（渲染阶段的副作用）。 */
+        key={editing !== null ? `edit:${editing.id}` : copying !== null ? `copy:${copying.id}` : 'new'}
         open={createOpen || editing !== null || copying !== null}
         editing={editing}
         copying={copying}
@@ -244,6 +247,9 @@ function ParamTemplatePreview({
   const [playing, setPlaying] = useState(false);
   const [cursorMs, setCursorMs] = useState<number | null>(null);
   const [hoverSample, setHoverSample] = useState<SimSample | null>(null);
+  /* 折叠标题与悬浮说明各一个 id：summary 的名字只取标题文字，
+     说明挂 aria-describedby，不会混进折叠标题的名字里。 */
+  const hintIds = useFieldIds();
 
   const source = entry === null ? undefined : templateSourceOf(entry);
   const simulation = useMemo(
@@ -369,8 +375,15 @@ function ParamTemplatePreview({
           {simulation.warning !== '' && <p className="inline-note danger">模拟提示：{simulation.warning}</p>}
 
           <details className="param-preview-details">
-            <summary>
-              <HintTitle text="设备里从模板库选中一条时复制的是这份内容的深拷贝；之后修改库不影响已配置的设备。">
+            <summary
+              aria-labelledby={hintIds.labelId}
+              aria-describedby={hintIds.helpId}
+            >
+              <HintTitle
+                text="设备里从模板库选中一条时复制的是这份内容的深拷贝；之后修改库不影响已配置的设备。"
+                labelId={hintIds.labelId}
+                helpId={hintIds.helpId}
+              >
                 模板信息与定义原文（只读）
               </HintTitle>
             </summary>
@@ -420,17 +433,13 @@ function ParamTemplateForm({
   onSubmit: (request: { id?: string; name: string; description?: string; body: string }) => Promise<void>;
 }): JSX.Element | null {
   const source = editing ?? copying;
-  const key = editing !== null ? `edit:${editing.id}` : copying !== null ? `copy:${copying.id}` : 'new';
-  const [name, setName] = useState(source?.name ?? '');
+  /* 表单状态在挂载时按当前条目初始化。切换条目（编辑 A → 编辑 B）时
+     由调用方的 key 让整个表单重挂——以前是在渲染里比对 key 再 setState，
+     那是渲染阶段的副作用：同一轮渲染里既有旧值又有新值，
+     React 要多跑一遍才能收敛，StrictMode 下还会警告。 */
+  const [name, setName] = useState(() => (copying !== null ? `${copying.name} 副本` : source?.name ?? ''));
   const [description, setDescription] = useState(source?.description ?? '');
   const [wrapper, setWrapper] = useState(() => bodyToWrapper(source?.body));
-  const [lastKey, setLastKey] = useState(key);
-  if (key !== lastKey) {
-    setLastKey(key);
-    setName(copying !== null ? `${copying.name} 副本` : source?.name ?? '');
-    setDescription(source?.description ?? '');
-    setWrapper(bodyToWrapper(source?.body));
-  }
 
   const parsed = useMemo(() => parseConfigDocument(wrapper), [wrapper]);
   const root = parsed.ok ? parsed.config.root : null;

@@ -2,7 +2,7 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { ParamTemplate } from '../../api/paramTemplates';
 import { SourceEditor } from './SourceEditor';
 import { NumberField, TextField } from '../../shared/ui/CommitFields';
-import { HintTitle } from '../../shared/ui/FieldLabel';
+import { HintTitle, useFieldIds } from '../../shared/ui/FieldLabel';
 import {
   booleanField,
   collectCeids,
@@ -45,6 +45,9 @@ interface ConfigFormEditorProps {
 export function ConfigFormEditor({ text, onChange, onPreviewSvid }: ConfigFormEditorProps): JSX.Element {
   const [error, setError] = useState('');
   const parsed = useMemo(() => parseConfigDocument(text), [text]);
+  /* 小节标题 + 悬浮说明各一个 id：标题的名字只取标题文字，
+     说明挂在标题的 aria-describedby 上，不会混进标题名里。 */
+  const hintIds = useFieldIds();
 
   const edit: Edit = (mutate) => {
     const result = editDocument(text, mutate);
@@ -73,8 +76,15 @@ export function ConfigFormEditor({ text, onChange, onPreviewSvid }: ConfigFormEd
   return (
     <div className="cfg-editor">
       <div className="template-head">
-        <h3>
-          <HintTitle text="表单修改的是原文解析后的结构；保存前仍要「校验」。未知键会保留，但整份文件的缩进会统一成 2 空格。每个变量的值定义就在它自己的卡片里。">
+        <h3
+          aria-labelledby={hintIds.labelId}
+          aria-describedby={hintIds.helpId}
+        >
+          <HintTitle
+            text="表单修改的是原文解析后的结构；保存前仍要「校验」。未知键会保留，但整份文件的缩进会统一成 2 空格。每个变量的值定义就在它自己的卡片里。"
+            labelId={hintIds.labelId}
+            helpId={hintIds.helpId}
+          >
             配置（结构化编辑）
           </HintTitle>
         </h3>

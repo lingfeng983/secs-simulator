@@ -35,6 +35,8 @@ export function HostListPage({
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
+  /** 批量操作里逐台的失败原因：一次列全，别只留最后一条。 */
+  const [failures, setFailures] = useState<readonly string[]>([]);
   const [regionFilter, setRegionFilter] = useState('');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   /** 待确认的删除目标：删主机不可撤销，一律先问一次。 */
@@ -100,6 +102,8 @@ export function HostListPage({
     setBusy(true);
     let done = 0;
     let failed = 0;
+    /* 逐台记下失败原因：只留最后一条的话，批量失败 5 台时用户只看得见 1 台的原因 */
+    const failures: string[] = [];
     try {
       for (let index = 0; index < targets.length; index += 1) {
         setProgress(`${label} ${index + 1}/${targets.length}`);
@@ -108,13 +112,16 @@ export function HostListPage({
           done += 1;
         } catch (e) {
           failed += 1;
-          setError((e as Error).message);
+          const host = targets[index];
+          const who = host.name.trim() === '' ? host.id : host.name;
+          failures.push(`${who}：${(e as Error).message}`);
         }
       }
+      setFailures(failures);
       if (done === 0) {
-        notifier.warn(`没有一台主机${label}成功`, failed > 0 ? `${failed} 台失败，见上方提示` : '');
+        notifier.warn(`没有一台主机${label}成功`, failed > 0 ? `${failed} 台失败，原因见下方列表` : '');
       } else {
-        notifier.success(`已${label} ${done} 台主机`, failed > 0 ? `${failed} 台失败` : '');
+        notifier.success(`已${label} ${done} 台主机`, failed > 0 ? `${failed} 台失败，原因见下方列表` : '');
       }
       setSelected(new Set());
     } finally {
@@ -279,6 +286,13 @@ export function HostListPage({
       {/* 标题行与顶部统计卡都已删除：一页只剩"一行操作 + 一张表" */}
       <Panel id="panel-hosts-v2" title="主机清单" headless>
         {error !== '' && <p className="inline-note danger">{error}</p>}
+        {failures.length > 0 && (
+          <ul className="problems">
+            {failures.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        )}
         <DataTable
           tableKey="hosts-v2"
           columns={columns}

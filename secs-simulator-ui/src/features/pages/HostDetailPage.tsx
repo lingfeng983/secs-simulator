@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { useVisibilityInterval } from '../../state/useVisibilityInterval';
+import { useState } from 'react';
 import type { PanelBaseProps } from '../panels/types';
 import {
   HOST_CONFIG_PAGES,
@@ -12,7 +11,7 @@ import {
   type HostZone,
 } from '../../app/router';
 import { type HostsV2State } from '../../state/useHostsV2';
-import { EndpointTag, SubTabs, ZoneSwitch } from '../../shared/ui/zone';
+import { EndpointTag, SubTabs, ZoneSwitch, subTabId } from '../../shared/ui/zone';
 import { Panel } from '../../shared/ui/Panel';
 import { hostOfTarget } from '../../shared/lib/format';
 import { HostDetailPanels } from '../panels/hostsim/HostDetailPanels';
@@ -39,11 +38,9 @@ export function HostDetailPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  /* 详情页 2 秒轮询：相位/版本/计数都是活数据。
-     N6：useVisibilityInterval——回调走 ref，不因 hosts 每次 render 重建而重启定时器；
-     后台标签页跳过，回页立即补拉一次。 */
-  const refreshHosts = hosts.refresh;
-  useVisibilityInterval(() => void refreshHosts(), 2_000);
+  /* 主机清单的轮询由 App 统一驱动（App 持有 hosts，见 App.tsx）：
+     详情页以前自己每 2 秒拉一次，同一份数据被两个地方同时刷。
+     相位变化走 SSE 就地更新（applyPhase），详情页拿到的就是新的。 */
 
   if (host === null) {
     return (
@@ -79,6 +76,9 @@ export function HostDetailPage({
   const pages = zone === 'config'
     ? HOST_CONFIG_PAGES.map((id) => ({ id, label: HOST_CONFIG_PAGE_LABELS[id], note: HOST_CONFIG_PAGE_NOTES[id] }))
     : HOST_RUNTIME_PAGES.map((id) => ({ id, label: HOST_RUNTIME_PAGE_LABELS[id], note: HOST_RUNTIME_PAGE_NOTES[id] }));
+  /* 内容面板的 id：区切换与子页签都用 aria-controls 指到它，
+     面板自己用 aria-labelledby 指回当前子页签（ARIA 的 tabs 模式）。 */
+  const panelId = `host-panel-${hostId.replace(/[^A-Za-z0-9_-]/g, '_')}`;
 
   return (
     <div className="panel-stack host-page" role="region" aria-label={`主机 ${host.name}`} data-host={host.id}>
@@ -88,6 +88,7 @@ export function HostDetailPage({
         <ZoneSwitch
           zone={zone}
           onChange={(next) => goTo?.(`host-zone:${hostId}:${next}`)}
+          panelId={panelId}
           configNote="▣ 修改后点「使设置生效」，按最新设置重连。"
           runtimeNote="◉ 这里的操作只对本次连接有效；收发只作用于本主机。"
         />
@@ -119,17 +120,25 @@ export function HostDetailPage({
         pages={pages}
         active={page}
         onSelect={(next) => goTo?.(`host-page:${hostId}:${zone}:${next}`)}
+        panelId={panelId}
       />
 
-      <HostDetailBody
-        hostId={hostId}
-        zone={zone}
-        page={page}
-        hosts={hosts}
-        goTo={goTo}
-        client={backend.client}
-        messages={messages}
-      />
+      <div
+        className="tab-page"
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={subTabId(panelId, page)}
+      >
+        <HostDetailBody
+          hostId={hostId}
+          zone={zone}
+          page={page}
+          hosts={hosts}
+          goTo={goTo}
+          client={backend.client}
+          messages={messages}
+        />
+      </div>
     </div>
   );
 }

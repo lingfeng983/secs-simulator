@@ -69,12 +69,13 @@ function makeHandlers(): EventStreamHandlers & {
   texts: string[];
   states: string[];
   reconnected: number;
+  dropped: number;
 } {
   const flushed: WireMessage[][] = [];
   const notices: NoticeWire[] = [];
   const texts: string[] = [];
   const states: string[] = [];
-  const counters = { reconnected: 0 };
+  const counters = { reconnected: 0, dropped: 0 };
   return {
     flushed,
     notices,
@@ -83,6 +84,9 @@ function makeHandlers(): EventStreamHandlers & {
     get reconnected() {
       return counters.reconnected;
     },
+    get dropped() {
+      return counters.dropped;
+    },
     onFlush: (messages) => flushed.push(messages),
     onNotice: (text) => texts.push(text),
     onState: (state) => states.push(state),
@@ -90,12 +94,16 @@ function makeHandlers(): EventStreamHandlers & {
     onReconnected: () => {
       counters.reconnected += 1;
     },
+    onDropped: (count) => {
+      counters.dropped = count;
+    },
   } as EventStreamHandlers & {
     flushed: WireMessage[][];
     notices: NoticeWire[];
     texts: string[];
     states: string[];
     reconnected: number;
+    dropped: number;
   };
 }
 
@@ -245,6 +253,37 @@ describe('useEventStream · 报文与暂停', () => {
     expect(batch).toHaveLength(5000);
     expect(batch[0].seq).toBe(1000);
     expect(batch[batch.length - 1].seq).toBe(5999);
+    hook.unmount();
+  });
+
+  it('暂停期间丢掉的报文要报出来：用户知道列表缺了一段', async () => {
+    const { client } = fakeClient(['t1']);
+    const handlers = makeHandlers();
+    let paused = true;
+    const hook = renderHook(() => useEventStream(client, paused, handlers));
+    await flush();
+
+    for (let index = 0; index < 6000; index += 1) {
+      FakeEventSource.instances[0].emit('message', JSON.stringify({ seq: index }));
+    }
+
+    /* 丢了 1000 条：条数要能说出来，提示里也要提一句 */
+    expect(handlers.dropped).toBe(1000);
+    expect(handlers.texts.some((text) => text.includes('丢弃'))).toBe(true);
+    hook.unmount();
+  });
+
+  it('没丢报文时不报（提示位不被无意义的提醒占着）', async () => {
+    const { client } = fakeClient(['t1']);
+    const handlers = makeHandlers();
+    let paused = true;
+    const hook = renderHook(() => useEventStream(client, paused, handlers));
+    await flush();
+
+    FakeEventSource.instances[0].emit('message', JSON.stringify({ seq: 1 }));
+
+    expect(handlers.dropped).toBe(0);
+    expect(handlers.texts.some((text) => text.includes('丢弃'))).toBe(false);
     hook.unmount();
   });
 });

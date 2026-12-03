@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { FieldLabel } from '../../shared/ui/FieldLabel';
+import { FieldRow } from '../../shared/ui/FieldLabel';
 import { numberField, type JsonObject } from './templateConfig';
 
 export type Edit = (mutate: (root: JsonObject) => void) => void;
@@ -9,6 +9,10 @@ export type Edit = (mutate: (root: JsonObject) => void) => void;
  *
  * <p>原来在 ConfigFormEditor 里，2026-11-20 下沉到这里：EquipmentFormSections
  * 的弹窗也要用，放在那边会跟 ConfigFormEditor 形成模块循环。</p>
+ *
+ * <p>无障碍关联交给 {@link FieldRow}：标题用 aria-labelledby、控件用
+ * aria-describedby 指向说明气泡——控件的名字里不会混进说明文字，
+ * 说明也不再只有鼠标悬浮才看得到。</p>
  */
 export function SessionField({ label, help, required = false, span, compact = false, children }: {
   label: string;
@@ -29,10 +33,9 @@ export function SessionField({ label, help, required = false, span, compact = fa
     style.maxWidth = '22rem';
   }
   return (
-    <label className="field modal-field" style={style}>
-      <FieldLabel text={label} help={help} required={required} />
+    <FieldRow label={label} help={help} required={required} style={style}>
       {children}
-    </label>
+    </FieldRow>
   );
 }
 

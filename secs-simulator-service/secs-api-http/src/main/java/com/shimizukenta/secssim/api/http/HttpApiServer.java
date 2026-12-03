@@ -99,6 +99,17 @@ public final class HttpApiServer {
     /** SSE 线程数上限：每个连接一根线程，超出直接 503，而不是无限堆积。 */
     private static final int SSE_THREADS_MAX = 64;
 
+    /**
+     * 已知的静态资源扩展名。
+     *
+     * <p>只有这些扩展名打不中时才回 404；其它带点的路径（客户端路由）
+     * 回落到 index.html 交给前端路由。</p>
+     */
+    private static final java.util.Set<String> ASSET_EXTENSIONS = java.util.Set.of(
+            "js", "mjs", "cjs", "css", "map", "json", "html", "htm", "txt", "xml", "csv",
+            "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "avif",
+            "woff", "woff2", "ttf", "otf", "eot", "wasm", "pdf");
+
     private final HttpServer server;
     private final ExecutorService executor;
 
@@ -117,6 +128,14 @@ public final class HttpApiServer {
     private final AccessControl access;
     private final AuditSink audit;
     private final Path webRoot;
+
+    /**
+     * 可信来源白名单。
+     *
+     * <p>跨站写保护与 CORS 回显共用这一份名单：判定口径必须一致，
+     * 否则会出现「CORS 放行但写被拒」这种没法排查的组合。</p>
+     */
+    private final TrustedOrigins trustedOrigins;
 
     /**
      * 慢请求专用池。
@@ -157,7 +176,8 @@ public final class HttpApiServer {
     });
 
     private HttpApiServer(HttpServer server, ExecutorService executor, ApiContext context,
-                          AccessControl access, AuditSink audit, Path webRoot, long stallTimeoutMs) {
+                          AccessControl access, AuditSink audit, Path webRoot, long stallTimeoutMs,
+                          TrustedOrigins trustedOrigins) {
         this.server = server;
         this.executor = executor;
 
@@ -180,6 +200,7 @@ public final class HttpApiServer {
         this.access = access;
         this.audit = audit;
         this.webRoot = webRoot;
+        this.trustedOrigins = trustedOrigins;
 
         AtomicInteger sseSeq = new AtomicInteger();
         /* 0 核心线程 + 同步队列 = 来一个连接开一根线程，空闲 60 秒回收；上限之外的连接直接 503。
@@ -285,6 +306,33 @@ public final class HttpApiServer {
     public static HttpApiServer start(InetSocketAddress bind, AccessControl access, ApiContext context,
                                       Path webRoot, EventBus bus, SSLContext sslContext,
                                       AuditSink audit) throws IOException {
+        return start(bind, access, context, webRoot, bus, sslContext, audit, null);
+    }
+
+    /**
+     * 启动服务器，并挂上审计旁路；可额外指定可信来源。
+     *
+     * <p>可信来源是<b>白名单</b>：只有名单里的来源能发起跨站写请求，
+     * 名单外的来源连响应都读不到（CORS 不回显）。
+     * 默认名单是本机回环（{@code 127.0.0.1} / {@code localhost} / {@code ::1}）、
+     * 服务器自己的绑定地址与桌面壳（{@code tauri://localhost}），
+     * 再加上系统属性 {@code secssim.http.trustedOrigins} 里列的来源。</p>
+     *
+     * @param bind                绑定地址
+     * @param access              访问控制，不得为 {@code null}
+     * @param context             运行时信息
+     * @param webRoot             静态资源根目录，{@code null} 表示不托管
+     * @param bus                 事件总线，{@code null} 表示不推报文
+     * @param sslContext          TLS 上下文；{@code null} 表示明文 HTTP
+     * @param audit               审计旁路；{@code null} 表示不审计
+     * @param extraTrustedOrigins 额外的可信来源；{@code null} 表示只用默认名单
+     * @return 已启动的服务器
+     * @throws IOException 绑定失败
+     */
+    public static HttpApiServer start(InetSocketAddress bind, AccessControl access, ApiContext context,
+                                      Path webRoot, EventBus bus, SSLContext sslContext,
+                                      AuditSink audit, java.util.Set<String> extraTrustedOrigins)
+            throws IOException {
         Objects.requireNonNull(access, "access");
 
         HttpServer http;
@@ -309,7 +357,9 @@ public final class HttpApiServer {
 
         HttpApiServer api = new HttpApiServer(http, pool, context, access, audit,
                 normalizeRoot(webRoot),
-                Long.getLong("secssim.sse.stallTimeoutMs", SSE_STALL_TIMEOUT_DEFAULT_MS));
+                Long.getLong("secssim.sse.stallTimeoutMs", SSE_STALL_TIMEOUT_DEFAULT_MS),
+                new TrustedOrigins(bind == null ? null : bind.getHostString(),
+                        mergeTrustedOrigins(extraTrustedOrigins)));
         http.setExecutor(pool);
 
         if (bus != null) {
@@ -321,6 +371,33 @@ public final class HttpApiServer {
 
         http.start();
         return api;
+    }
+
+    /**
+     * 合并可信来源：调用方给的名单 + 系统属性 {@code secssim.http.trustedOrigins}。
+     *
+     * <p>系统属性让运维不改代码就能放行一个来源——例如前端开发服务器跑在
+     * 另一台机器上（来源是那台机器的 IP），默认名单里没有它，
+     * 不配一下就会变成"界面能看不能改"。</p>
+     *
+     * @param extra 调用方额外给的名单，可为 {@code null}
+     * @return 合并后的名单
+     */
+    private static java.util.Set<String> mergeTrustedOrigins(java.util.Set<String> extra) {
+        java.util.Set<String> merged = new java.util.LinkedHashSet<>();
+        if (extra != null) {
+            merged.addAll(extra);
+        }
+        String raw = System.getProperty("secssim.http.trustedOrigins", "");
+        if (raw != null && !raw.isBlank()) {
+            for (String piece : raw.split(",")) {
+                String trimmed = piece.trim();
+                if (!trimmed.isEmpty()) {
+                    merged.add(trimmed);
+                }
+            }
+        }
+        return merged;
     }
 
     /** 路由表：每个端点挂到对应资源域的处理器上。 */
@@ -445,10 +522,14 @@ public final class HttpApiServer {
      * 健康检查：直连访问，直接给出完整运行信息（探针、启动脚本与界面都靠它握手）。
      */
     private void handleHealth(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/healthXYZ 也会进这里。
+           探针拼错路径时必须看到 404，而不是一份"健康"回执。 */
+        if (!HttpSupport.requireExactPath(ex, ApiPaths.HEALTH)) {
+            return;
+        }
         boolean head = "HEAD".equalsIgnoreCase(ex.getRequestMethod());
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod()) && !head) {
-            ex.getResponseHeaders().set("Allow", "GET, HEAD");
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            HttpSupport.respondMethodNotAllowed(ex, "GET, HEAD");
             return;
         }
 
@@ -478,11 +559,17 @@ public final class HttpApiServer {
 
     /** 关机：仅管理员。 */
     private void handleShutdown(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/shutdownXYZ 也会进这里。
+           没有这道断言，一个拼错的路径就能把整台服务器停掉——
+           这是"按前缀匹配"最要命的一处，必须精确比对。 */
+        if (!HttpSupport.requireExactPath(ex, ApiPaths.SHUTDOWN)) {
+            return;
+        }
         if (!requireRole(ex, ApiRole.ADMIN)) {
             return;
         }
         if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            HttpSupport.respondMethodNotAllowed(ex, "POST");
             return;
         }
         audit(ex, "shutdown", "server", "ok");
@@ -503,8 +590,7 @@ public final class HttpApiServer {
            405 必须带 Allow 头，否则客户端不知道这个路径支持什么方法。 */
         boolean head = "HEAD".equalsIgnoreCase(ex.getRequestMethod());
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod()) && !head) {
-            ex.getResponseHeaders().set("Allow", "GET, HEAD");
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            HttpSupport.respondMethodNotAllowed(ex, "GET, HEAD");
             return;
         }
 
@@ -541,10 +627,13 @@ public final class HttpApiServer {
         }
 
         if (!Files.isRegularFile(target)) {
-            if (hasExtension(path)) {
+            if (isAssetPath(path)) {
+                /* 真·静态资源打不中：老实回 404，不能拿一页 HTML 冒充脚本 */
                 respond(ex, 404, "{\"ok\":false,\"error\":\"not-found\"}");
                 return;
             }
+            /* 客户端路由（如 /device/lot.1）带点：回 index.html 交给前端路由。
+               以前"有点就是静态资源"，这种路由直接 404，界面打不开。 */
             target = this.webRoot.resolve("index.html");
         }
         if (!Files.isRegularFile(target)) {
@@ -588,11 +677,20 @@ public final class HttpApiServer {
         return root;
     }
 
-    /** 最后一段是否带扩展名（{@code /a/b.js} 是，{@code /a/b} 不是）。 */
-    private static boolean hasExtension(String path) {
+    /**
+     * 路径最后一段是不是已知的静态资源（{@code /a/b.js} 是，{@code /device/lot.1} 不是）。
+     *
+     * <p>只有已知扩展名才当静态资源：客户端路由里带点很常见
+     * （批次号、版本号当路径段），一律当资源就会让这些路由 404。</p>
+     */
+    private static boolean isAssetPath(String path) {
         int slash = path.lastIndexOf('/');
         String last = slash >= 0 ? path.substring(slash + 1) : path;
-        return last.lastIndexOf('.') > 0;
+        int dot = last.lastIndexOf('.');
+        if (dot <= 0) {
+            return false;
+        }
+        return ASSET_EXTENSIONS.contains(last.substring(dot + 1).toLowerCase(Locale.ROOT));
     }
 
     /** 静态资源的 Content-Type：按扩展名猜，未知类型按二进制流。 */
@@ -624,13 +722,26 @@ public final class HttpApiServer {
     /**
      * 给处理器包一层跨域放行。
      *
-     * <p>内网工具定位：不做鉴权，跨域全放行——任意来源的请求都照常处理，
-     * 响应统一带 {@code Access-Control-Allow-Origin: *}。预检（OPTIONS）一律 204，
-     * 预检放行的请求头包含保存配置用的 {@code If-Match}。</p>
+     * <p>内网工具定位：不做鉴权，但来源要收窄。响应不再是 {@code *}，
+     * 而是回显<b>白名单里的</b>来源；白名单外的来源既不能写，
+     * 也读不到响应（浏览器因为没有 {@code Access-Control-Allow-Origin}
+     * 而拒绝把内容交给页面）。没有 {@code Origin} 头的客户端
+     * （curl / 脚本 / SDK）不受影响，仍按 {@code *} 处理。</p>
+     *
+     * <p>预检（OPTIONS）一律 204，预检放行的请求头包含保存配置用的 {@code If-Match}。</p>
      */
     private HttpHandler withCors(HttpHandler handler) {
         return ex -> {
-            ex.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            String origin = ex.getRequestHeaders().getFirst("Origin");
+            if (origin == null || origin.isBlank()) {
+                /* 非浏览器客户端：不限制来源 */
+                ex.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            } else if (this.trustedOrigins.isTrusted(origin)) {
+                /* 白名单里的来源：回显它，浏览器才认这份跨域响应 */
+                ex.getResponseHeaders().add("Access-Control-Allow-Origin", origin);
+            }
+            /* 白名单外的来源：不发 ACAO —— 浏览器自己会挡住读取，
+               页面拿不到设备配置、报文与审计日志。 */
             ex.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
             /* If-Match 是保存配置时的并发保护头：预检不放行它保存必失败 */
             ex.getResponseHeaders().add("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match");
@@ -711,6 +822,13 @@ public final class HttpApiServer {
             java.util.concurrent.ScheduledFuture<?> deadline = scheduleDeadline(ex);
             try {
                 handler.handle(ex);
+            } catch (HttpSupport.BodyTooLargeException e) {
+                /* 正文超限：统一出口回 413，各端点不必各写一遍，
+                   也不会出现同一个毛病一半回 400、一半回 413。 */
+                respondSafely(ex, 413, "{\"ok\":false,\"error\":\"body-too-large\"}");
+            } catch (HttpSupport.BodyReadTimeoutException e) {
+                /* 慢速正文：与"太大"分开报，客户端才知道该重试而不是减小载荷 */
+                respondSafely(ex, 408, "{\"ok\":false,\"error\":\"request-timeout\"}");
             } catch (Exception e) {
                 /* 处理器抛异常时至少回一个 500：直接吞掉的话连接会被无解释地断开，
                    客户端只看到"连接被意外关闭"，连是哪个端点都无从判断。 */
@@ -737,12 +855,13 @@ public final class HttpApiServer {
      *
      * <p>服务端是内部工具、不设凭据，但浏览器端的跨站请求仍会被发出去：
      * 恶意页面可以对 {@code http://localhost:PORT} 发简单请求（预检也被放行），
-     * 无凭据可校验就无从拒绝。这里只挡写操作——读是公开状态，挡了反而影响排障。</p>
+     * 无凭据可校验就无从拒绝。这里只挡写操作——读虽然也收窄了来源，
+     * 但排障时用命令行直读更方便。</p>
      *
      * @param ex 交换
      * @return 跨站写返回 true
      */
-    private static boolean isCrossSiteWrite(HttpExchange ex) {
+    private boolean isCrossSiteWrite(HttpExchange ex) {
         String method = ex.getRequestMethod();
         if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)
                 || "OPTIONS".equalsIgnoreCase(method)) {
@@ -753,55 +872,22 @@ public final class HttpApiServer {
             /* curl / 脚本 / SDK 没有 Origin：本工具的常规用法，放行 */
             return false;
         }
-        if (isTrustedOrigin(origin, ex)) {
+        TrustedOrigins.Verdict verdict = this.trustedOrigins.verify(origin);
+        if (verdict == TrustedOrigins.Verdict.TRUSTED) {
             return false;
         }
-        String site = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
-        /* Sec-Fetch-Site 明确不是跨站时（same-origin / same-site）给一次豁免，
-           应对个别环境里 Origin 与 Host 端口写法不一致的情况 */
-        return site == null || !"same-origin".equalsIgnoreCase(site);
-    }
-
-    /**
-     * 判断 Origin 是否可信：同主机，或桌面壳的 webview 来源。
-     *
-     * @param origin Origin 头
-     * @param ex     交换（取 Host）
-     * @return 可信返回 true
-     */
-    private static boolean isTrustedOrigin(String origin, HttpExchange ex) {
-        String lower = origin.trim().toLowerCase(Locale.ROOT);
-        if ("null".equals(lower)) {
-            /* file:// 页面或 sandbox iframe：不能当同源 */
-            return false;
-        }
-        /* Tauri 的 webview 来源（Windows 用 http(s)://tauri.localhost，其余 tauri://localhost） */
-        if (lower.equals("tauri://localhost")
-                || lower.startsWith("http://tauri.localhost")
-                || lower.startsWith("https://tauri.localhost")) {
+        if (verdict == TrustedOrigins.Verdict.UNTRUSTED) {
+            /* 来源主机名不在白名单：一定是跨站，直接拒。
+               这里<b>不能</b>再让 Sec-Fetch-Site 翻案：DNS 重绑定时页面自己的
+               来源就是那个恶意域名，浏览器发的正是 Sec-Fetch-Site: same-origin，
+               一放行等于没防。 */
             return true;
         }
-        String host = ex.getRequestHeaders().getFirst("Host");
-        if (host == null || host.isBlank()) {
-            return false;
-        }
-        try {
-            java.net.URI uri = java.net.URI.create(origin.trim());
-            String originHost = uri.getHost();
-            if (originHost == null) {
-                return false;
-            }
-            /* 只比主机名：本机工具里端口可能被代理/端口转发改写，
-               比 host:port 会把正常用法误判成跨站 */
-            String requestHost = host.trim().toLowerCase(Locale.ROOT);
-            int colon = requestHost.lastIndexOf(':');
-            if (colon > 0 && requestHost.indexOf(']') < colon) {
-                requestHost = requestHost.substring(0, colon);
-            }
-            return originHost.equalsIgnoreCase(requestHost);
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
+        /* 来源解析不出主机名（Origin: null / 非法写法）：退回 Sec-Fetch-Site 判定 */
+        String site = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
+        /* Sec-Fetch-Site 明确不是跨站时（same-origin / same-site）给一次豁免，
+           应对个别环境里 Origin 写法异常的情况 */
+        return site == null || !"same-origin".equalsIgnoreCase(site);
     }
 
     /** 慢路由：等 T3、建连、编译、大历史序列化。 */
@@ -851,6 +937,28 @@ public final class HttpApiServer {
     }
 
     /* ===== 下面几个薄封装:让本类不必继承 HttpSupport 也能用共享设施 ===== */
+
+    /**
+     * 写一个错误响应；连接已断就只关掉它。
+     *
+     * <p>统一出口用：请求体超限与读超时都由 {@link HttpSupport} 抛出，
+     * 在这里落成状态码，各端点不必各写一遍，也不必各猜一遍。</p>
+     *
+     * @param ex     交换
+     * @param status 状态码
+     * @param body   响应正文
+     */
+    private static void respondSafely(HttpExchange ex, int status, String body) {
+        try {
+            HttpSupport.respond(ex, status, body);
+        } catch (IOException e) {
+            /* 响应写不出去（对端已经断了、或请求体还没读完）：没什么可做的，
+               但要留痕——否则"服务端说 408、客户端什么都没收到"无从排查。 */
+            Log.warn("错误响应写不出去（" + status + "）：" + e.getMessage());
+        } finally {
+            ex.close();
+        }
+    }
 
     /** 要求调用方至少具备某角色（直连访问下恒为管理员）。 */
     private boolean requireRole(HttpExchange ex, ApiRole required) throws IOException {

@@ -528,6 +528,27 @@
   color: var(--accent);
 }
 
+/* 可排序表头里的排序按钮：外观与表头文字完全一致（透明底、无边框），
+   只是把点击/回车动作交给一个真正的 <button>。
+   <th> 保持 columnheader 语义，读屏才念得出「列名 + 现在按哪列排」。 */
+.data-table th .th-sort {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+/* 表头里已经有控件时的排序按钮：只留排序箭头，不重复列名 */
+.data-table th .th-sort--only-mark {
+  vertical-align: middle;
+}
+
 /* 表头里的控件（"选择"列的全选复选框）：跟表头文字一条中线，不被行高顶下去 */
 .data-table th input[type='checkbox'] {
   vertical-align: middle;

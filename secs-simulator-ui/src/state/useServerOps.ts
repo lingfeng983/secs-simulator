@@ -57,7 +57,8 @@ export function useServerOps(client: ApiClient | null): ServerOps {
       }
 
       try {
-        await client.burst(sessionId, request);
+        /* 取消信号要传到底层请求：面板卸载/用户点取消时，这条 POST 也得断掉 */
+        await client.burst(sessionId, request, signal);
       } catch (error) {
         /* 409 = 该会话已有一个压测在跑：接着轮询那一轮，而不是报错 */
         if ((error as { status?: number }).status !== 409) {

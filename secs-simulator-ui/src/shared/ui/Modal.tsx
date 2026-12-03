@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Overlay } from './Overlay';
-import { HintTitle } from './FieldLabel';
+import { HintTitle, useFieldIds } from './FieldLabel';
 
 export interface ModalProps {
   open: boolean;
@@ -34,6 +34,20 @@ const MIN_HEIGHT = 220;
 export function Modal({ open, title, hint, onClose, children, footer, width }: ModalProps): JSX.Element | null {
   /** 手动拖出来的尺寸；null = 用 CSS 默认。关闭后重置。 */
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  /**
+   * 正在拖拽时挂在 window 上的监听器的清理函数。
+   *
+   * <p>拖拽途中组件被卸载（切路由、关弹框）时，监听必须跟着收掉：
+   * 否则 pointermove 回调还在跑，对着已经卸载的组件 setState。</p>
+   */
+  const dragCleanup = useRef<(() => void) | null>(null);
+  /* 标题与说明气泡的 id：标题只念标题本身，说明作为标题的补充说明念出来。 */
+  const hintIds = useFieldIds();
+
+  useEffect(() => () => {
+    dragCleanup.current?.();
+    dragCleanup.current = null;
+  }, []);
 
   useEffect(() => {
     if (!open) {
@@ -90,9 +104,18 @@ export function Modal({ open, title, hint, onClose, children, footer, width }: M
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      /* pointercancel：浏览器判定这次拖拽被系统接管（切窗口、触屏手势被抢走），
+         不会再有 pointerup，不收监听就一直挂在 window 上。 */
+      window.removeEventListener('pointercancel', onUp);
+      if (dragCleanup.current === onUp) {
+        dragCleanup.current = null;
+      }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    /* 卸载时兜底收一次 */
+    dragCleanup.current = onUp;
   };
 
   return (
@@ -108,7 +131,14 @@ export function Modal({ open, title, hint, onClose, children, footer, width }: M
         aria-label={title}
       >
         <div className="modal-head">
-          <h2>{hint === undefined ? title : <HintTitle text={hint}>{title}</HintTitle>}</h2>
+          <h2
+            aria-labelledby={hint === undefined ? undefined : hintIds.labelId}
+            aria-describedby={hint === undefined ? undefined : hintIds.helpId}
+          >
+            {hint === undefined ? title : (
+              <HintTitle text={hint} labelId={hintIds.labelId} helpId={hintIds.helpId}>{title}</HintTitle>
+            )}
+          </h2>
           <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
             ×
           </button>

@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.shimizukenta.secs.SecsException;
@@ -67,41 +68,64 @@ public abstract class AbstractHsmsSsActiveCommunicator extends AbstractHsmsSsCom
 
 				channel.connect(socketAddr, null, new CompletionHandler<Void, Void>(){
 					
-					@Override
-					public void completed(Void none, Void attachment) {
+				@Override
+				public void completed(Void none, Void attachment) {
 						
-						SocketAddress local = null;
-						SocketAddress remote = null;
+					SocketAddress local = null;
+					SocketAddress remote = null;
 						
-						try {
-							local = channel.getLocalAddress();
-							remote = channel.getRemoteAddress();
-							
-							notifyLog(HsmsSsConnectionLog.connected(local, remote));
-							
-							completionAction(channel);
-						}
-						catch ( IOException e ) {
-							notifyLog(e);
-						}
-						catch ( InterruptedException ignore ) {
-						}
-						finally {
+					try {
+						local = channel.getLocalAddress();
+						remote = channel.getRemoteAddress();
+					}
+					catch ( IOException e ) {
+						notifyLog(e);
+					}
+					
+					final SocketAddress localAddr = local;
+					final SocketAddress remoteAddr = remote;
+					
+					notifyLog(HsmsSsConnectionLog.connected(localAddr, remoteAddr));
+					
+					/* P1-39：连接生命周期不能占用 NIO 的连接回调线程。
+					   completionAction 会一直跑到这条连接结束（Deselect / Separate / 读写出错），
+					   回调线程被占住时，NIO 共享线程池被长期占用，连接一多就接不进来。 */
+					try {
+						executorService().execute(() -> {
 							
 							try {
-								channel.shutdownOutput();
+								completionAction(channel);
 							}
-						catch (IOException giveup) {
-						}
-						
+							catch ( InterruptedException ignore ) {
+							}
+							catch ( RuntimeException e ) {
+								notifyLog(e);
+							}
+							finally {
+								
+								try {
+									channel.shutdownOutput();
+								}
+								catch (IOException giveup) {
+								}
+								
+								synchronized ( channel ) {
+									circuitClosed.set(true);
+									channel.notifyAll();
+								}
+								
+								notifyLog(HsmsSsConnectionLog.closed(localAddr, remoteAddr));
+							}
+						});
+					}
+					catch ( RejectedExecutionException e ) {
+						/* 通信器正在关闭：没有线程可以跑这条连接了 */
 						synchronized ( channel ) {
 							circuitClosed.set(true);
 							channel.notifyAll();
 						}
-						
-						notifyLog(HsmsSsConnectionLog.closed(local, remote));
-						}
 					}
+				}
 					
 					@Override
 					public void failed(Throwable t, Void attachment) {
@@ -177,6 +201,10 @@ public abstract class AbstractHsmsSsActiveCommunicator extends AbstractHsmsSsCom
 			}
 			
 			this.notifyLog(t);
+		}
+		finally {
+			/* 连接结束：停掉出站写线程，否则它会一直阻塞在队列上 */
+			conn.shutdownOutbound();
 		}
 	}
 	

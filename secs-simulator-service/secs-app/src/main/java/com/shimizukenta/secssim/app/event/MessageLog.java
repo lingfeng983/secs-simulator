@@ -395,8 +395,12 @@ public final class MessageLog implements AutoCloseable {
            线程没停下来（磁盘卡住）时不再并发写同一个文件，直接关闭。 */
         if ( this.writerThread.isAlive() ) {
             /* 写线程还卡在磁盘上：这时关 writer 会与它并发写同一个 BufferedWriter，
-               可能写出半行或抛异常。宁可让 JVM 退出时丢弃缓冲，也不要破坏文件。 */
-            LOG.warn("报文日志写线程未在 2 秒内结束，跳过关闭以避免并发写: {}", this.file);
+               可能写出半行。但<b>不能不关</b>：主文件 + 最多 64 个拆分文件 =
+               65 个文件句柄，进程反复重启就一路涨到句柄上限（而且这些句柄
+               谁也释放不了）。宁可丢最后半行，也不能漏句柄。 */
+            LOG.warn("报文日志写线程未在 2 秒内结束，强制关闭写句柄以免泄漏文件句柄: {}", this.file);
+            this.writerThread.interrupt();
+            this.closeWriters();
             return;
         }
 
@@ -405,6 +409,11 @@ public final class MessageLog implements AutoCloseable {
             this.write(toLine(event));
         }
 
+        this.closeWriters();
+    }
+
+    /** 关闭主文件与全部拆分文件的写句柄（释放文件句柄）。 */
+    private void closeWriters() {
         this.mainWriter.close();
         closeAll(this.deviceWriters);
         closeAll(this.hostWriters);
@@ -484,7 +493,18 @@ public final class MessageLog implements AutoCloseable {
         }
     }
 
-    private void addRecent(MessageEvent event) {
+    /**
+     * 追加一条到最近历史。
+     *
+     * <p>必须持锁：{@code recent} 是 ArrayDeque，{@link #append()} 与
+     * {@link #select()} 都在 {@code synchronized(this)} 里动它，而
+     * {@code loadRecent()} 是在写线程已经起来之后读的——不加锁时并发
+     * {@code addLast/removeFirst} 与遍历会抛 ConcurrentModificationException，
+     * 或者把数组内部结构写坏（历史列表直接空掉/重复）。</p>
+     *
+     * @param event 报文事件
+     */
+    private synchronized void addRecent(MessageEvent event) {
         this.recent.addLast(event);
         while (this.recent.size() > this.capacity) {
             this.recent.removeFirst();

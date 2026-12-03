@@ -174,7 +174,7 @@ body.sidenav-resizing .app-body {
 .nav-item:hover:not(:disabled) {
   background: var(--chrome-hover);
   border-color: transparent;
-  color: var(--fg-strong);
+  color: var(--ink);
 }
 
 .nav-item.active {
@@ -340,7 +340,7 @@ body.sidenav-resizing .app-body {
 }
 
 .sidenav-foot .sidenav-toggle:hover:not(:disabled) {
-  color: var(--fg-strong);
+  color: var(--ink);
   background: var(--chrome-hover);
   border-color: transparent;
 }
@@ -469,7 +469,7 @@ body.sidenav-resizing .app-body {
 .wc-btn:hover:not(:disabled) {
   border: 0;
   background: var(--surface-3);
-  color: var(--fg-strong);
+  color: var(--ink);
 }
 
 .wc-btn:active:not(:disabled) {
@@ -504,6 +504,15 @@ body.sidenav-resizing .app-body {
 .panel-stack > * {
   min-width: 0;
   width: 100%;
+}
+
+/* 子页内容区（tabpanel 的容器）。
+   竖着排、间距与页面骨架一致：多包一层容器不能把面板之间的间距吃掉。 */
+.tab-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
 }
 
 /* 页面内区块标题(非面板包裹的小节) */

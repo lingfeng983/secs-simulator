@@ -1,6 +1,8 @@
 package com.shimizukenta.secssim.store;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
@@ -10,6 +12,12 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import org.sqlite.SQLiteDataSource;
@@ -32,8 +40,11 @@ import org.sqlite.SQLiteDataSource;
 public final class Db implements AutoCloseable {
 
     private final Path workDir;
-    private final SQLiteDataSource configReader;
-    private final SQLiteDataSource runtimeReader;
+	private final SQLiteDataSource configReader;
+	private final SQLiteDataSource runtimeReader;
+	/** 读连接池：连接复用，避免每次读都新建连接 + 重跑 PRAGMA（P1-60）。 */
+	private final ReaderPool configReaderPool;
+	private final ReaderPool runtimeReaderPool;
     private final Connection configWriter;
     private final Connection runtimeWriter;
     /* 两个库各一把锁：物理独立、无跨库事务，串行化没必要也不该互相拖慢 */
@@ -48,8 +59,10 @@ public final class Db implements AutoCloseable {
                Connection configWriter, Connection runtimeWriter, LockHandle processLock,
                java.util.List<Path> schemaBackups) {
         this.workDir = workDir;
-        this.configReader = configReader;
-        this.runtimeReader = runtimeReader;
+		this.configReader = configReader;
+		this.runtimeReader = runtimeReader;
+		this.configReaderPool = new ReaderPool(configReader);
+		this.runtimeReaderPool = new ReaderPool(runtimeReader);
         this.configWriter = configWriter;
         this.runtimeWriter = runtimeWriter;
         this.processLock = processLock;
@@ -199,35 +212,40 @@ public final class Db implements AutoCloseable {
     /**
      * config.db 的读连接（用完必须 close；WAL 下与写者不互锁）。
      *
-     * <p>读连接每次新建、每次跑一遍 {@link #tune}：SQLite 的
-     * {@code foreign_keys} / {@code busy_timeout} / {@code synchronous} 是
-     * <b>连接级</b>属性，不复用连接就必须逐条设置。{@code journal_mode=WAL}
-     * 是库级持久属性，重复设置只是读回当前值，没有写放大。做连接池才有意义
-     * 省掉这几条 PRAGMA，但会引入连接生命周期与跨线程归还问题——目前读写都短、
-     * 数量可控，保持现状更安全。</p>
+	 * <p>P1-60：读连接不再每次新建。SQLite 的
+	 * {@code foreign_keys} / {@code busy_timeout} / {@code synchronous} 是
+	 * <b>连接级</b>属性，新连接必须逐条重设；而界面轮询、事件流这类读很密集，
+	 * 「新建连接 + 4 条 PRAGMA」的开销会被摊到每一次读上。这里从
+	 * {@link ReaderPool} 借一条已 tune 好的连接，调用方的 {@code close()}
+	 * 变成「归还」而不是真的关掉。</p>
      */
-    public Connection readConfig() {
-        ensureOpen();
-        try {
-            Connection connection = this.configReader.getConnection();
-            tune(connection);
-            return connection;
-        } catch (SQLException e) {
-            throw new StoreException("取 config.db 读连接失败: " + e.getMessage(), e);
-        }
-    }
+	public Connection readConfig() {
+		ensureOpen();
+		try {
+			return this.configReaderPool.borrow();
+		} catch (SQLException e) {
+			throw new StoreException("取 config.db 读连接失败: " + e.getMessage(), e);
+		}
+	}
 
     /** runtime.db 的读连接（用完必须 close）。 */
-    public Connection readRuntime() {
-        ensureOpen();
-        try {
-            Connection connection = this.runtimeReader.getConnection();
-            tune(connection);
-            return connection;
-        } catch (SQLException e) {
-            throw new StoreException("取 runtime.db 读连接失败: " + e.getMessage(), e);
-        }
-    }
+	public Connection readRuntime() {
+		ensureOpen();
+		try {
+			return this.runtimeReaderPool.borrow();
+		} catch (SQLException e) {
+			throw new StoreException("取 runtime.db 读连接失败: " + e.getMessage(), e);
+		}
+	}
+	
+	/**
+	 * 物理读连接数（两个库合计）：测试据此确认读连接被复用。
+	 *
+	 * @return 物理连接数
+	 */
+	int readerConnectionCount() {
+		return this.configReaderPool.createdCount() + this.runtimeReaderPool.createdCount();
+	}
 
     /**
      * 在 config.db 上执行一个写事务：锁内 BEGIN IMMEDIATE → body → COMMIT，
@@ -258,7 +276,107 @@ public final class Db implements AutoCloseable {
         }
     }
 
-    /** closed 后读写一律快速失败：给明确异常，而不是连接被抽走后的混乱 SQLException。 */
+	/**
+	 * 读连接池。
+	 *
+	 * <p>物理连接按需创建、创建时 tune 一次（4 条 PRAGMA），之后反复复用。
+	 * 借出时套一层代理：调用方的 {@code close()} 变成「归还」——所有调用方都是
+	 * try-with-resources，语义上正好是「用完还回去」。归还时若连接数已超上限
+	 * 就直接关掉，防止调用方忘记 close 时连接无限增长。</p>
+	 */
+	private static final class ReaderPool implements AutoCloseable {
+		
+		/** 单个库最多保留多少条物理读连接。 */
+		private static final int MAX_IDLE = 4;
+		
+		private final SQLiteDataSource source;
+		
+		/** 空闲的物理连接。 */
+		private final BlockingQueue<Connection> idle = new LinkedBlockingQueue<>();
+		
+		/** 已经创建出来的物理连接（含借出中的）。 */
+		private final Set<Connection> live = ConcurrentHashMap.newKeySet();
+		
+		private final AtomicInteger created = new AtomicInteger();
+		
+		ReaderPool(SQLiteDataSource source) {
+			this.source = Objects.requireNonNull(source);
+		}
+		
+		/** 借一条读连接：调用方 close() 时归还。 */
+		Connection borrow() throws SQLException {
+			Connection connection = this.idle.poll();
+			if ( connection == null ) {
+				connection = this.source.getConnection();
+				tune(connection);
+				this.created.incrementAndGet();
+				this.live.add(connection);
+			}
+			return this.wrap(connection);
+		}
+		
+		/** 归还一条连接：超过上限就直接关掉。 */
+		private void giveBack(Connection connection) {
+			if ( this.live.size() <= MAX_IDLE && this.idle.offer(connection) ) {
+				return;
+			}
+			this.live.remove(connection);
+			closeQuietly(connection);
+		}
+		
+		/** 物理连接数。 */
+		int createdCount() {
+			return this.created.get();
+		}
+		
+		@Override
+		public void close() {
+			Connection connection;
+			while ( (connection = this.idle.poll()) != null ) {
+				closeQuietly(connection);
+			}
+			for ( Connection each : this.live ) {
+				closeQuietly(each);
+			}
+			this.live.clear();
+		}
+		
+		private static void closeQuietly(Connection connection) {
+			try {
+				connection.close();
+			} catch (SQLException ignore) {
+				/* 关闭失败不影响停机 */
+			}
+		}
+		
+		/**
+		 * 把物理连接包成「close 只归还」的代理。
+		 *
+		 * @param connection 物理连接
+		 * @return 代理连接
+		 */
+		private Connection wrap(Connection connection) {
+			final AtomicBoolean returned = new AtomicBoolean(false);
+			return (Connection) Proxy.newProxyInstance(
+					Connection.class.getClassLoader(),
+					new Class<?>[] { Connection.class },
+					(proxy, method, args) -> {
+						if ( "close".equals(method.getName()) ) {
+							if ( returned.compareAndSet(false, true) ) {
+								giveBack(connection);
+							}
+							return null;
+						}
+						try {
+							return method.invoke(connection, args);
+						} catch (InvocationTargetException e) {
+							throw e.getCause();
+						}
+					});
+		}
+	}
+	
+	/** closed 后读写一律快速失败：给明确异常，而不是连接被抽走后的混乱 SQLException。 */
     private void ensureOpen() {
         if (this.closed) {
             throw new IllegalStateException("存储已关闭（work-dir=" + this.workDir + "），不能再读写");
@@ -384,12 +502,15 @@ public final class Db implements AutoCloseable {
                 } catch (SQLException e) {
                     /* 关闭失败不影响停机 */
                 }
-                try {
-                    this.runtimeWriter.close();
-                } catch (SQLException e) {
-                    /* 同上 */
-                }
-                this.processLock.release();
+				try {
+					this.runtimeWriter.close();
+				} catch (SQLException e) {
+					/* 同上 */
+				}
+				/* 关闭读连接池：池里的物理连接必须真的关掉，不能留给下一次打开 */
+				this.configReaderPool.close();
+				this.runtimeReaderPool.close();
+				this.processLock.release();
             }
         }
     }

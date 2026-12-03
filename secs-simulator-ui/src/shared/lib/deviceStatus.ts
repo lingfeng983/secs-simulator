@@ -27,7 +27,13 @@ export type DeviceStatus = 'stopped' | 'started' | 'offline' | 'online';
 export type DeviceStatusTone = 'danger' | 'warn' | 'info' | 'ok' | 'muted';
 
 export interface DeviceStatusSource {
-  /** 会话状态：CREATED / OPENING / OPEN / CLOSING / CLOSED。 */
+  /**
+   * 会话状态：CREATED / OPENING / OPEN / CLOSING / DISCONNECTED / CLOSED。
+   *
+   * <p>{@code DISCONNECTED} 是"已断链、但会话对象还在、可以重连"；
+   * {@code CLOSED} 是"对象已销毁"。两者对操作员来说都是"现在跑不起来"，
+   * 都归到「停止」这一档。</p>
+   */
   state?: string;
   /** 控制状态：OFFLINE / COMMUNICATING / ONLINE。 */
   controlState?: string;
@@ -36,7 +42,10 @@ export interface DeviceStatusSource {
 /** 判定四态：先看端口，再看链路，最后看 GEM 控制状态。 */
 export function deviceStatus(source: DeviceStatusSource): DeviceStatus {
   const state = source.state ?? '';
-  if (state === 'CLOSED' || state === 'CLOSING' || state === 'CREATED' || state === '') {
+  /* DISCONNECTED（已断链、待重连）必须算「停止」：
+     漏掉它会掉到下面的 'started'，界面把"已断链"显示成绿色的"启动中"。 */
+  if (state === 'CLOSED' || state === 'CLOSING' || state === 'CREATED'
+      || state === 'DISCONNECTED' || state === '') {
     return 'stopped';
   }
   const control = source.controlState ?? '';

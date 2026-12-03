@@ -32,11 +32,11 @@ final class CatalogEditHandler extends HttpSupport {
 
         if (parts.length == 4) {
             if (!"POST".equals(method)) {
-                respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+                respondMethodNotAllowed(ex, "POST");
                 return;
             }
             String body = readBody(ex, MAX_CONFIG_BYTES);
-            if (body == null || body.isBlank()) {
+            if (body.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return;
             }
@@ -53,7 +53,7 @@ final class CatalogEditHandler extends HttpSupport {
         }
         if ("PUT".equals(method)) {
             String body = readBody(ex, MAX_CONFIG_BYTES);
-            if (body == null || body.isBlank()) {
+            if (body.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return;
             }
@@ -68,7 +68,7 @@ final class CatalogEditHandler extends HttpSupport {
             ConfigHandler.respondEditStatus(ex, status);
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "PUT, DELETE");
     }
 
     /** {@code PUT|DELETE /runtime/svids/{svid}/pin}：钉值 / 取消钉值。 */
@@ -88,7 +88,7 @@ final class CatalogEditHandler extends HttpSupport {
         }
         if ("PUT".equals(method)) {
             String body = readBody(ex, MAX_CONFIG_BYTES);
-            if (body == null || body.isBlank()) {
+            if (body.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return;
             }
@@ -103,6 +103,6 @@ final class CatalogEditHandler extends HttpSupport {
             ConfigHandler.respondEditStatus(ex, status);
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "PUT, DELETE");
     }
 }

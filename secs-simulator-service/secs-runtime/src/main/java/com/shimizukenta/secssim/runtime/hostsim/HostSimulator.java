@@ -11,6 +11,7 @@ import com.shimizukenta.jsonhub.JsonHubBuilder;
 import com.shimizukenta.secssim.app.log.Log;
 import com.shimizukenta.secssim.runtime.session.HsmsSessionRuntime;
 import com.shimizukenta.secssim.runtime.session.Secs2Read;
+import com.shimizukenta.secs.SecsCommunicateTimeoutException;
 import com.shimizukenta.secs.SecsCommunicator;
 import com.shimizukenta.secs.SecsMessage;
 import com.shimizukenta.secs.hsmsss.HsmsSsCommunicator;
@@ -30,6 +31,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -100,6 +102,18 @@ public final class HostSimulator {
     private final AtomicBoolean open = new AtomicBoolean(false);
     private volatile SecsCommunicator communicator;
     private volatile String lastError = "";
+
+    /**
+     * 当前正在等待通信建立的线程（建链等待）。
+     *
+     * <p>以前这是个局部变量：建链失败时没人能打断它，它就永远挂在
+     * {@code openAndWaitUntilCommunicating()} 里。autoReconnect 每轮退避重试一次，
+     * 就多漏一条线程（一天上千条僵尸线程），而且这些线程还持有已关闭的连接。</p>
+     */
+    private volatile Thread opener;
+
+    /** 仍在运行的建链等待线程数（测试用：失败建链不能漏线程）。 */
+    private final AtomicInteger openersAlive = new AtomicInteger();
 
     /**
      * 建链/断链互斥锁。
@@ -421,22 +435,28 @@ public final class HostSimulator {
         this.installPassThrough(comm);
         this.communicator = comm;
         /* 连接与 SELECT 是异步的：不等通信建立就发会撞 NotConnected。
-           但 openAndWaitUntilCommunicating() 内部是无限等待，对端不可达时会
-           一直挂着——HTTP 请求永远不返回、界面一直"连接中…"。
-           放到独立线程里等，超时就关掉连接如实报错。 */
+           openAndWaitUntilCommunicating() 内部是无限等待，对端不可达时会
+           一直挂着——HTTP 请求永远不返回、界面一直"连接中…"，而且等待线程
+           永远不释放：autoReconnect 每轮退避就漏一条（一天上千条僵尸线程）。
+           改用带超时的重载：等待有确定终点，失败时线程一定收得回来。 */
         java.util.concurrent.atomic.AtomicReference<Exception> failure =
                 new java.util.concurrent.atomic.AtomicReference<>();
         Thread opener = new Thread(() -> {
             try {
-                comm.openAndWaitUntilCommunicating();
+                comm.openAndWaitUntilCommunicating(CONNECT_TIMEOUT_MS);
             } catch (Exception e) {
                 failure.set(e);
+            } finally {
+                this.openersAlive.decrementAndGet();
             }
         }, "hostsim-connect-" + this.hostId);
         opener.setDaemon(true);
+        this.opener = opener;
+        this.openersAlive.incrementAndGet();
         opener.start();
         try {
-            opener.join(CONNECT_TIMEOUT_MS);
+            /* 多等一小段：等待线程自己也有超时，让它自然收尾 */
+            opener.join(CONNECT_TIMEOUT_MS + 500L);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             this.failConnect(comm, "等待通信建立被中断", e);
@@ -446,11 +466,16 @@ public final class HostSimulator {
             this.failConnect(comm, "连接超时（" + CONNECT_TIMEOUT_MS + " ms 内未建立通信）", null);
             throw new IOException("主机模拟器连接超时（" + CONNECT_TIMEOUT_MS + " ms 内未建立通信）");
         }
+        this.opener = null;
         if (failure.get() != null) {
             /* FAILED 是终态：必须真的销毁 communicator——ACTIVE 侧内部是
                for(;;)+T5 无限重连，留着它会静默重试并抢链路（设计约束 5） */
-            this.failConnect(comm, "主机连接失败: " + failure.get().getMessage(), failure.get());
-            throw new IOException("主机连接失败: " + failure.get().getMessage(), failure.get());
+            Exception cause = failure.get();
+            String message = cause instanceof SecsCommunicateTimeoutException
+                    ? "连接超时（" + CONNECT_TIMEOUT_MS + " ms 内未建立通信）"
+                    : "主机连接失败: " + cause.getMessage();
+            this.failConnect(comm, message, cause);
+            throw new IOException(message, cause);
         }
         this.open.set(true);
         this.appliedRevision.set(this.settingRevision.get());
@@ -476,6 +501,9 @@ public final class HostSimulator {
      * @param cause   原始异常；可为 null
      */
     private void failConnect(SecsCommunicator comm, String message, Exception cause) {
+        /* 建链等待线程必须收回来：它挂在 openAndWaitUntilCommunicating() 里，
+           不打断就永远占着一条线程（autoReconnect 每轮退避漏一条）。 */
+        this.interruptOpener();
         try {
             comm.close();
         } catch (IOException | RuntimeException e) {
@@ -492,6 +520,27 @@ public final class HostSimulator {
             Log.warn("主机 " + this.hostId + " 建链失败: " + message);
         }
         this.scheduleRetryIfEnabled();
+    }
+
+    /** 打断并清掉建链等待线程（失败收尾用）。 */
+    private void interruptOpener() {
+        Thread current = this.opener;
+        this.opener = null;
+        if (current != null) {
+            current.interrupt();
+        }
+    }
+
+    /**
+     * 仍在运行的建链等待线程数。
+     *
+     * <p>回归测试用：建链失败（尤其是超时）之后这个数必须回到 0，
+     * 否则就是"每次重试漏一条线程"。</p>
+     *
+     * @return 正在等待通信建立的线程数
+     */
+    int liveOpenerCount() {
+        return this.openersAlive.get();
     }
 
     /**
@@ -601,22 +650,29 @@ public final class HostSimulator {
     private void onPrimary(SecsMessage message) {
         int stream = message.getStream();
         int function = message.getFunction();
+        /* 链路可能刚好在这一刻被断开（disconnect()/failConnect() 会把 communicator
+           置空）：先取局部引用再判空。链路没了就安静丢弃这条报文——语义就是
+           "链路已经不在了"，不该抛 NPE 刷错误日志（评审 P1-6）。 */
+        SecsCommunicator comm = this.communicator;
+        if (comm == null) {
+            return;
+        }
         try {
             /* 设备主动发来的 W 位报文要应答，否则设备要等到 T3 超时：
                S1F1 → S1F2（在线数据）、S5F1 → S5F2（报警确认）、
                S6F11 → S6F12 / S6F1 → S6F2（事件与 Trace 确认）。 */
             if (message.wbit() && stream == 1 && function == 1) {
-                this.communicator.send(message, 1, 2, false,
+                comm.send(message, 1, 2, false,
                         Secs2.getBuilder().list(
                                 Secs2.getBuilder().ascii("SECS-SIM"),
                                 Secs2.getBuilder().ascii("2.0")));
             } else if (message.wbit() && stream == 5 && function == 1) {
                 /* E5：S5F2 的 ACKC5 是 1 字节 B，0 = 已接受。 */
-                this.communicator.send(message, 5, 2, false,
+                comm.send(message, 5, 2, false,
                         Secs2.getBuilder().binary(new byte[] {0x00}));
             }
             if (message.wbit() && stream == 6 && (function == 11 || function == 1)) {
-                this.communicator.send(message, 6, function == 11 ? 12 : 2, false,
+                comm.send(message, 6, function == 11 ? 12 : 2, false,
                         Secs2.getBuilder().binary(new byte[] {0x00}));
             }
             /* CEID 判定已在 installPassThrough 里做，不能再挂在这里：

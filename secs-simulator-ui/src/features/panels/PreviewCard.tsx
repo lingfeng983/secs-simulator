@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { EventCurveChart } from '../charts/EventCurveChart';
 import { MultiSelect } from '../../shared/ui/MultiSelect';
-import { HintTitle } from '../../shared/ui/FieldLabel';
+import { HintTitle, useFieldIds } from '../../shared/ui/FieldLabel';
 import { useVisibilityInterval } from '../../state/useVisibilityInterval';
 import type { PreviewData } from '../../api';
 
@@ -133,6 +133,8 @@ export function PreviewCard({
   const seqRef = useRef(0);
   /* 用户自己选过时间窗之后就不再用默认值覆盖他 */
   const windowTouchedRef = useRef(false);
+  /* 卡片标题与悬浮说明各一个 id：标题名只取标题，说明挂 aria-describedby。 */
+  const hintIds = useFieldIds();
 
   /* 默认时间窗可能是"稍后才知道"的（运行区的片长要等配置读回来）：
      没被用户动过之前，跟着默认值走一次 */
@@ -238,8 +240,12 @@ export function PreviewCard({
   return (
     <section className="panel-section block draft-preview">
       <div className="section-head">
-        <h3 style={{ margin: 0 }}>
-          <HintTitle text={hint}>{title}</HintTitle>
+        <h3
+          style={{ margin: 0 }}
+          aria-labelledby={hintIds.labelId}
+          aria-describedby={hintIds.helpId}
+        >
+          <HintTitle text={hint} labelId={hintIds.labelId} helpId={hintIds.helpId}>{title}</HintTitle>
         </h3>
         <div className="preview-controls">
           {actions}

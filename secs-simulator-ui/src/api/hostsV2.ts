@@ -5,8 +5,8 @@
  * 实例自己的动作；每实例的收发记录走 perspective=host。</p>
  */
 
-import type { ApiClient, SentMessageResult } from './types';
-import { apiUrl, readJson, request } from './base';
+import type { ApiClientHostsV2, HostPlan, SentMessageResult } from './types';
+import { ApiError, apiUrl, readJson, request, requireText } from './base';
 
 /** 一个主机实例（v2：与设备无关）。 */
 export interface HostV2 {
@@ -59,7 +59,7 @@ export interface HostTemplateRow {
   note?: string;
 }
 
-type HostsV2Api = Pick<  ApiClient,
+type HostsV2Api = Pick<  ApiClientHostsV2,
   | 'hostsV2'
   | 'createHostV2'
   | 'deleteHostV2'
@@ -94,7 +94,11 @@ async function assertOk(response: Response, fallback: string): Promise<void> {
   } catch {
     /* 响应不是 JSON（代理返回的 HTML 错误页等）：只报状态码 */
   }
-  throw new Error(detail === '' ? `${fallback}（HTTP ${response.status}）` : `${fallback}：${detail}`);
+  throw new ApiError(
+    response.status,
+    'host-request-failed',
+    detail === '' ? `${fallback}（HTTP ${response.status}）` : `${fallback}：${detail}`,
+  );
 }
 
 export const hostsV2Api: HostsV2Api = {
@@ -111,9 +115,10 @@ export const hostsV2Api: HostsV2Api = {
       }, 30_000),
     );
     if (!body.ok) {
-      throw new Error(body.error ?? '新建主机失败');
+      throw new ApiError(200, 'host-create-failed', body.error ?? '新建主机失败');
     }
-    return body.hostId ?? '';
+    /* 主机 id 是后面所有操作的钥匙：缺了就当场失败，别拿空串去拼 URL */
+    return requireText(body.hostId, '主机实例 id');
   },
   async deleteHostV2(hostId) {
     const response = await request(apiUrl(`/api/v2/hosts/${encodeURIComponent(hostId)}`), { method: 'DELETE' });
@@ -135,7 +140,7 @@ export const hostsV2Api: HostsV2Api = {
       }),
     );
     if (!body.ok) {
-      throw new Error(body.error ?? '保存设置失败');
+      throw new ApiError(200, 'host-save-failed', body.error ?? '保存设置失败');
     }
     return {
       changed: body.changed ?? [],
@@ -150,7 +155,7 @@ export const hostsV2Api: HostsV2Api = {
         { method: 'POST' }, 30_000),
     );
     if (!body.ok) {
-      throw new Error(body.error ?? '连接失败');
+      throw new ApiError(200, 'host-connect-failed', body.error ?? '连接失败');
     }
   },
   async disconnectHostV2(hostId) {
@@ -163,7 +168,7 @@ export const hostsV2Api: HostsV2Api = {
         { method: 'POST' }, 30_000),
     );
     if (!body.ok) {
-      throw new Error(body.error ?? '使设置生效失败');
+      throw new ApiError(200, 'host-apply-failed', body.error ?? '使设置生效失败');
     }
   },
   async sendHostV2(hostId, sml) {
@@ -190,7 +195,7 @@ export const hostsV2Api: HostsV2Api = {
       }),
     );
     if (!body.ok) {
-      throw new Error(body.error ?? '保存模板失败');
+      throw new ApiError(200, 'host-template-save-failed', body.error ?? '保存模板失败');
     }
   },
   async deleteHostTemplateV2(id) {
@@ -198,13 +203,21 @@ export const hostsV2Api: HostsV2Api = {
     await assertOk(response, '删除模板失败');
     return true;
   },
-  async listHostPlansV2(hostId, kind) {
-    const body = await readJson<Record<string, unknown>[]>(
+  async listHostPlansV2<T extends HostPlan = HostPlan>(
+    hostId: string,
+    kind: 'trace' | 'collect',
+  ): Promise<T[]> {
+    const body = await readJson<unknown>(
       await request(apiUrl(`/api/v2/hosts/${encodeURIComponent(hostId)}/plans?kind=${kind}`)),
     );
-    return Array.isArray(body) ? body : [];
+    /* 后端不校验方案体的形状，整体交给调用方；形状由 TracePlan / CollectPlan 约束 */
+    return (Array.isArray(body) ? body : []) as T[];
   },
-  async saveHostPlanV2(hostId, kind, plan) {
+  async saveHostPlanV2<T extends HostPlan>(
+    hostId: string,
+    kind: 'trace' | 'collect',
+    plan: T,
+  ): Promise<void> {
     const body = await readJson<{ ok?: boolean; error?: string }>(
       /* kind 同时放查询串和请求体：后端读请求体，走查用的假后端读查询串 */
       await request(apiUrl(`/api/v2/hosts/${encodeURIComponent(hostId)}/plans?kind=${kind}`), {
@@ -214,7 +227,7 @@ export const hostsV2Api: HostsV2Api = {
       }),
     );
     if (!body.ok) {
-      throw new Error(body.error ?? '保存方案失败');
+      throw new ApiError(200, 'host-plan-save-failed', body.error ?? '保存方案失败');
     }
   },
   async deleteHostPlanV2(hostId, kind, planId) {
@@ -223,7 +236,7 @@ export const hostsV2Api: HostsV2Api = {
         { method: 'DELETE' }),
     );
     if (!body.ok) {
-      throw new Error(body.error ?? '删除方案失败');
+      throw new ApiError(200, 'host-plan-delete-failed', body.error ?? '删除方案失败');
     }
   },
 };

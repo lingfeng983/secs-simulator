@@ -61,7 +61,7 @@ final class SessionHandler extends HttpSupport {
         if (!requireRole(ex, ApiRole.VIEWER)) {
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET, POST");
     }
 
 
@@ -79,10 +79,6 @@ final class SessionHandler extends HttpSupport {
         }
 
         String body = readBody(ex);
-        if (body == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
 
         SessionCreateRequest request;
         try {
@@ -172,7 +168,7 @@ final class SessionHandler extends HttpSupport {
             if (!requireRole(ex, ApiRole.VIEWER)) {
                 return;
             }
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
         if (!requireRole(ex, ApiRole.OPERATOR)) {
@@ -180,10 +176,6 @@ final class SessionHandler extends HttpSupport {
         }
 
         String body = readBody(ex);
-        if (body == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
 
         com.shimizukenta.jsonhub.JsonHub root;
         try {
@@ -203,7 +195,10 @@ final class SessionHandler extends HttpSupport {
         String bindHost = optionalString(root, "bindHost");
 
         if (config == null || count < 1 || count > 100) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"count 必须在 1..100，且 config 必填\"}");
+            /* error 必须是稳定码：客户端按 code 分支（"这是请求参数问题"），
+               把人话塞进 error 会让按 code 判断的地方失效。句子放 message。 */
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-request\","
+                    + "\"message\":\"count 必须在 1..100，且 config 必填\"}");
             return;
         }
 
@@ -235,7 +230,9 @@ final class SessionHandler extends HttpSupport {
         /* 全部失败也不是 502：这是逐台创建的"多状态"结果，207 才能让客户端
            拿到逐台原因；502 会让人以为是网关/上游挂了。 */
         int status = okCount == count ? 201 : 207;
-        String json = "{\"created\":[" + created + "],\"failed\":[" + failed + "]}";
+        /* 信封与其它端点一致：ok 表示"这批请求本身被处理了"，
+           逐台成败在 created/failed 里说。 */
+        String json = "{\"ok\":true,\"created\":[" + created + "],\"failed\":[" + failed + "]}";
         respond(ex, status, json);
     }
 
@@ -284,7 +281,7 @@ final class SessionHandler extends HttpSupport {
         if (!requireRole(ex, ApiRole.VIEWER)) {
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET, POST, DELETE");
     }
 
 
@@ -303,7 +300,7 @@ final class SessionHandler extends HttpSupport {
         String path = ex.getRequestURI().getPath();
         if (path.endsWith("/host-sim")) {
             String id = path.substring(ApiPaths.SESSION_PREFIX.length(), path.length() - "/host-sim".length());
-            if (id.isBlank()) {
+            if (id == null || id.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-session-id\"}");
                 return;
             }
@@ -391,7 +388,7 @@ final class SessionHandler extends HttpSupport {
         }
 
         if ("message".equals(parts[1])) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
 
@@ -456,7 +453,7 @@ final class SessionHandler extends HttpSupport {
         /* v6:服务端压测 */
         if (parts.length == 2 && "burst".equals(parts[1])) {
             String body = readBody(ex);
-            if (body == null || body.isBlank()) {
+            if (body.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return;
             }
@@ -494,10 +491,6 @@ final class SessionHandler extends HttpSupport {
      */
     void sendSml(HttpExchange ex, String sessionId) throws IOException {
         String sml = readBody(ex, MAX_SML_BYTES);
-        if (sml == null) {
-            respond(ex, 413, "{\"ok\":false,\"error\":\"body-too-large\"}");
-            return;
-        }
         if (sml.isBlank()) {
             respond(ex, 400, "{\"ok\":false,\"error\":\"empty-sml\"}");
             return;
@@ -514,8 +507,10 @@ final class SessionHandler extends HttpSupport {
             respond(ex, 200, body);
         } catch (IllegalArgumentException e) {
             audit(ex, "send-sml", sessionId, "outcome=bad-sml bytes=" + sml.length());
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-sml\",\"message\":\""
-                    + json(e.getMessage()) + "\"}");
+            /* 解析细节只进日志：解析器的内部文本不是给调用方看的，
+               响应里给一句稳定错误码（与 v2 手动发送口径一致）。 */
+            LOG.error("SML 解析失败（会话 " + sessionId + "）", e);
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-sml\"}");
         } catch (IllegalStateException e) {
             audit(ex, "send-sml", sessionId, "outcome=not-open bytes=" + sml.length());
             respond(ex, 409, "{\"ok\":false,\"error\":\"session-not-open\"}");

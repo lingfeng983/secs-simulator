@@ -133,12 +133,13 @@ final class DeviceRuntimeHandler extends HttpSupport {
                 | com.shimizukenta.jsonhub.JsonHubIndexOutOfBoundsException e) {
             /* 请求体不是合法 JSON、或缺字段/类型不对（`root.get("ceid").longValue()`
                在缺键时 NPE、在字符串值时抛 UnsupportedOperation）：这是调用方的错。
-               v1 的编辑路径早就这么兜了，v2 之前漏了——一个截断的 body 就能打出 500。 */
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\",\"message\":\""
-                    + json(e.getMessage()) + "\"}");
+               v1 的编辑路径早就这么兜了，v2 之前漏了——一个截断的 body 就能打出 500。
+               解析器的内部消息只进日志，响应里给稳定错误码。 */
+            LOG.error("设备运行时请求体不是合法 JSON", e);
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
         } catch (IllegalArgumentException e) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-request\",\"message\":\""
-                    + json(e.getMessage()) + "\"}");
+            LOG.error("设备运行时请求参数不合法", e);
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-request\"}");
         }
     }
 
@@ -177,17 +178,13 @@ final class DeviceRuntimeHandler extends HttpSupport {
      */
     private void handleApplySectionsV2(HttpExchange ex, String deviceId) throws IOException {
         if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
         if (!requireRole(ex, ApiRole.OPERATOR)) {
             return;
         }
         String body = readBody(ex, MAX_CONFIG_BYTES);
-        if (body == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
         java.util.List<String> sections = new java.util.ArrayList<>();
         try {
             com.shimizukenta.jsonhub.JsonHub root = com.shimizukenta.jsonhub.JsonHub.fromJson(body);
@@ -222,7 +219,7 @@ final class DeviceRuntimeHandler extends HttpSupport {
             throws IOException {
         if (parts.length == 2) {
             if (!"GET".equals(method)) {
-                respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+                respondMethodNotAllowed(ex, "GET");
                 return;
             }
             if (!requireRole(ex, ApiRole.VIEWER)) {
@@ -242,7 +239,7 @@ final class DeviceRuntimeHandler extends HttpSupport {
             return;
         }
         if (!"POST".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
         if (!requireRole(ex, ApiRole.OPERATOR)) {
@@ -268,14 +265,10 @@ final class DeviceRuntimeHandler extends HttpSupport {
             return;
         }
         if (!"POST".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
         String sml = readBody(ex, MAX_SML_BYTES);
-        if (sml == null) {
-            respond(ex, 413, "{\"ok\":false,\"error\":\"body-too-large\"}");
-            return;
-        }
         if (sml.isBlank()) {
             respond(ex, 400, "{\"ok\":false,\"error\":\"empty-sml\"}");
             return;
@@ -291,8 +284,9 @@ final class DeviceRuntimeHandler extends HttpSupport {
             respond(ex, 200, result);
         } catch (IllegalArgumentException e) {
             audit(ex, "send-sml", deviceId, "outcome=bad-sml bytes=" + sml.length());
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-sml\",\"message\":\""
-                    + json(e.getMessage()) + "\"}");
+            /* 解析器内部消息只进日志：响应里给稳定错误码 */
+            LOG.error("手动发送 SML 解析失败（v2 设备 " + deviceId + "）", e);
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-sml\"}");
         } catch (IllegalStateException e) {
             audit(ex, "send-sml", deviceId, "outcome=not-open bytes=" + sml.length());
             respond(ex, 409, "{\"ok\":false,\"error\":\"device-offline\"}");
@@ -329,7 +323,7 @@ final class DeviceRuntimeHandler extends HttpSupport {
         } else if ("DELETE".equals(method)) {
             set = false;
         } else {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST, DELETE");
             return;
         }
         Integer alid = ConfigHandler.intOrNull(parts[3]);
@@ -344,10 +338,6 @@ final class DeviceRuntimeHandler extends HttpSupport {
         String text = query.getOrDefault("text", "");
         String categoryRaw = query.getOrDefault("category", "1");
         String body = readBody(ex);
-        if (body == null) {
-            respond(ex, 413, "{\"ok\":false,\"error\":\"body-too-large\"}");
-            return;
-        }
         if (!body.isBlank()) {
             try {
                 JsonHub root = JsonHub.fromJson(body);
@@ -399,7 +389,7 @@ final class DeviceRuntimeHandler extends HttpSupport {
             return;
         }
         if (!"GET".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
         String json = this.context.alarmsJsonV2(deviceId);
@@ -421,7 +411,7 @@ final class DeviceRuntimeHandler extends HttpSupport {
             return;
         }
         if (!"POST".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
         Integer ceid = ConfigHandler.intOrNull(parts[3]);

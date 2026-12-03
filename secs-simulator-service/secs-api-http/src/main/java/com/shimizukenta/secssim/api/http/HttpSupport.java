@@ -39,14 +39,23 @@ abstract class HttpSupport {
     static final int MAX_SML_BYTES = 64 * 1024;
 
     /**
-     * 读完一个请求体的时间上限。
+     * 读完一个请求体的时间上限（毫秒）。
      *
      * <p>防慢速正文攻击：声明 1 字节、然后每秒发 1 字节，只靠
      * {@code Content-Length} 预检是拦不住的。每读一块就检查一次总耗时，
-     * 超了直接按「正文不可用」处理。对端完全不动的情形由服务器层的
+     * 超了按「读超时」处理（408）——与「正文太大」（413）分开报，
+     * 客户端才知道该重试还是该减小载荷。对端完全不动的情形由服务器层的
      * 单请求 deadline 兜底（HttpExchange 不暴露 socket，设不了 SO_TIMEOUT）。</p>
+     *
+     * <p>测试可用 {@code -Dsecssim.http.readDeadlineMs=...} 调小，
+     * 否则验证 408 要等满 15 秒。</p>
      */
-    private static final long READ_DEADLINE_NANOS = 15_000L * 1_000_000L;
+    static final long READ_DEADLINE_MS_DEFAULT = 15_000L;
+
+    /** 读完一个请求体的时间上限（纳秒）；每次读取时取，便于测试调小。 */
+    private static long readDeadlineNanos() {
+        return Long.getLong("secssim.http.readDeadlineMs", READ_DEADLINE_MS_DEFAULT) * 1_000_000L;
+    }
 
     /**
      * 单次曲线预览窗口的最大跨度（24 小时）。
@@ -213,12 +222,47 @@ abstract class HttpSupport {
     }
 
     /**
+     * 请求体超过上限：调用方应回 413 {@code body-too-large}。
+     *
+     * <p>用异常而不是返回 {@code null}：正文超限与正文读超时是两回事，
+     * 混成一个 {@code null} 时调用方只能二选一地回状态码，
+     * 于是「慢速正文」被报成「太大」，
+     * 客户端既不知道该减小载荷还是该重试。</p>
+     */
+    static final class BodyTooLargeException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        BodyTooLargeException() {
+            super("body-too-large");
+        }
+    }
+
+    /**
+     * 读完请求体超时（慢速正文）：调用方应回 408 {@code request-timeout}。
+     *
+     * <p>与 {@link BodyTooLargeException} 分开的原因同上：
+     * 「对端一个字都不发」和「对端发了太多」要能分开报，
+     * 否则运维只能靠猜。</p>
+     */
+    static final class BodyReadTimeoutException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        BodyReadTimeoutException() {
+            super("request-timeout");
+        }
+    }
+
+    /**
      * 读请求体并限制长度。
      *
      * @param ex    交换
      * @param limit 字节上限
-     * @return 正文；超过上限返回 {@code null}
-     * @throws IOException 读失败
+     * @return 正文
+     * @throws IOException              读失败
+     * @throws BodyTooLargeException    正文超过上限（应回 413）
+     * @throws BodyReadTimeoutException 读完正文超时（应回 408）
      */
     protected static String readBody(HttpExchange ex, int limit) throws IOException {
         /* 先看声明的长度：Content-Length 巨大 + 每秒 1 字节是打满请求线程的标准手法，
@@ -227,7 +271,7 @@ abstract class HttpSupport {
         if (declared != null && !declared.isBlank()) {
             try {
                 if (Long.parseLong(declared.trim()) > limit) {
-                    return null;
+                    throw new BodyTooLargeException();
                 }
             } catch (NumberFormatException ignored) {
                 /* 非法 Content-Length 交给下面的读取与 JDK 处理 */
@@ -236,28 +280,32 @@ abstract class HttpSupport {
         /* 声明值不可信（而且 chunked 请求根本没有 Content-Length），所以自己分块读，
            每读一块检查一次总耗时——否则「声明 1 字节、每秒发 1 字节」能把一个
            请求线程占满整整 120 秒的服务器 deadline。 */
-        long deadline = System.nanoTime() + READ_DEADLINE_NANOS;
+        long deadline = System.nanoTime() + readDeadlineNanos();
         byte[] buffer = new byte[8192];
         java.io.ByteArrayOutputStream collected = new java.io.ByteArrayOutputStream();
-        try (InputStream in = ex.getRequestBody()) {
-            while (collected.size() <= limit) {
-                int want = Math.min(buffer.length, limit + 1 - collected.size());
-                int read = in.read(buffer, 0, want);
-                if (read < 0) {
-                    break;
-                }
-                if (read == 0) {
-                    continue;
-                }
-                collected.write(buffer, 0, read);
-                if (System.nanoTime() > deadline) {
-                    return null;
-                }
+        /* 不在这里关请求体流：关掉它之后 JDK 会把这次交换标记成"已关闭"，
+           后面再写响应就写不出去了——而"读超时"恰恰要在读完之前给出响应。
+           请求体流由交换结束时统一回收。 */
+        InputStream in = ex.getRequestBody();
+        while (collected.size() <= limit) {
+            int want = Math.min(buffer.length, limit + 1 - collected.size());
+            int read = in.read(buffer, 0, want);
+            if (read < 0) {
+                break;
+            }
+            if (read == 0) {
+                continue;
+            }
+            collected.write(buffer, 0, read);
+            if (System.nanoTime() > deadline) {
+                /* 慢速正文：对方还在慢慢发，不是"发得太多"。
+                   两者必须分开报，否则客户端只会一直重试同一个慢请求。 */
+                throw new BodyReadTimeoutException();
             }
         }
         byte[] bytes = collected.toByteArray();
         if (bytes.length > limit) {
-            return null;
+            throw new BodyTooLargeException();
         }
         return new String(bytes, StandardCharsets.UTF_8);
     }
@@ -277,13 +325,10 @@ abstract class HttpSupport {
      * @param ex    交换
      * @param limit 字节上限
      * @return 正文
-     * @throws IllegalArgumentException 正文为空或超过上限
+     * @throws IllegalArgumentException 正文为空
      */
     protected static String requireBody(HttpExchange ex, int limit) throws IOException {
         String body = readBody(ex, limit);
-        if (body == null) {
-            throw new IllegalArgumentException("请求体超过上限 " + limit + " 字节");
-        }
         if (body.trim().isEmpty()) {
             throw new IllegalArgumentException("请求体为空");
         }
@@ -322,14 +367,9 @@ abstract class HttpSupport {
      * @throws IOException 写响应失败
      */
     protected JsonHub readJsonObject(HttpExchange ex, int limit) throws IOException {
+        /* 正文超限由 readBody 抛 BodyTooLargeException 表达，
+           由服务器统一出口回 413 body-too-large：各端点不必各写一遍。 */
         String raw = readBody(ex, limit);
-        if (raw == null) {
-            /* readBody 只在超过上限时返回 null（空正文返回的是空串），
-               所以这里能精确报"太大"而不是含糊的 bad-body——客户端据此
-               知道该减小载荷，而不是去检查自己到底发了什么。 */
-            respond(ex, 413, "{\"ok\":false,\"error\":\"body-too-large\"}");
-            return null;
-        }
         if (raw.isBlank()) {
             respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
             return null;
@@ -504,7 +544,23 @@ abstract class HttpSupport {
         return false;
     }
 
-    /** 回 JSON 正文。405 统一带 Allow 头由调用方补充（方法分发处最清楚允许哪些方法）。 */
+    /**
+     * 回 405：必须带 {@code Allow} 头（RFC 9110 §15.5.6）。
+     *
+     * <p>方法不允许时，客户端要靠 {@code Allow} 才知道这个资源支持哪些方法；
+     * 没有这个头，调用方只能去猜或者干脆放弃。允许哪些方法在<b>方法分发处</b>
+     * 最清楚，所以由调用方把清单传进来，而不是在这里猜。</p>
+     *
+     * @param ex      交换
+     * @param allowed 允许的方法列表，如 {@code "GET, POST"}
+     * @throws IOException 写响应失败
+     */
+    protected static void respondMethodNotAllowed(HttpExchange ex, String allowed) throws IOException {
+        ex.getResponseHeaders().set("Allow", allowed);
+        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+    }
+
+    /** 回 JSON 正文。405 走 {@link #respondMethodNotAllowed}（带 Allow 头）。 */
     protected static void respond(HttpExchange ex, int status, String body) throws IOException {
         LAST_STATUS.set(status);
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);

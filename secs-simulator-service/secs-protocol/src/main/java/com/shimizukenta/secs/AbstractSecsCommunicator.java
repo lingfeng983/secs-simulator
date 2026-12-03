@@ -14,6 +14,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 
 import com.shimizukenta.secs.gem.Gem;
 import com.shimizukenta.secs.secs2.Secs2;
@@ -165,11 +167,7 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 			this.opened = true;
 		}
 		
-		executeLogQueueTask();
-		executeMsgRecvQueueTask();
-		executeTrySendMsgPassThroughQueueTask();
-		executeSendedMsgPassThroughQueueTask();
-		executeRecvMsgPassThroughQueueTask();
+		executeDispatchTask();
 	}
 	
 	@Override
@@ -222,6 +220,22 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 	}
 	
 	@Override
+	public void openAndWaitUntilCommunicating(long timeoutMs)
+			throws IOException, InterruptedException {
+		
+		synchronized ( this ) {
+			if ( ! isOpen() ) {
+				open();
+			}
+		}
+		
+		if ( ! communicatable.waitUntilTrue(timeoutMs) ) {
+			throw new SecsCommunicateTimeoutException(
+					"等待通信建立超时（" + timeoutMs + " ms）");
+		}
+	}
+	
+	@Override
 	public Optional<SecsMessage> send(int strm, int func, boolean wbit)
 			throws SecsSendMessageException, SecsWaitReplyMessageException, SecsException
 			, InterruptedException {
@@ -263,7 +277,63 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 
 	/** 日志队列上限：日志比报文更可丢。 */
 	private static final int LOG_QUEUE_CAPACITY = 4096;
-
+	
+	/** 分发线程空转时的休眠间隔（毫秒）：兼顾时延与 CPU。 */
+	private static final long DISPATCH_IDLE_MS = 5L;
+	
+	/** 分发线程的等待锁：任一队列入队时唤醒它，既不空转也不睡过消息。 */
+	private final ReentrantLock dispatchLock = new ReentrantLock();
+	
+	/** 分发线程的唤醒条件。 */
+	private final Condition dispatchSignal = this.dispatchLock.newCondition();
+	
+	/**
+	 * 队列入队后唤醒分发线程。
+	 *
+	 * <p>合并成一条分发线程后，空闲等待一度写成
+	 * {@code logQueue.poll(DISPATCH_IDLE_MS, MILLISECONDS)}：{@code poll} 会
+	 * <b>取走</b>元素并把结果丢掉，那一条日志就此凭空消失——日志监听器永远收不到，
+	 * 现场表现为"日志停在那里不动"。这里改成条件变量：入队时 signal，
+	 * 分发线程醒来再取，既不丢消息也不空转。</p>
+	 */
+	private void signalDispatch() {
+		this.dispatchLock.lock();
+		try {
+			this.dispatchSignal.signalAll();
+		}
+		finally {
+			this.dispatchLock.unlock();
+		}
+	}
+	
+	/** 五条队列里还有没有待处理项。 */
+	private boolean hasPendingDispatch() {
+		return ! this.logQueue.isEmpty()
+				|| ! this.msgRecvQueue.isEmpty()
+				|| ! this.trySendMsgPassThroughQueue.isEmpty()
+				|| ! this.sendedMsgPassThroughQueue.isEmpty()
+				|| ! this.recvMsgPassThroughQueue.isEmpty();
+	}
+	
+	/**
+	 * 空闲时等一小拍。
+	 *
+	 * <p>拿到锁之前可能已经有入队（那次 signal 会丢），所以再查一次队列，
+	 * 保证不会睡过一条消息。</p>
+	 *
+	 * @throws InterruptedException 等待被中断
+	 */
+	private void awaitDispatch() throws InterruptedException {
+		this.dispatchLock.lock();
+		try {
+			if ( ! this.hasPendingDispatch() ) {
+				this.dispatchSignal.await(DISPATCH_IDLE_MS, TimeUnit.MILLISECONDS);
+			}
+		}
+		finally {
+			this.dispatchLock.unlock();
+		}
+	}
 	/** 入队；满了丢最旧再来一次。 */
 	private static <T> boolean offerDroppingOldest(BlockingQueue<T> queue, T value) {
 		if ( queue.offer(value) ) {
@@ -275,23 +345,32 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 
 	private final BlockingQueue<SecsMessage> msgRecvQueue = new LinkedBlockingQueue<>(MSG_QUEUE_CAPACITY);
 	
-	private void executeMsgRecvQueueTask() {
-		executeLoopTask(() -> {
-			SecsMessage msg = msgRecvQueue.take();
-			msgRecvListeners.forEach(l -> {
-				/* 单个监听器的异常不能连累其它监听器与后续报文 */
-				try {
-					l.received(msg);
-				}
-				catch ( RuntimeException e ) {
-					notifyLog(e);
-				}
-			});
+	/**
+	 * 取一条待分派的报文（无阻塞）。
+	 * 
+	 * @return 取到返回 {@code true}；队列空返回 {@code false}
+	 */
+	private boolean dispatchMsgRecvOnce() {
+		final SecsMessage msg = this.msgRecvQueue.poll();
+		if ( msg == null ) {
+			return false;
+		}
+		this.msgRecvListeners.forEach(l -> {
+			/* 单个监听器的异常不能连累其它监听器与后续报文 */
+			try {
+				l.received(msg);
+			}
+			catch ( RuntimeException e ) {
+				notifyLog(e);
+			}
 		});
+		return true;
 	}
 	
 	protected final boolean offerMsgRecvQueue(SecsMessage msg) {
-		return offerDroppingOldest(msgRecvQueue, msg);
+		final boolean r = offerDroppingOldest(msgRecvQueue, msg);
+		signalDispatch();
+		return r;
 	}
 	
 	protected void notifyReceiveMessage(SecsMessage msg) {
@@ -313,31 +392,54 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 	}
 	
 	private final BlockingQueue<SecsLog> logQueue = new LinkedBlockingQueue<>(LOG_QUEUE_CAPACITY);
+
 	
-	private void executeLogQueueTask() {
-		
-		this.executorService().execute(() -> {
-			
-			try {
-				for ( ;; ) {
-					final SecsLog log = logQueue.take();
-					dispatchLog(log);
+	/**
+	 * 取一条待派发的日志（无阻塞）。
+	 * 
+	 * @return 取到返回 {@code true}；队列空返回 {@code false}
+	 */
+	private boolean dispatchLogOnce() {
+		final SecsLog log = this.logQueue.poll();
+		if ( log == null ) {
+			return false;
+		}
+		dispatchLog(log);
+		return true;
+	}
+	
+	/**
+	 * 一条分发线程轮询全部五条队列。
+	 * 
+	 * <p>
+	 * 以前每条队列各起一条常驻线程：一个通信器就是 5 条线程，会话一多
+	 * （每个会话一个通信器）线程数线性上涨。合并成一条后，空队列只花一次
+	 * 轮询；有消息的队列下一拍就被取走，延迟上限是一个 {@code DISPATCH_IDLE_MS}。
+	 * </p>
+	 */
+	private void executeDispatchTask() {
+		executeLoopTask(() -> {
+			for ( ;; ) {
+				boolean idle = true;
+				if ( this.dispatchLogOnce() ) {
+					idle = false;
 				}
-			}
-			catch ( InterruptedException ignore ) {
-			}
-			
-			try {
-				for ( ;; ) {
-					
-					final SecsLog log = logQueue.poll(100L, TimeUnit.MILLISECONDS);
-					if ( log == null ) {
-						break;
-					}
-					dispatchLog(log);
+				if ( this.dispatchMsgRecvOnce() ) {
+					idle = false;
 				}
-			}
-			catch ( InterruptedException ignore ) {
+				if ( this.dispatchTrySendMsgPassThroughOnce() ) {
+					idle = false;
+				}
+				if ( this.dispatchSendedMsgPassThroughOnce() ) {
+					idle = false;
+				}
+				if ( this.dispatchRecvMsgPassThroughOnce() ) {
+					idle = false;
+				}
+				if ( idle ) {
+					/* 没有待处理项：等一小拍（入队会 signal 唤醒），别把 CPU 跑满 */
+					this.awaitDispatch();
+				}
 			}
 		});
 	}
@@ -355,7 +457,9 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 	}
 	
 	protected final boolean offerLogQueue(AbstractSecsLog log) {
-		return offerDroppingOldest(logQueue, log);
+		final boolean r = offerDroppingOldest(logQueue, log);
+		signalDispatch();
+		return r;
 	}
 	
 	protected void notifyLog(AbstractSecsLog log) {
@@ -405,22 +509,31 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 	
 	private final BlockingQueue<SecsMessage> trySendMsgPassThroughQueue = new LinkedBlockingQueue<>(MSG_QUEUE_CAPACITY);
 	
-	private void executeTrySendMsgPassThroughQueueTask() {
-		executeLoopTask(() -> {
-			SecsMessage msg = trySendMsgPassThroughQueue.take();
-			trySendMsgPassThroughListeners.forEach(l -> {
-				try {
-					l.passThrough(msg);
-				}
-				catch ( RuntimeException e ) {
-					notifyLog(e);
-				}
-			});
+	/**
+	 * 取一条 try-send 透传报文（无阻塞）。
+	 * 
+	 * @return 取到返回 {@code true}；队列空返回 {@code false}
+	 */
+	private boolean dispatchTrySendMsgPassThroughOnce() {
+		final SecsMessage msg = this.trySendMsgPassThroughQueue.poll();
+		if ( msg == null ) {
+			return false;
+		}
+		this.trySendMsgPassThroughListeners.forEach(l -> {
+			try {
+				l.passThrough(msg);
+			}
+			catch ( RuntimeException e ) {
+				notifyLog(e);
+			}
 		});
+		return true;
 	}
 	
 	protected final boolean offerTrySendMsgPassThroughQueue(SecsMessage msg) {
-		return offerDroppingOldest(trySendMsgPassThroughQueue, msg);
+		final boolean r = offerDroppingOldest(trySendMsgPassThroughQueue, msg);
+		signalDispatch();
+		return r;
 	}
 	
 	protected void notifyTrySendMessagePassThrough(SecsMessage msg) {
@@ -443,22 +556,31 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 	
 	private final BlockingQueue<SecsMessage> sendedMsgPassThroughQueue = new LinkedBlockingQueue<>(MSG_QUEUE_CAPACITY);
 	
-	private void executeSendedMsgPassThroughQueueTask() {
-		executeLoopTask(() -> {
-			SecsMessage msg = sendedMsgPassThroughQueue.take();
-			sendedMsgPassThroughListeners.forEach(l -> {
-				try {
-					l.passThrough(msg);
-				}
-				catch ( RuntimeException e ) {
-					notifyLog(e);
-				}
-			});
+	/**
+	 * 取一条已发送透传报文（无阻塞）。
+	 * 
+	 * @return 取到返回 {@code true}；队列空返回 {@code false}
+	 */
+	private boolean dispatchSendedMsgPassThroughOnce() {
+		final SecsMessage msg = this.sendedMsgPassThroughQueue.poll();
+		if ( msg == null ) {
+			return false;
+		}
+		this.sendedMsgPassThroughListeners.forEach(l -> {
+			try {
+				l.passThrough(msg);
+			}
+			catch ( RuntimeException e ) {
+				notifyLog(e);
+			}
 		});
+		return true;
 	}
 	
 	protected final boolean offerSendedMsgPassThroughQueue(SecsMessage msg) {
-		return offerDroppingOldest(sendedMsgPassThroughQueue, msg);
+		final boolean r = offerDroppingOldest(sendedMsgPassThroughQueue, msg);
+		signalDispatch();
+		return r;
 	}
 	
 	protected void notifySendedMessagePassThrough(SecsMessage msg) {
@@ -481,22 +603,31 @@ public abstract class AbstractSecsCommunicator implements SecsCommunicator {
 	
 	private final BlockingQueue<SecsMessage> recvMsgPassThroughQueue = new LinkedBlockingQueue<>(MSG_QUEUE_CAPACITY);
 	
-	private void executeRecvMsgPassThroughQueueTask() {
-		executeLoopTask(() -> {
-			SecsMessage msg = recvMsgPassThroughQueue.take();
-			recvMsgPassThroughListeners.forEach(l -> {
-				try {
-					l.passThrough(msg);
-				}
-				catch ( RuntimeException e ) {
-					notifyLog(e);
-				}
-			});
+	/**
+	 * 取一条接收透传报文（无阻塞）。
+	 * 
+	 * @return 取到返回 {@code true}；队列空返回 {@code false}
+	 */
+	private boolean dispatchRecvMsgPassThroughOnce() {
+		final SecsMessage msg = this.recvMsgPassThroughQueue.poll();
+		if ( msg == null ) {
+			return false;
+		}
+		this.recvMsgPassThroughListeners.forEach(l -> {
+			try {
+				l.passThrough(msg);
+			}
+			catch ( RuntimeException e ) {
+				notifyLog(e);
+			}
 		});
+		return true;
 	}
 	
 	protected final boolean offerRecvMsgPassThroughQueue(SecsMessage msg) {
-		return offerDroppingOldest(recvMsgPassThroughQueue, msg);
+		final boolean r = offerDroppingOldest(recvMsgPassThroughQueue, msg);
+		signalDispatch();
+		return r;
 	}
 	
 	protected void notifyReceiveMessagePassThrough(SecsMessage msg) {

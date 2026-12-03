@@ -19,13 +19,18 @@ const KIND_LABEL: Record<Toast['kind'], string> = {
  *
  * <p>固定在右下角：用户刚点完按钮，视线还在那一块，
  * 反馈就该从那儿冒出来，而不是安静地跑到页面最底下。</p>
+ *
+ * <p>每条提示自己是一个 live region：成功/提示用 {@code role="status"}（polite，
+ * 不打断读屏正在念的内容），失败用 {@code role="alert"}（assertive）——
+ * "保存被拒""重启失败"这种事用户必须马上知道，埋在 polite 队列里等半天
+ * 才被念出来，等于没提示。</p>
  */
 export function ToastHost({ toasts, onDismiss, onDismissAll }: ToastHostProps): JSX.Element | null {
   if (toasts.length === 0) {
     return null;
   }
   return (
-    <div className="toast-host" role="status" aria-live="polite">
+    <div className="toast-host">
       {toasts.length > 1 && (
         <div className="toast-bulk">
           <button type="button" onClick={onDismissAll}>
@@ -34,7 +39,11 @@ export function ToastHost({ toasts, onDismiss, onDismissAll }: ToastHostProps): 
         </div>
       )}
       {toasts.map((toast) => (
-        <div key={toast.id} className={`toast toast-${toast.kind}`}>
+        <div
+          key={toast.id}
+          className={`toast toast-${toast.kind}`}
+          role={toast.kind === 'error' ? 'alert' : 'status'}
+        >
           <div className="toast-head">
             <span className="toast-kind">{KIND_LABEL[toast.kind]}</span>
             <span className="toast-title">{toast.title}</span>

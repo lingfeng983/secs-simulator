@@ -42,6 +42,10 @@ public abstract class AbstractBooleanProperty extends AbstractProperty<Boolean>
 	}
 
 	@Override
+	public boolean waitUntilTrue(long timeoutMs) throws InterruptedException {
+		return waitUntil(Boolean.TRUE, timeoutMs);
+	}
+		@Override
 	public void waitUntilFalse() throws InterruptedException {
 		waitUntil(Boolean.FALSE);
 	}

@@ -35,7 +35,7 @@ final class OpsHandler extends HttpSupport {
             return;
         }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
         String body = this.context.overviewJson();
@@ -58,7 +58,7 @@ final class OpsHandler extends HttpSupport {
             return;
         }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
 
@@ -144,7 +144,7 @@ final class OpsHandler extends HttpSupport {
             return;
         }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
 
@@ -190,6 +190,10 @@ final class OpsHandler extends HttpSupport {
      * 切换记进审计。</p>
      */
     void handleLogLevel(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/log-levelXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.LOG_LEVEL)) {
+            return;
+        }
         if ("GET".equalsIgnoreCase(ex.getRequestMethod())) {
             if (!requireRole(ex, ApiRole.VIEWER)) {
                 return;
@@ -202,10 +206,6 @@ final class OpsHandler extends HttpSupport {
                 return;
             }
             String body = readBody(ex);
-            if (body == null) {
-                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-                return;
-            }
             String level = null;
             try {
                 com.shimizukenta.jsonhub.JsonHub root = com.shimizukenta.jsonhub.JsonHub.fromJson(body);
@@ -230,6 +230,6 @@ final class OpsHandler extends HttpSupport {
         if (!requireRole(ex, ApiRole.VIEWER)) {
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET, PUT");
     }
 }

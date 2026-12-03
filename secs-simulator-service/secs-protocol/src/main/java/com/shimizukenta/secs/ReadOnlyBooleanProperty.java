@@ -26,7 +26,20 @@ public interface ReadOnlyBooleanProperty extends ReadOnlyProperty<Boolean> {
 	 * @throws InterruptedException
 	 */
 	public void waitUntilTrue() throws InterruptedException;
-	
+	/**
+	 * Waiting until True, with timeout.
+	 * 
+	 * <p>
+	 * Blocking-method.<br />
+	 * Waiting until {@code get().booleanValue() == true}, bounded by a deadline.
+	 * </p>
+	 * 
+	 * @param timeoutMs timeout in milliseconds
+	 * @return {@code true} if it became true before the deadline; {@code false} on timeout
+	 * @throws InterruptedException if interrupted while waiting
+	 */
+	public boolean waitUntilTrue(long timeoutMs) throws InterruptedException;
+		
 	/**
 	 * Waiting until False.
 	 * 

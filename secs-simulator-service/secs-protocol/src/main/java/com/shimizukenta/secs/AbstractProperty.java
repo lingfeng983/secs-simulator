@@ -4,6 +4,7 @@ import java.io.Serializable;
 import java.util.Collection;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Value Getter, Setter, Value-Change-Observer<br />
@@ -99,6 +100,38 @@ public abstract class AbstractProperty<T> implements Property<T>, Serializable {
 					return;
 				}
 				sync.wait();
+			}
+		}
+	}
+	
+	/**
+	 * Wait until value equals v, with timeout.
+	 * 
+	 * <p>
+	 * Deadline-based loop: the remaining time is recomputed after every wake-up.
+	 * A single {@code wait(timeout)} would end the wait early on an unrelated
+	 * {@code notifyAll} (the value changed to something else), turning a long
+	 * wait into a false timeout.
+	 * </p>
+	 * 
+	 * @param v         target value
+	 * @param timeoutMs timeout in milliseconds; &lt;= 0 checks the current value only
+	 * @return {@code true} if reached before the deadline; {@code false} on timeout
+	 * @throws InterruptedException if interrupted while waiting
+	 */
+	@Override
+	public boolean waitUntil(T v, long timeoutMs) throws InterruptedException {
+		final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+		synchronized ( sync ) {
+			for ( ;; ) {
+				if ( Objects.equals(get(), v) ) {
+					return true;
+				}
+				final long remaining = deadline - System.nanoTime();
+				if ( remaining <= 0L ) {
+					return false;
+				}
+				sync.wait( Math.max( 1L, TimeUnit.NANOSECONDS.toMillis(remaining) ) );
 			}
 		}
 	}

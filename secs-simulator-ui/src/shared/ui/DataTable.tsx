@@ -5,6 +5,17 @@ import { usePersistentState } from '../../state/usePersistentState';
 import { EmptyState } from './EmptyState';
 import { Icon } from './Icon';
 
+/**
+ * 事件目标是不是行内的可交互元素（复选框 / 链接 / 按钮 / 输入框）。
+ *
+ * <p>整行可点时，行里那些控件自己处理点击：再冒泡到行上就会"勾一格"和
+ * "下钻"一起触发，用户以为只是勾选，结果被带去了详情页。</p>
+ */
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return target instanceof Element
+    && target.closest('a, button, input, select, textarea, [role="button"], [role="checkbox"]') !== null;
+}
+
 /** 一列。 */
 export interface Column<T> {
   /** 列标识，排序与导出都按它定位。 */
@@ -55,6 +66,13 @@ export interface DataTableProps<T> {
   onImport?: (rows: Record<string, string>[]) => void | Promise<void>;
   /** 导入按钮的说明（默认按导出时的表头解析）。 */
   importHint?: string;
+  /**
+   * 导入失败时的回调（参数是失败原因）。
+   *
+   * <p>不给也在表格上方显示一条错误提示——导入失败以前走的是 {@code window.alert}，
+   * 整个应用里只有这一处弹系统框，样式和位置都跟其它报错对不上。</p>
+   */
+  onImportError?: (message: string) => void;
   /** 每行的附加类名，用来标异常行。 */
   rowClassName?: (row: T) => string | undefined;
   /** 默认排序。 */
@@ -96,6 +114,7 @@ export function DataTable<T>({
   onExported,
   onImport,
   importHint,
+  onImportError,
   rowClassName,
   defaultSort,
   pageSize,
@@ -107,6 +126,8 @@ export function DataTable<T>({
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortState | null>(defaultSort ?? null);
   const [page, setPage] = useState(0);
+  /* 导入失败的原因；空串 = 没有失败。放在表格上方说清楚，不再弹系统框。 */
+  const [importError, setImportError] = useState('');
   /* 列宽（px）：拖拽手柄更新；键为列 key。
      有 tableKey 才持久化；没有时只存组件内——用一个共享假键会让两张匿名表互相踩列宽。 */
   const [localWidths, setLocalWidths] = useState<Record<string, number>>({});
@@ -242,13 +263,23 @@ export function DataTable<T>({
         .filter((row) => row.some((cell) => cell.trim() !== ''))
         .map((row) => Object.fromEntries(headers.map((header, index) => [header, row[index] ?? ''])));
       await onImport(records);
+      setImportError('');
     } catch (error) {
-      window.alert(`导入失败：${(error as Error).message}`);
+      /* 失败原因走两条路：表内一条错误提示（一定看得到），
+         再交给调用方弹一条 toast（和其它操作失败一个口径）。
+         以前这里只有 window.alert——全应用独一份的系统框，样式位置都跟别处对不上。 */
+      const reason = (error as Error).message;
+      setImportError(reason);
+      onImportError?.(reason);
     }
   };
 
   return (
     <div className="table-wrap">
+      {importError !== '' && (
+        /* 导入失败就地说明：以前弹的是 window.alert，全应用独一份的系统框 */
+        <p className="inline-note danger" role="alert">导入失败：{importError}</p>
+      )}
       {(searchPlaceholder !== undefined || toolbar !== undefined || toolbarEnd !== undefined
         || exportName !== undefined || onImport !== undefined) && (
         <div className="table-toolbar">
@@ -347,28 +378,42 @@ export function DataTable<T>({
                             : 'none'
                           : undefined
                       }
-                      /* 可排序表头本身就是按钮：键盘用户也要能排序，
-                         所以给 tabIndex/role 和 Enter/Space 处理 */
-                      role={sortable ? 'button' : undefined}
-                      tabIndex={sortable ? 0 : undefined}
-                      onClick={sortable ? () => toggleSort(column.key) : undefined}
-                      onKeyDown={
-                        sortable
-                          ? (event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                /* 空格默认会滚动页面，必须拦掉 */
-                                event.preventDefault();
-                                toggleSort(column.key);
-                              }
-                            }
-                          : undefined
-                      }
                     >
-                      {column.headerContent ?? column.header}
-                      {sortable && (
-                        <span className={`sort-mark${active ? ' is-active' : ''}`} aria-hidden="true">
-                          {active ? (sort?.direction === 'asc' ? ' ▲' : ' ▼') : ' ⇅'}
-                        </span>
+                      {/* 排序动作放在真正的 <button> 上，<th> 保持 columnheader 语义。
+                          以前把 role="button" 挂在 <th> 本身：列头不再是列头，
+                          同一元素上的 aria-sort 也跟着失效，读屏既不念列名也不念排序状态。 */}
+                      {sortable ? (
+                        column.headerContent === undefined ? (
+                          <button
+                            type="button"
+                            className="th-sort"
+                            onClick={() => toggleSort(column.key)}
+                            title={`按「${column.header}」排序`}
+                          >
+                            {column.header}
+                            <span className={`sort-mark${active ? ' is-active' : ''}`} aria-hidden="true">
+                              {active ? (sort?.direction === 'asc' ? ' ▲' : ' ▼') : ' ⇅'}
+                            </span>
+                          </button>
+                        ) : (
+                          /* 表头里已经有控件（"选择"列的全选复选框）：不能塞进按钮里
+                             （按钮套按钮/复选框，读屏与键盘都乱），排序单独给一个小按钮。 */
+                          <>
+                            {column.headerContent}
+                            <button
+                              type="button"
+                              className="th-sort th-sort--only-mark"
+                              onClick={() => toggleSort(column.key)}
+                              aria-label={`按「${column.header}」排序`}
+                            >
+                              <span className={`sort-mark${active ? ' is-active' : ''}`} aria-hidden="true">
+                                {active ? (sort?.direction === 'asc' ? ' ▲' : ' ▼') : ' ⇅'}
+                              </span>
+                            </button>
+                          </>
+                        )
+                      ) : (
+                        column.headerContent ?? column.header
                       )}
                       {tableKey !== undefined && (
                         <span
@@ -402,7 +447,37 @@ export function DataTable<T>({
                 <tr
                   key={rowKey(row)}
                   className={rowClassName?.(row)}
-                  onClick={onRowClick === undefined ? undefined : () => onRowClick(row)}
+                  /* 整行可下钻的行必须能被键盘走到：以前只有 onClick + 手型光标，
+                     键盘用户完全够不着这张表（设备清单、主机清单、审计都是这种行）。
+                     <tr> 不改 role：改成 button 会把行里的 cell 语义一起抹掉，
+                     读屏就念不出「哪一列是什么」了。 */
+                  tabIndex={onRowClick === undefined ? undefined : 0}
+                  onClick={
+                    onRowClick === undefined
+                      ? undefined
+                      : (event) => {
+                          /* 行内控件自己处理点击，不连带触发下钻 */
+                          if (isInteractiveTarget(event.target)) {
+                            return;
+                          }
+                          onRowClick(row);
+                        }
+                  }
+                  onKeyDown={
+                    onRowClick === undefined
+                      ? undefined
+                      : (event) => {
+                          /* 焦点在行内控件上时，Enter/Space 归控件，不当作"激活这一行" */
+                          if (event.target !== event.currentTarget) {
+                            return;
+                          }
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            /* 空格默认会滚动页面，必须拦掉 */
+                            event.preventDefault();
+                            onRowClick(row);
+                          }
+                        }
+                  }
                   onDoubleClick={
                     onRowDoubleClick === undefined ? undefined : () => onRowDoubleClick(row)
                   }

@@ -276,10 +276,13 @@ class ConfigApiTest {
 
         try {
             HttpResponse<String> response = put("/api/v1/configs/line1.json", huge, OPERATOR_PASS);
-            assertEquals(400, response.statusCode(), response.body());
+            /* 超长是 413（Payload Too Large）：与"正文坏了"的 400 不是一回事，
+               客户端据此知道该减小载荷而不是检查自己发的东西 */
+            assertEquals(413, response.statusCode(), response.body());
+            assertTrue(response.body().contains("body-too-large"), response.body());
         }
         catch ( IOException e ) {
-            /* 服务端只凭 Content-Length 就判定超限，回 400 后立刻关连接；
+            /* 服务端只凭 Content-Length 就判定超限，回 413 后立刻关连接；
                客户端此时还在写 300KB，能不能读到响应取决于两边时序。
                Linux runner 上偶尔报成 "header parser received no bytes"——
                连接被拒同样是拒绝，关键断言在下面：正文没落到保存逻辑。 */

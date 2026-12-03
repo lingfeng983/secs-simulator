@@ -9,6 +9,7 @@ import { DEVICE_STATUS_LABEL, deviceStatus, type DeviceStatus } from '../../shar
 import { controlStateLabel } from '../../shared/lib/controlState';
 import type { PanelBaseProps } from './types';
 import { DEFAULT_REGION } from '../../state/useRegions';
+import { dropDraft } from '../../state/configDraftStore';
 import { STATE_FILTER_ORDER, openTargetOf, useDeviceRows } from './deviceOpsRows';
 import { deviceOpsColumns } from './deviceOpsColumns';
 import { CreateDeviceModal, batchDeviceName, parseBatchNumbers, type CreateDeviceDraft } from './CreateDeviceModal';
@@ -279,6 +280,9 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
         const status = await backend.deleteConfig(configs[index]);
         if (status === 200) {
           done += 1;
+          /* 配置没了，这份草稿也没人再打开：留在仓库里只是白占内存，
+             而且同名配置重建后会被旧草稿"认领"。 */
+          dropDraft(configs[index]);
         } else if (status === 404) {
           missing += 1;
         }
@@ -381,9 +385,12 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
       }
       if (result.created.length === 0) {
         const first = result.failed[0];
-        setCreateError(first === undefined
-          ? '一台都没有创建'
-          : `一台都没有创建：${first.name} ${first.message}`);
+        /* 后端给的原因清单优先：它说得清"前缀不能带斜杠"这类问题，
+           只报"一台都没有创建"的话用户根本不知道该改哪。 */
+        const reason = first !== undefined
+          ? `${first.name} ${first.message}`
+          : (result.problems.length > 0 ? result.problems.slice(0, 3).join('；') : '');
+        setCreateError(reason === '' ? '一台都没有创建' : `一台都没有创建：${reason}`);
         return;
       }
       setCreateOpen(false);

@@ -36,7 +36,7 @@ final class EventScheduler {
      *
      * <p>预览必须与"现在界面上的编排"一致，否则刚加的计划在预览里看不见。</p>
      */
-    EventSchedule previewSchedule() {
+    synchronized EventSchedule previewSchedule() {
         return new EventSchedule(this.schedule.plans().stream()
                 .filter(plan -> !this.disabledPlans.contains(plan.id()))
                 .toList());
@@ -54,7 +54,7 @@ final class EventScheduler {
      * @param planId 计划标识
      * @return 命中的计划；不存在返回 {@code null}
      */
-    EventPlan findPlan(String planId) {
+    synchronized EventPlan findPlan(String planId) {
         for (EventPlan plan : this.schedule.plans()) {
             if (plan.id().equals(planId)) {
                 return plan;
@@ -357,7 +357,7 @@ final class EventScheduler {
      * @param ceidOwner CEID → 归属单元名（由会话从设备模型反查）
      * @return JSON 文本
      */
-    String eventsJson(java.util.function.IntFunction<String> ceidOwner) {
+    synchronized String eventsJson(java.util.function.IntFunction<String> ceidOwner) {
         /* v1 列表也带活倒计时：周期计划启动后界面「下次事件」列才有数（评审 HH） */
         java.util.Map<String, PlanRuntimeStat> live = new java.util.LinkedHashMap<>();
         for (EventPlan plan : this.schedule.plans()) {
@@ -378,7 +378,7 @@ final class EventScheduler {
      * @param stats     planId → 运行统计
      * @return JSON 文本
      */
-    String eventsJson(java.util.function.IntFunction<String> ceidOwner,
+    synchronized String eventsJson(java.util.function.IntFunction<String> ceidOwner,
                       java.util.Map<String, PlanRuntimeStat> stats) {
         /* next_fire_at 的活值在调度器手里（锚 = 启动时刻）：覆盖 DB 里可能过期的读数，
            周期计划启动后倒计时精确显示（2026-11-16 设计 §2.1） */
@@ -398,7 +398,7 @@ final class EventScheduler {
     }
 
     /** 计划当前是否处于停止（含全停后的状态）。 */
-    boolean isDisabled(String planId) {
+    synchronized boolean isDisabled(String planId) {
         return this.disabledPlans.contains(planId);
     }
 
@@ -412,7 +412,7 @@ final class EventScheduler {
      * @param plan 计划
      * @return 运行态
      */
-    SessionJsonViews.PlanStatus planStatus(EventPlan plan) {
+    synchronized SessionJsonViews.PlanStatus planStatus(EventPlan plan) {
         if (this.disabledPlans.contains(plan.id())) {
             return new SessionJsonViews.PlanStatus("stopped", "");
         }
@@ -478,7 +478,7 @@ final class EventScheduler {
     }
 
     /** 实时启用锚点快照（预览用：预览标记与实跑同锚）。 */
-    java.util.Map<String, Long> anchorsView() {
+    synchronized java.util.Map<String, Long> anchorsView() {
         return java.util.Map.copyOf(this.enabledAnchors);
     }
 
@@ -490,7 +490,7 @@ final class EventScheduler {
      * @param planId 计划标识
      * @return 下次触发时刻，或 {@code null}
      */
-    Long nextFireAt(String planId) {
+    synchronized Long nextFireAt(String planId) {
         Long anchor = this.enabledAnchors.get(planId);
         if (anchor == null) {
             return null;

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WireMessage } from '../../api';
 import {
   categorizeMessage,
+  mergeKeyRebuildCount,
   mergeMessages,
   messageCounts,
   messageKey,
@@ -68,5 +69,52 @@ describe('messageFilter', () => {
     expect(counts.event).toBe(1);
     expect(counts.trace).toBe(1);
     expect(counts.other).toBe(1);
+  });
+});
+
+/**
+ * 合并是高频路径：界面上每 150 ms 一次，缓冲里最多几千条。
+ * 每轮都重建一份去重键集合，就是每轮几千个字符串的无用分配。
+ */
+describe('mergeMessages · 高频路径不复用键集合', () => {
+  it('上一轮的结果数组带着键集合：下一轮不用重建', () => {
+    const existing: WireMessage[] = [];
+    for (let index = 0; index < 500; index += 1) {
+      existing.push(message({ seq: index, at: index, body: `b${index}` }));
+    }
+
+    const before = mergeKeyRebuildCount();
+    const first = mergeMessages(existing, [], 500);
+    const afterFirst = mergeKeyRebuildCount();
+    /* 第一次合并没有可复用的集合：重建一次 */
+    expect(afterFirst).toBe(before + 1);
+
+    const second = mergeMessages(first, [], 500);
+    /* 第二次直接复用：不再重建 */
+    expect(mergeKeyRebuildCount()).toBe(afterFirst);
+    expect(second).toHaveLength(500);
+  });
+
+  it('调用方自带集合时直接用它（不再另建一份）', () => {
+    const seen = new Set<string>();
+    const left = message({ seq: 1, at: 1, body: 'a' });
+    const before = mergeKeyRebuildCount();
+
+    const merged = mergeMessages([], [left], 10, seen);
+
+    expect(merged).toHaveLength(1);
+    expect(seen.has(messageKey(left))).toBe(true);
+    expect(mergeKeyRebuildCount()).toBe(before);
+  });
+
+  it('去重与顺序照旧：复用集合不能改变结果', () => {
+    const a = message({ seq: 1, at: 1, body: 'a' });
+    const b = message({ seq: 2, at: 3, body: 'b' });
+    const c = message({ seq: 3, at: 2, body: 'c' });
+
+    const first = mergeMessages([b], [a, b, c], 10);
+    const second = mergeMessages(first, [c], 10);
+
+    expect(second.map((item) => item.body)).toEqual(['a', 'c', 'b']);
   });
 });

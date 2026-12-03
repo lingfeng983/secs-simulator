@@ -1,5 +1,5 @@
 import { NumberField } from '../../shared/ui/CommitFields';
-import { HintTitle } from '../../shared/ui/FieldLabel';
+import { HintTitle, useFieldIds } from '../../shared/ui/FieldLabel';
 import {
   collectCeids,
   isJsonObject,
@@ -39,6 +39,8 @@ export function CycleForm({ root, edit, readOnly = false, onSave, busy }: {
   /* 事件计划里已有计划时，标题说明里追加它与片内事件的分工（原底部提示的展示条件） */
   const hasEventPlans = isJsonObject(root.events)
     && Array.isArray(root.events.plans) && (root.events.plans as unknown[]).length > 0;
+  /* 标题文字与悬浮说明各一个 id：标题名只取标题，说明挂 aria-describedby。 */
+  const hintIds = useFieldIds();
 
   if (cycle === null) {
     return (
@@ -169,8 +171,15 @@ export function CycleForm({ root, edit, readOnly = false, onSave, busy }: {
       {/* 标题行右侧一行放「+ 周期事件」与「保存」（2026-11-21 用户要求）；
           「移除周期段」按钮已删——删整段去「全量配置」页改原文。 */}
       <div className="template-head">
-        <h3>
-          <HintTitle text={`时间轴只有一条：曲线用片内相位（每片从 0 重放），事件用片内偏移；时长误差只改变片长，不移动片内事件位置。${hasEventPlans ? '下面的「事件计划」里的周期触发不会自动转成片内事件：片内重复请写在上面这张表，事件计划留给周期外的异常路径（启动一次、条件触发、事件后跟随）。' : ''}`}>
+        <h3
+          aria-labelledby={hintIds.labelId}
+          aria-describedby={hintIds.helpId}
+        >
+          <HintTitle
+            text={`时间轴只有一条：曲线用片内相位（每片从 0 重放），事件用片内偏移；时长误差只改变片长，不移动片内事件位置。${hasEventPlans ? '下面的「事件计划」里的周期触发不会自动转成片内事件：片内重复请写在上面这张表，事件计划留给周期外的异常路径（启动一次、条件触发、事件后跟随）。' : ''}`}
+            labelId={hintIds.labelId}
+            helpId={hintIds.helpId}
+          >
             工艺周期（cycle）
           </HintTitle>
         </h3>

@@ -22,7 +22,7 @@ final class DeviceLinkHandler extends HttpSupport {
             return;
         }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
         String json = this.context.deviceLinkV2Json(deviceId);
@@ -40,7 +40,7 @@ final class DeviceLinkHandler extends HttpSupport {
         }
         String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
         if (!"POST".equals(method) && !"PUT".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST, PUT");
             return;
         }
         final SessionOutcome outcome;
@@ -85,7 +85,7 @@ final class DeviceLinkHandler extends HttpSupport {
             return;
         }
         if (!"GET".equals(ex.getRequestMethod().toUpperCase(Locale.ROOT))) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
         String name = parts[0];

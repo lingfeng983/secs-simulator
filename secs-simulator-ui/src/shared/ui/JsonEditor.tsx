@@ -68,14 +68,18 @@ export function JsonEditor({ value, onChange, ariaLabel }: JsonEditorProps): JSX
     };
   }, [fit]);
 
-  /* 内容或提示变化会改变下方兄弟节点的高度，渲染完补量一次 */
+  /* 内容或提示变化会改变下方兄弟节点的高度，渲染完补量一次。
+     依赖里不能带 value：每敲一个字都会重跑 fit()，而 fit() 要读
+     getBoundingClientRect()——那是强制同步布局，大 JSON 上一下一下地卡。
+     真正会改变可用高度的是"容器尺寸变了"，上面那个 ResizeObserver 已经在管；
+     这里只在挂载后补量一次（内容晚到时把高度修正过来）。 */
   useEffect(() => {
     fit();
     const timer = window.setTimeout(fit, 120);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [fit, value, error]);
+  }, [fit]);
 
   const syncScroll = () => {
     const pre = preRef.current;

@@ -2,6 +2,7 @@ package com.shimizukenta.secssim.api.http;
 
 import java.io.IOException;
 
+import com.shimizukenta.secssim.app.log.Log;
 import com.sun.net.httpserver.HttpExchange;
 
 /**
@@ -12,6 +13,9 @@ import com.sun.net.httpserver.HttpExchange;
  * {@code /sessions/{id}/host-sim/...}，与同一处理器上的会话命令/运行时编辑无关。</p>
  */
 final class SessionHostSimRoutes extends HttpSupport {
+
+    /** 访问日志的来源标识。 */
+    private static final Log.Facade LOG = Log.of(SessionHostSimRoutes.class);
 
     SessionHostSimRoutes(ApiContext context, AccessControl access, AuditSink audit) {
         super(context, access, audit);
@@ -28,7 +32,7 @@ final class SessionHostSimRoutes extends HttpSupport {
             /* v6:采集器状态与数据 */
             String id = path.substring(ApiPaths.SESSION_PREFIX.length(),
                     path.length() - "/host-sim/collector".length());
-            if (id.isBlank()) {
+            if (id == null || id.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-session-id\"}");
                 return true;
             }
@@ -42,7 +46,7 @@ final class SessionHostSimRoutes extends HttpSupport {
         }
         if (path.endsWith("/host-sim")) {
             String id = path.substring(ApiPaths.SESSION_PREFIX.length(), path.length() - "/host-sim".length());
-            if (id.isBlank()) {
+            if (id == null || id.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-session-id\"}");
                 return true;
             }
@@ -75,12 +79,9 @@ final class SessionHostSimRoutes extends HttpSupport {
         if (parts.length == 2) {
             /* v6:请求体可选携带远程目标 {"host":..,"port":..,"deviceId":..};空体连本机 */
             String targetBody = readBody(ex, MAX_CONFIG_BYTES);
-            if (targetBody == null) {
-                /* 超限被 readBody 吞成 null：以前这里落到"空体"，于是一个超大的
-                   远程目标请求被静默当成"连本机设备"，连到了完全不同的地方 */
-                respond(ex, 413, "{\"ok\":false,\"error\":\"body-too-large\"}");
-                return true;
-            }
+            /* 正文超限由 readBody 抛异常、服务器统一出口回 413 body-too-large。
+               以前这里落到"空体"，于是一个超大的远程目标请求被静默当成
+               "连本机设备"，连到了完全不同的地方。 */
             if (targetBody.isBlank()) {
                 targetBody = null;
             }
@@ -117,7 +118,7 @@ final class SessionHostSimRoutes extends HttpSupport {
                两条路径同义却给不同上限，短报文走哪条都行、长报文只有一条能发，
                排查起来毫无线索。 */
             String body = readBody(ex, MAX_SML_BYTES);
-            if (body == null || body.trim().isEmpty()) {
+            if (body.trim().isEmpty()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return true;
             }
@@ -129,17 +130,21 @@ final class SessionHostSimRoutes extends HttpSupport {
                 }
                 respond(ex, 200, result);
             } catch (IllegalArgumentException e) {
-                respond(ex, 400, "{\"ok\":false,\"error\":\"SML 解析失败: " + json(e.getMessage()) + "\"}");
+                /* 解析细节只进日志：响应里给一句稳定错误码 */
+                LOG.error("SML 解析失败（会话 " + parts[0] + "）", e);
+                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-sml\"}");
             } catch (IllegalStateException e) {
                 respond(ex, 409, "{\"ok\":false,\"error\":\"host-sim-not-open\"}");
             } catch (IOException e) {
-                respond(ex, 502, "{\"ok\":false,\"error\":\"send-failed: " + json(e.getMessage()) + "\"}");
+                /* 内部异常消息（对端地址、库名）不进响应体 */
+                LOG.error("发送 SML 失败（会话 " + parts[0] + "）", e);
+                respond(ex, 502, "{\"ok\":false,\"error\":\"send-failed\"}");
             }
             return true;
         }
         if (parts.length == 3 && "collector".equals(parts[2])) {
             String body = readBody(ex, MAX_CONFIG_BYTES);
-            if (body == null || body.isBlank()) {
+            if (body.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return true;
             }

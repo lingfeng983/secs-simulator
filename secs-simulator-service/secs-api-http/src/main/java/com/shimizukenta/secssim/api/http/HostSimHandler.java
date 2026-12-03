@@ -14,6 +14,9 @@ import com.sun.net.httpserver.HttpExchange;
  */
 final class HostSimHandler extends HttpSupport {
 
+    /** 访问日志的来源标识。 */
+    private static final Log.Facade LOG = Log.of(HostSimHandler.class);
+
     /** 状态查询请求：GET 复用同一入口，运行时只回状态、不启动新一轮压测。 */
     private static final String BURST_STATUS_REQUEST = "{\"status\":true}";
 
@@ -47,7 +50,7 @@ final class HostSimHandler extends HttpSupport {
             return;
         }
         if (!"POST".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET, POST");
             return;
         }
         if (!requireRole(ex, ApiRole.OPERATOR)) {
@@ -155,7 +158,7 @@ final class HostSimHandler extends HttpSupport {
             }
             /* 与会话级 /message 同义：SML 上限用 64 KiB，而不是默认的 4 KiB */
             String body = readBody(ex, MAX_SML_BYTES);
-            if (body == null || body.trim().isEmpty()) {
+            if (body.trim().isEmpty()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return;
             }
@@ -167,7 +170,10 @@ final class HostSimHandler extends HttpSupport {
                 }
                 respond(ex, 200, result);
             } catch (IllegalArgumentException e) {
-                respond(ex, 400, "{\"ok\":false,\"error\":\"SML 解析失败: " + json(e.getMessage()) + "\"}");
+                /* 解析细节（解析器内部消息、库名）只进日志：
+                   响应里给一句稳定错误码，调用方按码分支即可 */
+                LOG.error("SML 解析失败（主机 " + hostId + "）", e);
+                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-sml\"}");
             } catch (IllegalStateException e) {
                 respond(ex, 409, "{\"ok\":false,\"error\":\"host-sim-not-open\"}");
             } catch (IOException e) {
@@ -195,7 +201,7 @@ final class HostSimHandler extends HttpSupport {
                 }
                 /* 与会话级 /host-sim/collector 同义：配置正文上限 256 KiB */
                 String body = readBody(ex, MAX_CONFIG_BYTES);
-                if (body == null || body.trim().isEmpty()) {
+                if (body.trim().isEmpty()) {
                     respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                     return;
                 }
@@ -237,7 +243,7 @@ final class HostSimHandler extends HttpSupport {
                     return;
                 }
                 String body = readBody(ex);
-                if (body == null || body.isBlank()) {
+                if (body.isBlank()) {
                     respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                     return;
                 }
@@ -250,7 +256,7 @@ final class HostSimHandler extends HttpSupport {
                 respond(ex, burstStatusOf(result), result);
                 return;
             }
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET, POST");
             return;
         }
 
@@ -319,6 +325,10 @@ final class HostSimHandler extends HttpSupport {
 
     /** v2 主机集合：GET 列表 / POST 新建。 */
     void handleHostsV2(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v2/hostsXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.HOSTS_V2)) {
+            return;
+        }
         String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
         if ("GET".equals(method)) {
             if (!requireRole(ex, ApiRole.VIEWER)) {
@@ -328,7 +338,7 @@ final class HostSimHandler extends HttpSupport {
             return;
         }
         if (!"POST".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET, POST");
             return;
         }
         if (!requireRole(ex, ApiRole.OPERATOR)) {
@@ -443,7 +453,7 @@ final class HostSimHandler extends HttpSupport {
            curl 按文档发 GET 会拿到 404。两种方法都认，语义完全一样。 */
         if (parts.length == 2 && "messages".equals(action)) {
             if (!"GET".equals(method) && !"POST".equals(method)) {
-                respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+                respondMethodNotAllowed(ex, "GET, POST");
                 return;
             }
             if (!requireRole(ex, ApiRole.VIEWER)) {
@@ -481,7 +491,7 @@ final class HostSimHandler extends HttpSupport {
                     return;
                 }
                 String request = readBody(ex);
-                if (request == null || request.isBlank()) {
+                if (request.isBlank()) {
                     respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                     return;
                 }
@@ -510,7 +520,7 @@ final class HostSimHandler extends HttpSupport {
                 respond(ex, statusOf(outcome), "{\"ok\":" + (outcome == SessionOutcome.OK) + "}");
                 return;
             }
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET, POST");
             return;
         }
         if (parts.length == 3 && "plans".equals(action) && "DELETE".equals(method)) {
@@ -581,6 +591,10 @@ final class HostSimHandler extends HttpSupport {
 
     /** v2 主机模板：GET 列表 / POST 新建或更新（带 id 即更新）。 */
     void handleHostTemplatesV2(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v2/host-templatesXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.HOST_TEMPLATES_V2)) {
+            return;
+        }
         String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
         if ("GET".equals(method)) {
             if (!requireRole(ex, ApiRole.VIEWER)) {
@@ -590,7 +604,7 @@ final class HostSimHandler extends HttpSupport {
             return;
         }
         if (!"POST".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET, POST");
             return;
         }
         if (!requireRole(ex, ApiRole.OPERATOR)) {
@@ -636,7 +650,7 @@ final class HostSimHandler extends HttpSupport {
         String rest = ex.getRequestURI().getPath().substring(ApiPaths.HOST_TEMPLATE_V2_PREFIX.length());
         String id = rest.split("/")[0];
         if (!"DELETE".equals(method) || id.isBlank()) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "DELETE");
             return;
         }
         if (!requireRole(ex, ApiRole.OPERATOR)) {

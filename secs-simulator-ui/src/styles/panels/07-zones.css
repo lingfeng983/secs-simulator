@@ -29,7 +29,7 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface-2);
-  color: var(--text-2, var(--fg));
+  color: var(--fg);
   font-size: calc(11.5px * var(--font-scale));
   white-space: nowrap;
 }
@@ -56,7 +56,7 @@
 .zone-switch-btn {
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--muted);
   padding: 4px 10px;
   border-radius: 6px;
   cursor: pointer;
@@ -66,7 +66,7 @@
 }
 
 .zone-switch-btn:hover {
-  color: var(--text);
+  color: var(--fg);
 }
 
 .zone-switch-btn.config.active {
@@ -96,7 +96,7 @@
 .subtab {
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-2);
+  color: var(--fg);
   padding: 5px 12px;
   border-radius: 16px;
   cursor: pointer;
@@ -111,7 +111,7 @@
 .subtab.active {
   border-color: var(--line-strong);
   background: var(--surface);
-  color: var(--text);
+  color: var(--fg);
   font-weight: 600;
 }
 
@@ -165,7 +165,7 @@
   border: 1px dashed var(--line-strong);
   border-radius: 8px;
   padding: 18px;
-  color: var(--text-2);
+  color: var(--fg);
 }
 
 .empty-zone strong {
@@ -176,6 +176,6 @@
 /* 侧栏动态组副标题(设备 · n/n) */
 .nav-group-subtitle {
   font-size: calc(11px * var(--font-scale));
-  color: var(--text-muted);
+  color: var(--muted);
   margin: 4px 0 2px;
 }

@@ -556,7 +556,8 @@ class HttpApiServerTest {
                         .POST(HttpRequest.BodyPublishers.ofString(huge, StandardCharsets.UTF_8)),
                 null);
 
-        assertEquals(400, response.statusCode(), "超大请求体应被拒绝，而不是把内存喂满");
+        assertEquals(413, response.statusCode(), "超大请求体应被拒绝，而不是把内存喂满");
+        assertTrue(response.body().contains("body-too-large"), response.body());
         assertTrue(this.created.isEmpty());
     }
 
@@ -871,19 +872,22 @@ class HttpApiServerTest {
     }
 
     /**
-     * 跨域全放行：任意来源的预检与请求都照常处理，响应统一带 {@code Allow-Origin: *}。
+     * 跨域不再全放行：白名单外的来源既写不了，也读不到响应。
      *
-     * <p>内网工具定位（ADR-0018）：不做鉴权、不设来源白名单。</p>
+     * <p>内网工具定位（ADR-0018）：不做鉴权，但来源要收窄。
+     * {@code Access-Control-Allow-Origin: *} 意味着运营随手访问的任意网站
+     * 都能把设备配置、报文与审计日志读走——读也是暴露面。</p>
      */
     @Test
-    void corsAllowsEveryOrigin() throws Exception {
+    void corsOnlyEchoesTrustedOrigins() throws Exception {
         HttpResponse<String> preflight = send(
                 HttpRequest.newBuilder(URI.create(this.base + "/api/v1/health"))
                         .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
                         .header("Origin", "https://evil.example"),
                 null);
-        assertEquals(204, preflight.statusCode(), "任意来源的预检一律 204");
-        assertEquals("*", preflight.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+        assertEquals(204, preflight.statusCode(), "预检仍要回 204（只是不带放行头）");
+        assertFalse(preflight.headers().firstValue("Access-Control-Allow-Origin").isPresent(),
+                "白名单外的来源不能拿到放行头: " + preflight.headers().map());
 
         HttpResponse<String> get = send(
                 HttpRequest.newBuilder(URI.create(this.base + "/api/v1/health"))
@@ -891,8 +895,29 @@ class HttpApiServerTest {
                         .header("Origin", "https://evil.example"),
                 null);
         assertEquals(200, get.statusCode());
+        assertFalse(get.headers().firstValue("Access-Control-Allow-Origin").isPresent(),
+                "白名单外的来源读不到响应: " + get.headers().map());
+    }
+
+    /** 白名单里的来源（本机回环）要拿到回显的放行头，否则界面自己都调不通。 */
+    @Test
+    void corsEchoesTrustedLocalOrigin() throws Exception {
+        HttpResponse<String> get = send(
+                HttpRequest.newBuilder(URI.create(this.base + "/api/v1/health"))
+                        .GET()
+                        .header("Origin", "http://localhost:" + this.server.port()),
+                null);
+        assertEquals(200, get.statusCode());
+        assertEquals("http://localhost:" + this.server.port(),
+                get.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+    }
+
+    /** 没有 Origin 的客户端（curl/脚本/桌面壳首跳）不受影响：它不是浏览器发起的跨站请求。 */
+    @Test
+    void corsWithoutOriginStaysOpen() throws Exception {
+        HttpResponse<String> get = get("/api/v1/health", null);
         assertEquals("*", get.headers().firstValue("Access-Control-Allow-Origin").orElse(""),
-                "任意来源都能读到响应");
+                "非浏览器客户端不受来源限制");
     }
 
     /**

@@ -1,15 +1,28 @@
 package com.shimizukenta.secs.hsmsss;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 import com.shimizukenta.secs.ReadOnlyTimeProperty;
 
+/**
+ * 在途事务的应答登记表。
+ *
+ * <p>SystemBytes 的低 16 位是 16 位计数器，回绕后必然重用：同一个 key 上可能同时
+ * 挂着多条在途事务。原来的实现一个 key 只存一条 Pack，后登记的事务会把先登记的
+ * 顶掉——先登记的那条从此再也收不到应答（白等一个 T3），而后登记的那条会拿到
+ * 先前那条的应答，两条事务的应答互相串台。</p>
+ *
+ * <p>现在一个 key 存一个 Pack 列表：每条事务保留自己的 Pack；应答按登记顺序投给
+ * 第一条「类型匹配且还没收到应答」的 Pack，与对端的应答顺序一致。</p>
+ */
 public class HsmsSsReplyMessageManager {
 	
-	private final Map<Integer, Pack> packMap = new HashMap<>();
+	private final Map<Integer, List<Pack>> packMap = new HashMap<>();
 	
 	public HsmsSsReplyMessageManager() {
 		/* Nothing */
@@ -21,42 +34,110 @@ public class HsmsSsReplyMessageManager {
 		}
 	}
 	
+	/**
+	 * 登记一条在途事务。
+	 *
+	 * <p>同一个 SystemBytes 上可以并存多条事务：各自登记各自的 Pack，互不覆盖。</p>
+	 *
+	 * @param primaryMsg 主报文
+	 */
 	public void entry(HsmsSsMessage primaryMsg) {
 		synchronized ( this ) {
-			this.packMap.put(primaryMsg.systemBytesKey(), Pack.of(primaryMsg));
+			this.packMap
+					.computeIfAbsent(primaryMsg.systemBytesKey(), k -> new ArrayList<>())
+					.add(Pack.of(primaryMsg));
 		}
 	}
 	
+	/**
+	 * 注销一条在途事务。
+	 *
+	 * <p>只删除自己登记的那一条：SystemBytes 只有 16 位、回绕后两个在途事务会同 key，
+	 * 按 key 直接删会把别人的 Pack 删掉，让那条事务白等一个 T3。</p>
+	 *
+	 * @param primaryMsg 主报文
+	 */
 	public void exit(HsmsSsMessage primaryMsg) {
 		synchronized ( this ) {
 			final Integer key = primaryMsg.systemBytesKey();
-			final Pack p = this.packMap.get(key);
-			/* 只删除自己登记的那一条：SystemBytes 只有 16 位、回绕后两个在途事务会同 key，
-			   按 key 直接删会把别人的 Pack 删掉，让那条事务白等一个 T3。 */
-			if ( p != null && p.belongsTo(primaryMsg) ) {
+			final List<Pack> packs = this.packMap.get(key);
+			
+			if ( packs == null ) {
+				return;
+			}
+			
+			packs.removeIf(p -> p.belongsTo(primaryMsg));
+			
+			if ( packs.isEmpty() ) {
 				this.packMap.remove(key);
 			}
 		}
 	}
 	
+	/**
+	 * 找到这条主报文自己登记的 Pack。
+	 *
+	 * <p>同一个 key 上可能有多条事务，只有引用比对才能确定是哪一条；引用比对失败
+	 * 时退回到「该 key 下唯一一条」的兼容分支。</p>
+	 *
+	 * @param msg 主报文
+	 * @return 找到返回该 Pack；找不到返回 {@code null}
+	 */
 	private Pack getPack(HsmsSsMessage msg) {
 		synchronized ( this ) {
-			return getPack(msg.systemBytesKey());
+			final List<Pack> packs = this.packMap.get(msg.systemBytesKey());
+			
+			if ( packs == null ) {
+				return null;
+			}
+			
+			for ( Pack p : packs ) {
+				if ( p.belongsTo(msg) ) {
+					return p;
+				}
+			}
+			
+			if ( packs.size() == 1 ) {
+				return packs.get(0);
+			}
+			
+			return null;
 		}
 	}
 	
-	private Pack getPack(Integer key) {
+	/**
+	 * 找到应当接收这条应答的 Pack。
+	 *
+	 * <p>同一 key 上可能有多条在途事务：按登记顺序找第一条「类型匹配且还没收到
+	 * 应答」的。先登记的先收应答，与对端的应答顺序一致。</p>
+	 *
+	 * @param msg 收到的报文
+	 * @return 找到返回该 Pack；找不到返回 {@code null}
+	 */
+	private Pack findReplyPack(HsmsSsMessage msg) {
 		synchronized ( this ) {
-			return this.packMap.get(key);
+			final List<Pack> packs = this.packMap.get(msg.systemBytesKey());
+			
+			if ( packs == null ) {
+				return null;
+			}
+			
+			for ( Pack p : packs ) {
+				if ( p.matches(msg) && ! p.hasReply() ) {
+					return p;
+				}
+			}
+			
+			return null;
 		}
 	}
 	
 	public Optional<HsmsSsMessage> reply(HsmsSsMessage primaryMsg, long timeout, TimeUnit unit) throws InterruptedException {
-		
+			
 		final Pack p = getPack(primaryMsg);
 		
 		if ( p != null ) {
-		
+			
 			synchronized ( p ) {
 				
 				{
@@ -100,22 +181,21 @@ public class HsmsSsReplyMessageManager {
 			return Optional.of(msg);
 		}
 		
-		final Pack p = getPack(msg);
+		final Pack p = findReplyPack(msg);
 		
 		if ( p == null ) {
 			
 			return Optional.of(msg);
 			
-		} else if ( ! p.matches(msg) ) {
-			
-			/* SystemBytes 只有 4 字节、16 位计数器会回绕：key 撞上不等于"这就是
-			   我在等的应答"。Stream/Function 对不上的消息必须继续走接收路径，
-			   否则一条无关报文会被当成应答吞掉，等待方还会用错报文解析。 */
-			return Optional.of(msg);
-			
 		} else {
 			
 			synchronized ( p ) {
+				
+				if ( p.hasReply() ) {
+					/* 同一 key 上的另一条事务刚好抢走了这条应答：不能再消费，
+					   交给接收路径，否则这条报文会凭空消失。 */
+					return Optional.of(msg);
+				}
 				
 				p.putReplyMsg(msg);
 				p.notifyAll();
@@ -194,6 +274,13 @@ public class HsmsSsReplyMessageManager {
 				return this.replyType != null && HsmsSsMessageType.get(msg) == this.replyType;
 			}
 			return msg.getStream() == this.stream && msg.getFunction() == this.function;
+		}
+		
+		/** 是否已经收到过应答：同 key 的多条事务按此决定应答的归属。 */
+		public boolean hasReply() {
+			synchronized ( this ) {
+				return this.replyMsg != null;
+			}
 		}
 		
 		public void putReplyMsg(HsmsSsMessage msg) {

@@ -1,6 +1,6 @@
 import type { ConfigTemplateEntry } from '../../api';
 import { Modal } from '../../shared/ui/Modal';
-import { FieldLabel, HintTitle } from '../../shared/ui/FieldLabel';
+import { FieldRow, HintTitle, useFieldIds } from '../../shared/ui/FieldLabel';
 
 /** 新增设备弹框的输入：单台 / 批量共用一份草稿，批量时用前缀与起始值递增。 */
 export interface CreateDeviceDraft {
@@ -82,6 +82,8 @@ export function CreateDeviceModal({
   onCreate: (draft: CreateDeviceDraft) => void;
 }): JSX.Element | null {
   const patch = (part: Partial<CreateDeviceDraft>) => onChange({ ...draft, ...part });
+  /* 小节标题与悬浮说明各一个 id：标题名只取标题，说明挂 aria-describedby。 */
+  const hintIds = useFieldIds();
   const numbers = draft.batch ? parseBatchNumbers(draft) : null;
   const singleValid = draft.name.trim() !== '' && draft.templateId !== '' && templates.length > 0;
   const batchValid = numbers !== null
@@ -113,11 +115,7 @@ export function CreateDeviceModal({
     >
       {error !== '' && <p className="problems">{error}</p>}
       <div className="modal-form">
-        <label className="field modal-field">
-          <FieldLabel
-            text="批量新建"
-            help="打开后一次建一批设备：每台一份独立配置，设备名 = 前缀 + 序号，端口按起始值逐台递增，Device ID 一律为 0。"
-          />
+        <FieldRow label="批量新建" help="打开后一次建一批设备：每台一份独立配置，设备名 = 前缀 + 序号，端口按起始值逐台递增，Device ID 一律为 0。">
           <span className="check-inline">
             <input
               type="checkbox"
@@ -127,9 +125,8 @@ export function CreateDeviceModal({
             />
             一次创建多台
           </span>
-        </label>
-        <label className="field modal-field">
-          <FieldLabel text="设备模板" help="新建设备从模板生成配置；模板在「模板管理」页维护。" />
+        </FieldRow>
+        <FieldRow label="设备模板" help="新建设备从模板生成配置；模板在「模板管理」页维护。">
           <select
             value={draft.templateId}
             onChange={(event) => patch({ templateId: event.target.value })}
@@ -142,34 +139,36 @@ export function CreateDeviceModal({
               </option>
             ))}
           </select>
-        </label>
+        </FieldRow>
 
         {!draft.batch && (
-          <label className="field modal-field">
-            <FieldLabel
-              text="设备名称"
-              help="名称同时用作配置文件名与会话 id；端口不能与已有设备重复。"
-            />
+          <FieldRow label="设备名称" help="名称同时用作配置文件名与会话 id；端口不能与已有设备重复。">
             <input
               value={draft.name}
               onChange={(event) => patch({ name: event.target.value })}
               placeholder="如 etch-line-a"
               aria-label="设备名称"
             />
-          </label>
+          </FieldRow>
         )}
 
         {draft.batch && (
           <>
             <div className="section-head">
-              <h3>
-                <HintTitle text="第 i 台都是一份独立配置，能在清单里分别编辑、重载、删除；设备名 = 前缀 + 序号，Device ID 一律为 0。">
+              <h3
+                aria-labelledby={hintIds.labelId}
+                aria-describedby={hintIds.helpId}
+              >
+                <HintTitle
+                  text="第 i 台都是一份独立配置，能在清单里分别编辑、重载、删除；设备名 = 前缀 + 序号，Device ID 一律为 0。"
+                  labelId={hintIds.labelId}
+                  helpId={hintIds.helpId}
+                >
                   批量参数
                 </HintTitle>
               </h3>
             </div>
-            <label className="field modal-field">
-              <FieldLabel text="数量" help="一次创建的台数（1–100）。" />
+            <FieldRow label="数量" help="一次创建的台数（1–100）。">
               <input
                 type="number"
                 min={1}
@@ -178,24 +177,16 @@ export function CreateDeviceModal({
                 onChange={(event) => patch({ count: event.target.value })}
                 aria-label="批量数量"
               />
-            </label>
-            <label className="field modal-field">
-              <FieldLabel
-                text="批次前缀"
-                help="第 i 台的设备名 = 前缀 + 序号，同时也是配置文件名；设备名不能与已有设备重复。不能含空白、斜杠或引号。"
-              />
+            </FieldRow>
+            <FieldRow label="批次前缀" help="第 i 台的设备名 = 前缀 + 序号，同时也是配置文件名；设备名不能与已有设备重复。不能含空白、斜杠或引号。">
               <input
                 value={draft.prefix}
                 onChange={(event) => patch({ prefix: event.target.value })}
                 placeholder="dev-"
                 aria-label="批次前缀"
               />
-            </label>
-            <label className="field modal-field">
-              <FieldLabel
-                text="起始序号"
-                help="第 i 台的序号 = 起始序号 + i − 1；序号只决定名字，不决定端口。"
-              />
+            </FieldRow>
+            <FieldRow label="起始序号" help="第 i 台的序号 = 起始序号 + i − 1；序号只决定名字，不决定端口。">
               <input
                 type="number"
                 min={0}
@@ -203,9 +194,8 @@ export function CreateDeviceModal({
                 onChange={(event) => patch({ start: event.target.value })}
                 aria-label="起始序号"
               />
-            </label>
-            <label className="field modal-field">
-              <FieldLabel text="起始端口" help="第 i 台的端口 = 起始端口 + i − 1，逐台递增；端口段不能与已有设备重复。" />
+            </FieldRow>
+            <FieldRow label="起始端口" help="第 i 台的端口 = 起始端口 + i − 1，逐台递增；端口段不能与已有设备重复。">
               <input
                 type="number"
                 min={1}
@@ -214,24 +204,22 @@ export function CreateDeviceModal({
                 onChange={(event) => patch({ portBase: event.target.value })}
                 aria-label="起始端口"
               />
-            </label>
+            </FieldRow>
           </>
         )}
 
         <div className="section-head"><h3>连接信息</h3></div>
-        <label className="field modal-field">
-          <FieldLabel text="监听地址" help="被动模式是本机监听地址（0.0.0.0 表示所有网卡）；主动模式是目标主机地址。" />
+        <FieldRow label="监听地址" help="被动模式是本机监听地址（0.0.0.0 表示所有网卡）；主动模式是目标主机地址。">
           <input
             value={draft.host}
             onChange={(event) => patch({ host: event.target.value })}
             placeholder="0.0.0.0"
             aria-label="监听地址"
           />
-        </label>
+        </FieldRow>
         {!draft.batch && (
           <>
-            <label className="field modal-field">
-              <FieldLabel text="端口" help="HSMS 端口（1–65535），不能与已有设备重复。" />
+            <FieldRow label="端口" help="HSMS 端口（1–65535），不能与已有设备重复。">
               <input
                 type="number"
                 min={1}
@@ -240,9 +228,8 @@ export function CreateDeviceModal({
                 onChange={(event) => patch({ port: event.target.value })}
                 aria-label="端口"
               />
-            </label>
-            <label className="field modal-field">
-              <FieldLabel text="Device ID" help="HSMS Device ID（0–32767），与主机侧必须一致。" />
+            </FieldRow>
+            <FieldRow label="Device ID" help="HSMS Device ID（0–32767），与主机侧必须一致。">
               <input
                 type="number"
                 min={0}
@@ -251,11 +238,10 @@ export function CreateDeviceModal({
                 onChange={(event) => patch({ deviceId: event.target.value })}
                 aria-label="Device ID"
               />
-            </label>
+            </FieldRow>
           </>
         )}
-        <label className="field modal-field">
-          <FieldLabel text="连接模式" help="被动监听等主机连入；主动连接由设备去连目标主机。" />
+        <FieldRow label="连接模式" help="被动监听等主机连入；主动连接由设备去连目标主机。">
           <select
             value={draft.passive}
             onChange={(event) => patch({ passive: event.target.value })}
@@ -264,14 +250,10 @@ export function CreateDeviceModal({
             <option value="true">被动监听（等主机连入）</option>
             <option value="false">主动连接（连目标主机）</option>
           </select>
-        </label>
-        <label className="field modal-field">
-          <FieldLabel
-            text="立即启动"
-            help={draft.batch
+        </FieldRow>
+        <FieldRow label="立即启动" help={draft.batch
               ? '勾选后这批设备建完就启动；不勾选则只保存设备，之后在清单里逐台或批量点「启动」。'
-              : '勾选后创建即启动会话；不勾选则只保存设备，之后在清单里点「启动」。'}
-          />
+              : '勾选后创建即启动会话；不勾选则只保存设备，之后在清单里点「启动」。'}>
           <span className="check-inline">
             <input
               type="checkbox"
@@ -281,11 +263,10 @@ export function CreateDeviceModal({
             />
             创建后立即启动
           </span>
-        </label>
+        </FieldRow>
 
         <div className="section-head"><h3>区域分组</h3></div>
-        <label className="field modal-field">
-          <FieldLabel text="所属区域" help={draft.batch ? '这一批设备全部归入的区域分组，用于工作台筛选与侧栏归类。' : '设备归入的区域分组，用于工作台筛选与侧栏归类。'} />
+        <FieldRow label="所属区域" help={draft.batch ? '这一批设备全部归入的区域分组，用于工作台筛选与侧栏归类。' : '设备归入的区域分组，用于工作台筛选与侧栏归类。'}>
           <select
             value={draft.region}
             onChange={(event) => patch({ region: event.target.value })}
@@ -293,16 +274,15 @@ export function CreateDeviceModal({
           >
             {regionNames.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
-        </label>
-        <label className="field modal-field">
-          <FieldLabel text="新建区域（可选）" help="填了就新建一个区域并把设备归入，优先于上面选择的区域。" />
+        </FieldRow>
+        <FieldRow label="新建区域（可选）" help="填了就新建一个区域并把设备归入，优先于上面选择的区域。">
           <input
             value={draft.newRegion}
             onChange={(event) => patch({ newRegion: event.target.value })}
             placeholder="填了就建新区域并归入"
             aria-label="新建区域"
           />
-        </label>
+        </FieldRow>
       </div>
     </Modal>
   );

@@ -7,7 +7,7 @@
 import type {
   ActiveAlarm,
   ApiClient,
-  BurstResult,
+  BurstAccepted,
   BurstStatus,
   Catalog,
   CycleRuntimeView,
@@ -19,7 +19,7 @@ import type {
   SessionBulkResult,
   SessionSummary,
 } from './types';
-import { ApiError, apiUrl, commandStatus, LONG_REQUEST_TIMEOUT_MS, readJson, request } from './base';
+import { apiUrl, commandStatus, LONG_REQUEST_TIMEOUT_MS, readJson, readJsonAllow, request } from './base';
 
 type SessionApi = Pick<
   ApiClient,
@@ -82,19 +82,8 @@ export const sessionApi: SessionApi = {
       method: 'POST',
       body: JSON.stringify(params),
     }, LONG_REQUEST_TIMEOUT_MS);
-    const text = await response.text();
-    if (!response.ok && response.status !== 207) {
-      throw new Error(`${response.status} ${text.slice(0, 200)}`);
-    }
-    try {
-      return JSON.parse(text) as SessionBulkResult;
-    } catch {
-      throw new ApiError(
-        response.status,
-        'bad-json',
-        `${response.status} 返回的不是 JSON：${text.slice(0, 120)}`,
-      );
-    }
+    /* 207 = 多状态（一部分建成一部分没建成），那也是结果不是失败 */
+    return readJsonAllow<SessionBulkResult>(response, [207]);
   },
   async closeSession(sessionId) {
     /* 3.0 起这条 v1 端点的语义是「断开链路」：设备不消失，可再连。
@@ -240,15 +229,8 @@ export const sessionApi: SessionApi = {
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
       body: sml,
     }, LONG_REQUEST_TIMEOUT_MS);
-    const text = await response.text();
-    if (!response.ok) {
-      throw new Error(`${response.status} ${text.slice(0, 300)}`);
-    }
-    try {
-      return JSON.parse(text) as SentMessageResult;
-    } catch {
-      throw new Error('发送响应不是合法 JSON');
-    }
+    /* 失败也走同一条路：状态码与错误码都在 ApiError 里，界面各处统一取 */
+    return readJsonAllow<SentMessageResult>(response);
   },
   async overview() {
     /* 不吞错:工作台拉不到聚合数据时要让调用方知道,而不是显示"没有设备" */
@@ -257,30 +239,22 @@ export const sessionApi: SessionApi = {
     );
     return body.sessions ?? [];
   },
-  async burst(sessionId, payload) {
-    /* 压测在服务端后台执行：这里的响应只是"受理"，最终统计由 burstStatus 轮询取回 */
+  async burst(sessionId, payload, signal) {
+    /* 压测在服务端后台执行：这里的响应只是"受理"，最终统计由 burstStatus 轮询取回。
+       调用方的取消信号必须传下去：面板卸载/用户取消时，别让这条请求还挂着。 */
     const response = await request(
       apiUrl(`/api/v1/sessions/${encodeURIComponent(sessionId)}/burst`),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
         body: JSON.stringify(payload),
+        signal,
       },
       LONG_REQUEST_TIMEOUT_MS,
     );
-    const text = await response.text();
-    if (!response.ok) {
-      throw new ApiError(response.status, '', `${response.status} ${text.slice(0, 200)}`);
-    }
-    try {
-      return JSON.parse(text) as BurstResult;
-    } catch {
-      throw new ApiError(
-        response.status,
-        'bad-json',
-        `${response.status} 返回的不是 JSON：${text.slice(0, 120)}`,
-      );
-    }
+    /* 失败（409 = 该会话已有压测在跑）也走同一条路：状态码必须留在错误里，
+       上层正是靠 (error as {status?:number}).status === 409 判断"接着轮询那一轮"。 */
+    return readJsonAllow<BurstAccepted>(response);
   },
   async burstStatus(sessionId) {
     return readJson<BurstStatus>(

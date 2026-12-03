@@ -64,9 +64,15 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
   const [burstCount, setBurstCount] = useState('100');
   const [burstInterval, setBurstInterval] = useState('0');
   const [burstRunning, setBurstRunning] = useState(false);
-  /* 卸载时中止压测轮询：组件都没了就不该继续打后端、弹提示 */
-  const abortRef = useRef<AbortController | null>(null);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  /* 卸载时中止压测轮询：组件都没了就不该继续打后端、弹提示。
+     两种压测各持一份 controller：以前共用一个，起一个就把另一个静默掐掉，
+     用户看着"压测中…"的按钮消失，却不知道另一轮已经没了。 */
+  const stressAbortRef = useRef<AbortController | null>(null);
+  const burstAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    stressAbortRef.current?.abort();
+    burstAbortRef.current?.abort();
+  }, []);
 
   const { activeSession, catalog } = backend;
   const disabled = activeSession === '';
@@ -85,9 +91,13 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
       return;
     }
     setBurstRunning(true);
-    abortRef.current?.abort();
+    /* 只中止"上一轮 CEID 压测"，不碰消息压测：两种压测互不相干 */
+    burstAbortRef.current?.abort();
     const controller = new AbortController();
-    abortRef.current = controller;
+    burstAbortRef.current = controller;
+    if (stressRunning) {
+      notifier.info('消息压测仍在运行', '两轮压测各自独立，可以同时跑，结果分别显示。');
+    }
     try {
       const stats = await backend.burst(activeSession, {
         kind: 'ceid',
@@ -97,10 +107,16 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
       }, controller.signal);
       notifier.info(`压测完成:成功 ${stats.sent} / 失败 ${stats.failed}`);
     } catch (error) {
-      if ((error as Error).name !== 'AbortError') {
+      if ((error as Error).name === 'AbortError') {
+        /* 被取消：明确说一声，别让用户对着一个不再动的进度发愣 */
+        notifier.info('CEID 压测已取消');
+      } else {
         notifier.error(`压测失败: ${(error as Error).message}`);
       }
     } finally {
+      if (burstAbortRef.current === controller) {
+        burstAbortRef.current = null;
+      }
       setBurstRunning(false);
     }
   };
@@ -118,9 +134,13 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
     }
     setStressRunning(true);
     setStressResult(null);
-    abortRef.current?.abort();
+    /* 只中止"上一轮消息压测"，不碰 CEID 压测 */
+    stressAbortRef.current?.abort();
     const controller = new AbortController();
-    abortRef.current = controller;
+    stressAbortRef.current = controller;
+    if (burstRunning) {
+      notifier.info('CEID 压测仍在运行', '两轮压测各自独立，可以同时跑，结果分别显示。');
+    }
     try {
       const stats = await backend.burst(activeSession, {
         kind: 'message',
@@ -131,10 +151,15 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
       setStressResult(`压测完成:成功 ${stats.sent} / 失败 ${stats.failed} / 总耗时 ${stats.durationMs}ms / P50 ${stats.latencyP50}ms / P95 ${stats.latencyP95}ms`);
       notifier.info(`压测完成:成功 ${stats.sent} / 失败 ${stats.failed}`);
     } catch (burstError) {
-      if ((burstError as Error).name !== 'AbortError') {
+      if ((burstError as Error).name === 'AbortError') {
+        notifier.info('压测发送已取消');
+      } else {
         notifier.error(`压测失败: ${(burstError as Error).message}`);
       }
     } finally {
+      if (stressAbortRef.current === controller) {
+        stressAbortRef.current = null;
+      }
       setStressRunning(false);
     }
   };

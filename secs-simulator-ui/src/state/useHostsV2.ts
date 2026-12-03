@@ -128,10 +128,10 @@ export function useHostsV2(client: ApiClient | null) {
       }
       const plans = instantiateTemplatePlans(template);
       for (const plan of plans.trace) {
-        await client.saveHostPlanV2(hostId, 'trace', plan as unknown as Record<string, unknown>);
+        await client.saveHostPlanV2(hostId, 'trace', plan);
       }
       for (const plan of plans.collect) {
-        await client.saveHostPlanV2(hostId, 'collect', plan as unknown as Record<string, unknown>);
+        await client.saveHostPlanV2(hostId, 'collect', plan);
       }
     },
     [client],

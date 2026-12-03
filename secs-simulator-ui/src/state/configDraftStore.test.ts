@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  draftEntryCount,
+  dropDraft,
   getDraftSnapshot,
   loadDraft,
   markAllSaved,
@@ -161,5 +163,41 @@ describe('configDraftStore', () => {
   it('空配置名返回同一份空快照（不建条目）', () => {
     expect(getDraftSnapshot('')).toBe(getDraftSnapshot(''));
     expect(getDraftSnapshot('').status).toBe('idle');
+  });
+});
+
+/**
+ * 草稿仓库是模块级单例：开过的配置名都留着原文 + 基线 + 每段规范值，
+ * 不封顶的话逛一圈配置目录就能把内存吃满。
+ */
+describe('configDraftStore · 仓库有上限', () => {
+  it('开过很多配置名：仓库不会无限增长', async () => {
+    const before = draftEntryCount();
+    for (let index = 0; index < 50; index += 1) {
+      await loadDraft(`LRU${index}.json`, async () => ({ text: BASE, modifiedMs: 1 }));
+    }
+
+    expect(draftEntryCount()).toBeLessThanOrEqual(20);
+    /* 总量不能因为这次批量开页而涨 50 份 */
+    expect(draftEntryCount() - before).toBeLessThanOrEqual(20);
+  });
+
+  it('配置删掉后草稿可以丢掉（不留着占地方）', async () => {
+    const name = nameOf();
+    await loadDraft(name, async () => ({ text: BASE, modifiedMs: 1 }));
+    expect(getDraftSnapshot(name).status).toBe('ready');
+
+    dropDraft(name);
+
+    /* 读一个没打开过的名字：回到空快照，不再占仓库 */
+    expect(getDraftSnapshot(name).status).toBe('idle');
+  });
+
+  it('读一个从没打开过的配置名不会凭空造一份草稿', () => {
+    const before = draftEntryCount();
+
+    getDraftSnapshot('never-opened.json');
+
+    expect(draftEntryCount()).toBe(before);
   });
 });

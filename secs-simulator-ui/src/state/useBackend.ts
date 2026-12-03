@@ -58,6 +58,11 @@ const INTERVAL = {
   config: 5000,
 } as const;
 
+/** 明细轮询的间隔：设备页盯得紧，其它页面降到 20 秒。 */
+function detailIntervalOf(hot: boolean): number {
+  return hot ? INTERVAL.sessionDetail : INTERVAL.sessionDetailIdle;
+}
+
 /** useBackend 的可选行为开关。 */
 export interface BackendOptions {
   /**
@@ -132,6 +137,8 @@ export interface BackendController {
   logLevel: string;
   /** 后端不可达的错误文案；空串 = 正常。 */
   backendError: string;
+  /** 会话清单读取失败的原因；空串 = 正常。与 backendError 分开：两者能同时出问题。 */
+  sessionsError: string;
   /** 配置目录读取失败的原因；空串 = 正常。 */
   configError: string;
   /** 切换后端日志级别；返回是否成功。 */
@@ -215,6 +222,8 @@ export function useBackend(
   const [health, setHealth] = useState<Health | null>(null);
   /** 后端不可达时的最后错误；空串 = 正常。全局横幅靠它。 */
   const [backendError, setBackendError] = useState('');
+  /** 会话清单读不到时的原因；空串 = 正常。与 backendError 分开报。 */
+  const [sessionsError, setSessionsError] = useState('');
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeSession, setActiveSession] = useState('');
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -228,9 +237,33 @@ export function useBackend(
   const activeSessionRef = useRef(activeSession);
   activeSessionRef.current = activeSession;
 
+  /** 明细轮询的热度也要一份镜像：调度器不能因为它变了就整体重跑。 */
+  const sessionDetailHotRef = useRef(sessionDetailHot);
+  sessionDetailHotRef.current = sessionDetailHot;
+
   /* 轮询序号：请求可能叠 4 期（8s 超时 × 2s 节奏），过期响应既不能覆盖
      新快照，也不能把旧的失败写回 backendError（新一次已成功）。 */
   const sessionsSeqRef = useRef(createRequestSeq());
+
+  /* 每个资源"上一次请求还在不在路上"：8 秒超时配 2 秒节奏，
+     不看着就是同一个资源叠三四条请求。 */
+  const inFlightRef = useRef<Record<string, boolean>>({});
+
+  /** 跑一个资源的刷新；上一次还没回来就跳过这一轮（不重复发请求）。 */
+  const runResource = useCallback(async (key: string, task: () => Promise<void>) => {
+    if (inFlightRef.current[key]) {
+      return;
+    }
+    inFlightRef.current[key] = true;
+    try {
+      await task();
+    } finally {
+      inFlightRef.current[key] = false;
+    }
+  }, []);
+
+  /** 调度器的 tick：换设备时直接调它，让新会话的明细立刻刷出来。 */
+  const tickRef = useRef<() => void>(() => undefined);
 
   /* ---------- 读取 ---------- */
 
@@ -251,6 +284,12 @@ export function useBackend(
     }
     if (sessionsResult.status === 'fulfilled') {
       setSessions(sessionsResult.value);
+      setSessionsError('');
+    } else {
+      /* 会话清单读不到要单独说一声：以前这里是空的，只有 health 失败才有横幅。
+         于是"后端活着、但 /sessions 挂了"这件事界面上完全看不见，
+         清单空着也说不清是谁的问题。 */
+      setSessionsError((sessionsResult.reason as Error)?.message ?? '读取会话列表失败');
     }
   }, [client]);
 
@@ -324,7 +363,11 @@ export function useBackend(
     }
   }, [client, activeSession, refreshSessions, refreshSessionDetail, audit.refresh, refreshConfigs, logLevel.refresh, serverOps.refreshOverview]);
 
-  /* 单一调度器：按各自节奏到点刷新 */
+  /* 单一调度器：按各自节奏到点刷新。
+     依赖里只有 client 与各刷新回调：当前会话与明细热度都放在 ref 里读。
+     以前这两个值在依赖数组里，一变就把所有 due 清零并立刻重发一遍
+     （会话 + 明细 + 审计 + 配置 + 总览 ≈ 8 条请求）——切一次设备、
+     切一次页面就来一轮。 */
   useEffect(() => {
     if (client === null) {
       setHealth(null);
@@ -342,6 +385,9 @@ export function useBackend(
       config: 0,
       overview: 0,
     };
+    /* 上一次拉明细时用的是哪个会话：变了就立刻补一次，不等下一个节奏点。 */
+    let detailSession = activeSessionRef.current;
+    let detailInterval = detailIntervalOf(sessionDetailHotRef.current);
 
     const tick = async () => {
       /* 页面在后台时不刷：看不见的界面不值得让后端干活 */
@@ -350,28 +396,48 @@ export function useBackend(
       }
       const now = Date.now();
 
-      if (now >= due.session) {
+      /* 明细节奏变了（设备页 ⇄ 其它页）：重算下一次到期时间。
+         变热立刻刷一次，变冷就按新节奏等。 */
+      const nextInterval = detailIntervalOf(sessionDetailHotRef.current);
+      if (nextInterval !== detailInterval) {
+        detailInterval = nextInterval;
+        due.detail = sessionDetailHotRef.current ? now : now + nextInterval;
+      }
+
+      /* 换设备了：立刻拉新设备的目录/事件计划，不等下一个节奏点 */
+      const session = activeSessionRef.current;
+      if (session !== detailSession) {
+        detailSession = session;
+        due.detail = 0;
+      }
+
+      /* 上一次还没回来就跳过这一轮：不叠请求，也不推进到期时间
+         （请求一回来，下一次 tick 就补上） */
+      if (now >= due.session && !inFlightRef.current.session) {
         due.session = now + INTERVAL.session;
-        void refreshSessions();
+        void runResource('session', refreshSessions);
       }
-      if (now >= due.detail) {
-        due.detail = now + (sessionDetailHot ? INTERVAL.sessionDetail : INTERVAL.sessionDetailIdle);
-        void refreshSessionDetail(activeSession);
+      if (now >= due.detail && !inFlightRef.current.detail) {
+        due.detail = now + detailInterval;
+        void runResource('detail', () => refreshSessionDetail(activeSessionRef.current));
       }
-      if (now >= due.audit) {
+      if (now >= due.audit && !inFlightRef.current.audit) {
         due.audit = now + INTERVAL.audit;
-        void audit.refresh();
+        void runResource('audit', audit.refresh);
       }
-      if (now >= due.config) {
+      if (now >= due.config && !inFlightRef.current.config) {
         due.config = now + INTERVAL.config;
-        void refreshConfigs();
+        void runResource('config', refreshConfigs);
       }
-      if (now >= due.overview) {
+      if (now >= due.overview && !inFlightRef.current.overview) {
         due.overview = now + INTERVAL.overview;
-        void serverOps.refreshOverview();
+        void runResource('overview', serverOps.refreshOverview);
       }
     };
 
+    tickRef.current = () => {
+      void tick();
+    };
     void tick();
     const timer = window.setInterval(() => void tick(), 1000);
 
@@ -388,8 +454,19 @@ export function useBackend(
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      tickRef.current = () => undefined;
     };
-  }, [client, activeSession, sessionDetailHot, refreshSessions, refreshSessionDetail, audit.refresh, refreshConfigs, serverOps.refreshOverview]);
+  }, [client, refreshSessions, refreshSessionDetail, audit.refresh, refreshConfigs, serverOps.refreshOverview]);
+
+  /* 换设备：立刻刷一次新设备的明细。
+     调度器不再因为换设备而整体重跑，这一步得单独做；tick 里只带明细到期，
+     其它资源（会话/审计/配置/总览）不会跟着重来一遍。 */
+  useEffect(() => {
+    if (client === null) {
+      return;
+    }
+    tickRef.current();
+  }, [client, activeSession]);
 
   /* 选中的会话必须真实存在 */
   useEffect(() => {
@@ -499,6 +576,7 @@ export function useBackend(
       refreshConfigs,
       logLevel: logLevel.level,
       backendError,
+      sessionsError,
       configError,
       setLogLevel: logLevel.set,
       overview: serverOps.overview,
@@ -530,6 +608,7 @@ export function useBackend(
       logLevel.level,
       logLevel.set,
       backendError,
+      sessionsError,
       configError,
       serverOps.overview,
       serverOps.refreshOverview,

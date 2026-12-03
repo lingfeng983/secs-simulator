@@ -22,6 +22,19 @@ export interface PaletteRow {
 const DEVICE_PRIMARY = /^device:([^:]+)$/;
 const DEVICE_BRANCH = /^device-page:([^:]+):(config|runtime)$/;
 
+/** 列表框的 id：输入框的 aria-controls / aria-activedescendant 都指到它。 */
+const LIST_ID = 'command-palette-list';
+
+/**
+ * 一条结果的 DOM id。
+ *
+ * <p>要稳定（同一批结果里不因排序变化而换来换去），又要能当 CSS 选择器用，
+ * 所以命令 id 里的非字母数字字符统一换成下划线，再补一个序号防重名。</p>
+ */
+function optionId(index: number, rowKey: string): string {
+  return `command-palette-option-${index}-${rowKey.replace(/[^\w-]/g, '_')}`;
+}
+
 /**
  * 把「同一台设备三行」压成一行 + 两个分支按钮。
  *
@@ -152,6 +165,10 @@ export function CommandPalette({
     }
   };
 
+  /* 高亮的那一条：查询变了以后 active 可能短暂越界（重置 active 的 effect 还没跑），
+     这时不能指向一条不存在的选项。 */
+  const activeRow = rows[active];
+
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -177,6 +194,10 @@ export function CommandPalette({
   return (
     <Overlay onClose={onClose}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="命令面板">
+        {/* 组合框 + 列表框：焦点始终留在输入框里，高亮项通过
+            aria-activedescendant 告诉读屏"现在选中的是哪一条"。
+            以前只有一行 CSS 的 .active 高亮，DOM 焦点从没动过，
+            读屏用户完全不知道高亮落在哪一条。 */}
         <input
           ref={inputRef}
           className="palette-input"
@@ -185,19 +206,28 @@ export function CommandPalette({
           placeholder={placeholder}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onKeyDown}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={LIST_ID}
+          aria-owns={LIST_ID}
+          aria-autocomplete="list"
+          aria-activedescendant={activeRow === undefined ? undefined : optionId(active, activeRow.key)}
           aria-label="命令面板"
         />
-        <div className="palette-list" ref={listRef}>
+        <div className="palette-list" ref={listRef} id={LIST_ID} role="listbox" aria-label="命令结果">
           {rows.length === 0 && <p className="palette-empty">没有匹配的命令</p>}
           {groups.map((group) => (
-            <div key={group.group} className="palette-group">
-              <div className="palette-group-title">{group.group}</div>
+            <div key={group.group} className="palette-group" role="group" aria-label={group.group}>
+              <div className="palette-group-title" aria-hidden="true">{group.group}</div>
               {group.rows.map((row, offset) => {
                 const index = group.start + offset;
                 return (
                   <div
                     key={row.key}
+                    id={optionId(index, row.key)}
                     className={`command-item${index === active ? ' active' : ''}`}
+                    role="option"
+                    aria-selected={index === active}
                     onMouseEnter={() => setActive(index)}
                   >
                     <button type="button" className="command-main" onClick={() => runItem(row.primary)}>

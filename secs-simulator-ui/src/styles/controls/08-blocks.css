@@ -86,6 +86,11 @@
   background: var(--surface-inset);
 }
 
+/* 收起 = 藏起来但不卸载：内容（以及里面没保存的输入）留在 DOM 里 */
+.collapsible-body[hidden] {
+  display: none;
+}
+
 .problems {
   display: grid;
   gap: 0.2rem;

@@ -32,7 +32,7 @@ final class ConfigTemplateHandler extends HttpSupport {
             respond(ex, 200, "{\"templates\":" + this.context.configTemplatesJson() + "}");
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET");
     }
 
     /** GET /api/v1/templates：内置 + 自定义模板；POST 新建自定义模板。 */
@@ -52,10 +52,6 @@ final class ConfigTemplateHandler extends HttpSupport {
                 return;
             }
             String body = readBody(ex, MAX_CONFIG_BYTES);
-            if (body == null) {
-                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-                return;
-            }
             try {
                 com.shimizukenta.jsonhub.JsonHub root = com.shimizukenta.jsonhub.JsonHub.fromJson(body);
                 /* 用 str() 而不是 root.get("id").optionalString()：缺 id 时 get 返回 null，
@@ -74,7 +70,7 @@ final class ConfigTemplateHandler extends HttpSupport {
             }
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET, POST");
     }
 
     /** GET/PUT/DELETE /api/v1/templates/{id}。 */
@@ -101,10 +97,6 @@ final class ConfigTemplateHandler extends HttpSupport {
                 return;
             }
             String text = readBody(ex, MAX_CONFIG_BYTES);
-            if (text == null) {
-                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-                return;
-            }
             this.templateResult(ex, id, this.context.saveTemplate(id, text));
             return;
         }
@@ -115,7 +107,7 @@ final class ConfigTemplateHandler extends HttpSupport {
             this.templateResult(ex, id, this.context.deleteTemplate(id));
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET, PUT, DELETE");
     }
 
     private void templateResult(HttpExchange ex, String id, ConfigResult result) throws IOException {
@@ -147,6 +139,10 @@ final class ConfigTemplateHandler extends HttpSupport {
      * POST 新建/更新（体是 {@code {"id"?,"name","description","body"}}，id 空 = 新建）。
      */
     void handleParamTemplatesV2(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v2/param-templatesXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.PARAM_TEMPLATES_V2)) {
+            return;
+        }
         if ("GET".equalsIgnoreCase(ex.getRequestMethod())) {
             if (!requireRole(ex, ApiRole.VIEWER)) {
                 return;
@@ -159,10 +155,6 @@ final class ConfigTemplateHandler extends HttpSupport {
                 return;
             }
             String body = readBody(ex, MAX_CONFIG_BYTES);
-            if (body == null) {
-                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-                return;
-            }
             try {
                 com.shimizukenta.jsonhub.JsonHub root = com.shimizukenta.jsonhub.JsonHub.fromJson(body);
                 String id = str(root, "id");
@@ -192,7 +184,7 @@ final class ConfigTemplateHandler extends HttpSupport {
             }
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET, POST");
     }
 
     /** DELETE /api/v2/param-templates/{id}；内置模板拒绝（409）。 */
@@ -221,10 +213,10 @@ final class ConfigTemplateHandler extends HttpSupport {
                 return;
             }
             /* 单个条目暂无独立读端点：列表已带 body，前端不需要额外请求 */
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "DELETE");
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "DELETE");
     }
 
     private static String paramTemplateIdFromPath(HttpExchange ex) {

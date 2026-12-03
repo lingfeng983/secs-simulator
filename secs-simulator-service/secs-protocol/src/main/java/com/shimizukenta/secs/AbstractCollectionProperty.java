@@ -96,6 +96,31 @@ public abstract class AbstractCollectionProperty<T>
 		}
 	}
 
+	/**
+	 * Wait until the value equals v, bounded by a deadline.
+	 * 
+	 * @param v         target value
+	 * @param timeoutMs timeout in milliseconds; &lt;= 0 checks the current value only
+	 * @return {@code true} if reached before the deadline; {@code false} on timeout
+	 * @throws InterruptedException if interrupted while waiting
+	 */
+	@Override
+	public boolean waitUntil(Collection<T> v, long timeoutMs) throws InterruptedException {
+		final long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+		synchronized ( sync ) {
+			for ( ;; ) {
+				if ( Objects.equals(get(), v)) {
+					return true;
+				}
+				final long remaining = deadline - System.nanoTime();
+				if ( remaining <= 0L ) {
+					return false;
+				}
+				sync.wait( Math.max( 1L, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining) ) );
+			}
+		}
+	}
+	
 	@Override
 	public void waitUntilNot(Collection<T> v) throws InterruptedException {
 		synchronized ( sync ) {

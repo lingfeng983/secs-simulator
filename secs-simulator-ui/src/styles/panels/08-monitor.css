@@ -217,7 +217,7 @@
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-all;
-  color: var(--text-2);
+  color: var(--fg);
   /* 展开后内容可能很长：给一个上限并允许内部滚动，别把整条时间线顶走 */
   max-height: 40vh;
   overflow: auto;
@@ -269,7 +269,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 14px;
   background: var(--surface);
-  color: var(--text-2);
+  color: var(--fg);
   padding: 3px 10px;
   font-size: calc(11.5px * var(--font-scale));
   cursor: pointer;
@@ -372,7 +372,7 @@
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--surface-2);
-  color: var(--text-2);
+  color: var(--fg);
   font-size: calc(11px * var(--font-scale));
   line-height: 1.5;
   white-space: pre;

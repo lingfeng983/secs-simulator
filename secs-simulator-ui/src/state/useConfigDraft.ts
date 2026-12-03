@@ -88,6 +88,8 @@ export function useConfigDraft(
   /* 渲染期同步最新值：异步回调里读到的必须是"现在"打开的那份 */
   const configNameRef = useRef(configName);
   configNameRef.current = configName;
+  /** 代次：换配置时 +1。在途请求回来后用它判断"我还是当前这份配置吗"。 */
+  const generationRef = useRef(0);
   const backendRef = useRef(backend);
   backendRef.current = backend;
   const sectionsRef = useRef<readonly ConfigSectionName[]>(sections ?? []);
@@ -109,18 +111,33 @@ export function useConfigDraft(
     void loadDraft(configName, () => backendRef.current.readConfig(configName));
   }, [configName]);
 
-  /* 读盘失败的说明搬到页面提示（仓库里只放事实） */
+  /* 读盘失败的说明搬到页面提示（仓库里只放事实）。
+     消息变空（重新载入成功了）时要把之前那条提示撤掉——
+     但只撤"这一条"：提示位里还可能有"已重新载入"之类别的内容，
+     一起抹掉就丢了。 */
+  const appliedMessageRef = useRef('');
   useEffect(() => {
-    if (snapshot.message !== '') {
-      setNotice(snapshot.message);
-    }
+    setNotice((current) => {
+      if (snapshot.message !== '') {
+        return snapshot.message;
+      }
+      return current === appliedMessageRef.current ? '' : current;
+    });
+    appliedMessageRef.current = snapshot.message;
   }, [snapshot.message]);
 
-  /* 换配置时清掉上一份的临时提示 */
+  /* 换配置时清掉上一份的临时提示。
+     busy 也要一起清：保存在途时切走配置，原来那个 finally 只在
+     "配置名没变"时才把 busy 放下——配置名变了就永远卡在"保存中"，
+     按钮再也点不动。 */
   useEffect(() => {
+    /* 代次 +1：在途的保存/校验回来后发现代次变了，就知道自己过期了，
+       既不写状态（不能写进新配置的页面），也不去碰 busy。 */
+    generationRef.current += 1;
     setProblems([]);
     setNotice('');
     setConfirm(null);
+    setBusy(false);
   }, [configName]);
 
   const scope = ownedSections.length > 0 ? ownedSections : CONFIG_SECTION_NAMES;
@@ -138,17 +155,19 @@ export function useConfigDraft(
       return;
     }
     const targetName = configName;
+    const generation = generationRef.current;
     const text = getDraftSnapshot(targetName).text;
     setBusy(true);
     try {
       const result = await backend.validateConfig(targetName, text);
-      if (configNameRef.current !== targetName || result === null) {
+      if (generationRef.current !== generation || configNameRef.current !== targetName || result === null) {
         return;
       }
       setProblems(result.problems);
       setNotice(result.valid ? '校验通过' : '校验未通过');
     } finally {
-      if (configNameRef.current === targetName) {
+      /* 只有还是当前这份配置时才放下 busy：换配置后由换配置那个 effect 负责 */
+      if (generationRef.current === generation) {
         setBusy(false);
       }
     }
@@ -160,6 +179,7 @@ export function useConfigDraft(
       return;
     }
     const targetName = configName;
+    const generation = generationRef.current;
     const owned = sectionsRef.current;
     /* 设备启动着 + 这页保存会重建会话：先让操作员确认一次（连接页改端口） */
     const restart = confirmOnSaveRef.current;
@@ -198,7 +218,7 @@ export function useConfigDraft(
       const submitted = snap.current;
       const submittedText = snap.text;
       const result = await backend.saveConfigSections(targetName, payload, snap.modifiedMs, confirmOverwrite);
-      if (result === null || configNameRef.current !== targetName) {
+      if (result === null || generationRef.current !== generation || configNameRef.current !== targetName) {
         return;
       }
 
@@ -225,7 +245,8 @@ export function useConfigDraft(
       }
       setNotice(`保存失败（HTTP ${result.status}）${result.detail === '' ? '' : `：${result.detail}`}`);
     } finally {
-      if (configNameRef.current === targetName) {
+      /* 只有还是当前这份配置时才放下 busy：换配置后由换配置那个 effect 负责 */
+      if (generationRef.current === generation) {
         setBusy(false);
       }
     }

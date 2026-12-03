@@ -67,6 +67,43 @@ function regionOf(target: MonitorTarget): string {
 }
 
 /**
+ * 一条报文的稳定标识。
+ *
+ * <p>不能拿"列表里的第几行"当标识：新报文一到，所有行的下标都会错位，
+ * 展开的那一行就会跳到别的报文上——用户以为还在读刚才那条，其实读的是另一条。</p>
+ *
+ * <p>后端给的 {@code seq} 是单调序号，最理想；历史补拉的旧日志行没有 seq
+ * （{@code WireMessage.seq} 是可选的），这时用「时间 + 方向 + SxFy + 会话/主机
+ * + 报文体」的哈希兜底：同一时刻的同一条报文内容相同，哈希也相同。</p>
+ */
+function messageKey(message: WireMessage): string {
+  if (message.seq !== undefined) {
+    return `s${message.seq}`;
+  }
+  const raw = [
+    message.at,
+    message.direction,
+    `s${message.stream}f${message.function}`,
+    message.wbit ? 'W' : '',
+    message.sessionId,
+    message.hostId ?? '',
+    message.perspective ?? 'device',
+    message.body,
+  ].join('|');
+  return `h${hashText(raw)}`;
+}
+
+/** FNV-1a：够短、够稳，只用来区分两条内容不同的报文。 */
+function hashText(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+/**
  * 右侧「实时消息监控」抽屉。
  *
  * <p>同一时刻只看一台设备或一台主机——把多台设备的报文混在
@@ -149,10 +186,14 @@ export function MessageMonitorDrawer({
     setExtraRows(0);
   }, [direction, sf, keyword, activeKey, clearAfter]);
 
-  /* 暂停时冻结一份快照，不跟着 SSE 继续滚 */
-  if (!paused) {
-    frozenRef.current = messages;
-  }
+  /* 暂停时冻结一份快照，不跟着 SSE 继续滚。
+     快照在 effect 里更新：渲染阶段改 ref 会让同一份渲染既有"当前值"又有"旧值"，
+     React 的并发模式下拿到的可能是半张列表。 */
+  useEffect(() => {
+    if (!paused) {
+      frozenRef.current = messages;
+    }
+  }, [messages, paused]);
   const source = paused ? frozenRef.current : messages;
   /* reduce 代替 Math.max(...map)：5000 条缓冲展开成参数会爆栈，且并入 useMemo 不再每次渲染重算 */
   const maxAt = useMemo(() => source.reduce((max, message) => Math.max(max, message.at), 0), [source]);
@@ -215,16 +256,29 @@ export function MessageMonitorDrawer({
   }, [filtered]);
 
   const rowLimit = MAX_ROWS + extraRows;
-  const visible = filtered.length > rowLimit ? filtered.slice(-rowLimit) : filtered;
+  const visible = useMemo(
+    () => (filtered.length > rowLimit ? filtered.slice(-rowLimit) : filtered),
+    [filtered, rowLimit],
+  );
+
+  /* 行的标识：内容相同的两条报文（同一毫秒、同一内容）要分开，
+     否则 React 会把它们当成同一行，第二条覆盖第一条。
+     列表按时间倒序展示（新的在上），这里一次算好。 */
+  const rows = useMemo(() => {
+    const seen = new Map<string, number>();
+    return visible.slice().reverse().map((message) => {
+      const base = messageKey(message);
+      const hit = seen.get(base) ?? 0;
+      seen.set(base, hit + 1);
+      return { message, key: hit === 0 ? base : `${base}#${hit}` };
+    });
+  }, [visible]);
 
   /* 收起时也把上面的 Hook 全部跑完：条件 return 放在 useMemo 之后，
      否则「收起 → 展开」会多出一个 Hook，React 直接报 Rendered more hooks。 */
   if (!open) {
     return null;
   }
-
-  const rowKey = (message: WireMessage, index: number): string =>
-    `${message.seq ?? `${message.at}-${index}`}`;
 
   const toggleRow = (key: string) => {
     setExpanded((previous) => {
@@ -356,10 +410,9 @@ export function MessageMonitorDrawer({
 
       <div className="monitor-list" role="log" aria-label="实时报文">
         {visible.length === 0 && <p className="hint">当前条件下还没有报文。</p>}
-        {visible.slice().reverse().map((message, index) => {
+        {rows.map(({ message, key }) => {
           const isHost = message.perspective === 'host';
           const sent = isHost ? message.direction === 'in' : message.direction === 'out';
-          const key = rowKey(message, index);
           const isOpen = expanded.has(key);
           return (
             <div

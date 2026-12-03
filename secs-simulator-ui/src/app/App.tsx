@@ -7,13 +7,14 @@ import { useBackend } from '../state/useBackend';
 import { usePreferences, type ThemePreference } from '../state/usePreferences';
 import { usePersistentState } from '../state/usePersistentState';
 import { useInputDraftCache } from '../state/useInputDraftCache';
+import { useVisibilityInterval } from '../state/useVisibilityInterval';
 import { useToasts } from '../state/useToasts';
 import { useEventStream, type NoticeWire } from '../state/useEventStream';
 import { ToastHost } from '../shared/ui/ToastHost';
 import { CommandPalette } from '../shared/ui/CommandPalette';
 import { ShortcutHelp, type ShortcutHint } from '../shared/ui/ShortcutHelp';
 import { Modal } from '../shared/ui/Modal';
-import { FieldLabel } from '../shared/ui/FieldLabel';
+import { FieldRow } from '../shared/ui/FieldLabel';
 import { useHotkeys } from '../shared/ui/useHotkeys';
 import type { CommandItem } from '../shared/lib/command';
 
@@ -166,6 +167,12 @@ export function App(): JSX.Element {
   const hostV2 = useHostsV2(client);
   /* 稳定引用：SSE 回调的依赖数组里不能放每次渲染都新建的 hostV2 对象 */
   const applyHostPhase = hostV2.applyPhase;
+  /* 主机清单只有一个主人：轮询放在这里（App 持有 hostV2），
+     详情页不要再自己拉同一份数据——同一份主机列表被两个地方同时刷，
+     后端收到两倍请求，两边的快照还可能先后到达、把相位显示搞乱。
+     相位变化另有 SSE 就地更新（applyPhase），这里补的是列表里的其余字段。 */
+  const refreshHosts = hostV2.refresh;
+  useVisibilityInterval(() => void refreshHosts(), 2_000, route.name === 'host');
   const regions = useRegions();
 
   /** 打开「连接设置」：桌面壳内显示当前模式并预填远程地址；浏览器环境维持 localStorage 编辑。 */
@@ -245,6 +252,14 @@ export function App(): JSX.Element {
       enqueueMessages(batch);
     },
     onReconnected: reloadMessageHistory,
+    /* 暂停期间缓冲写满导致丢报文：把条数报出来，否则用户看到的是
+       "中间本来就没有报文"——那不是事实，是被丢掉了。 */
+    onDropped: (count) => {
+      notifier.warn(
+        `事件流丢弃了 ${count} 条报文`,
+        '暂停期间报文缓冲写满，最早的已被丢弃；恢复接收后会自动补拉一次历史',
+      );
+    },
     onNoticeEvent: useCallback(
       (notice: NoticeWire) => {
         setLiveEvents((previous) => {
@@ -377,6 +392,9 @@ export function App(): JSX.Element {
   const refreshRef = useRef(backend.refreshAll);
   refreshRef.current = backend.refreshAll;
 
+  /* 每条路由一个自己的 key：设备模板与参数模板以前共用 'templates'，
+     两页之间切换时 key 不变，下面的刷新 effect 就不触发，
+     参数模板页拿到的还是上一页的数据。 */
   const routeKey = route.name === 'device'
     ? `device:${route.sessionId}:${route.zone}:${route.page}`
     : route.name === 'host'
@@ -384,7 +402,8 @@ export function App(): JSX.Element {
       : route.name === 'hosts' ? 'hosts'
         : route.name === 'host-templates' ? 'host-templates'
           : route.name === 'system' ? `system:${route.page}`
-            : route.name === 'templates' || route.name === 'svid-templates' ? 'templates' : 'workbench';
+            : route.name === 'templates' ? 'templates'
+              : route.name === 'svid-templates' ? 'svid-templates' : 'workbench';
 
   useEffect(() => {
     void refreshRef.current();
@@ -792,6 +811,17 @@ export function App(): JSX.Element {
             </div>
           )}
 
+          {/* health 正常但会话清单读不到：设备清单会静默显示成"没有设备"。
+              与 configError 分开报，两种失败可能同时发生。 */}
+          {backend.backendError === '' && backend.sessionsError !== '' && (
+            <div className="alert-bar" role="alert">
+              <span>读取设备会话清单失败：{backend.sessionsError}</span>
+              <button type="button" onClick={() => void backend.refreshSessions()} title="立即重试">
+                重试
+              </button>
+            </div>
+          )}
+
           <main className={`content${SINGLE_TABLE_PAGES.has(route.name) ? ' content--table-page' : ''}`}>
             <Suspense fallback={<PageLoading />}>
               {route.name === 'workbench' && <WorkbenchPage {...panelProps} />}
@@ -875,20 +905,19 @@ export function App(): JSX.Element {
           </p>
         )}
         <div className="modal-form">
-          <label className="field modal-field">
-            <FieldLabel
-              text="后端地址"
-              help={inDesktopShell
-                ? '填远程服务端地址（如 http://192.168.1.10:8080）切换到远程，本机后端会停止；留空切回本机。远程端直接访问，不需要任何令牌或账号。'
-                : '默认同源访问；要把这个界面指向另一台机器上的运行时后端，填它的地址（如 http://192.168.1.10:8080），保存后页面重载。'}
-            />
+          <FieldRow
+            label="后端地址"
+            help={inDesktopShell
+              ? '填远程服务端地址（如 http://192.168.1.10:8080）切换到远程，本机后端会停止；留空切回本机。远程端直接访问，不需要任何令牌或账号。'
+              : '默认同源访问；要把这个界面指向另一台机器上的运行时后端，填它的地址（如 http://192.168.1.10:8080），保存后页面重载。'}
+          >
             <input
               value={draftBase}
               onChange={(event) => setDraftBase(event.target.value)}
               placeholder={inDesktopShell ? '留空 = 本机后端' : '留空 = 本机（http://127.0.0.1:端口）'}
               aria-label="后端地址"
             />
-          </label>
+          </FieldRow>
         </div>
       </Modal>
 

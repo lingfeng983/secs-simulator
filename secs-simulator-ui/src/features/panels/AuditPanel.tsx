@@ -68,7 +68,22 @@ export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
   };
 
   const filterActive = auditFilter.action !== '' || auditFilter.actor !== '';
-  const rows = imported ?? allEntries;
+  /**
+   * 当前视图的行。
+   *
+   * <p>导入视图下服务端过滤不参与（导入的 CSV 不在服务端那份里），
+   * 所以这里按同样的精确匹配规则自己过滤一遍：过滤框照常能点却没反应的话，
+   * 用户会以为过滤没生效。</p>
+   */
+  const rows = useMemo(() => {
+    if (imported === null) {
+      return allEntries;
+    }
+    const action = auditFilter.action;
+    const actor = auditFilter.actor;
+    return imported.filter((row) =>
+      (action === '' || row.action === action) && (actor === '' || row.actor === actor));
+  }, [imported, allEntries, auditFilter.action, auditFilter.actor]);
 
   return (
     <Panel id="panel-audit" title="审计" headless>
@@ -104,6 +119,8 @@ export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
               });
               setImported(entries);
             }}
+            /* 导入失败：表内一条提示 + 右下角一条 toast，和别的操作失败一个口径 */
+            onImportError={(message) => { notifier.error('导入失败', message); }}
             emptyText={filterActive ? '当前过滤条件下没有审计记录' : '暂无审计记录'}
             defaultSort={{ key: 'at', direction: 'desc' }}
             toolbar={
@@ -161,11 +178,18 @@ export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
             ]}
           />
           {imported !== null && (
-            <button type="button" onClick={() => setImported(null)}>退出导入视图</button>
+            <>
+              {/* 导入视图下过滤是在本地做的（导入的行不在服务端那份里），
+                  说清楚这一点，别让用户以为服务端过滤没生效。 */}
+              <p className="hint">当前是导入视图：过滤在导入的这几条里本地匹配，与服务端列表无关。</p>
+              <button type="button" onClick={() => setImported(null)}>退出导入视图</button>
+            </>
           )}
           <PanelFootnote
             items={[
-              { label: '当前视图', value: allEntries.length },
+              /* 「当前视图」说的是眼前这张表有几行：导入视图下就是导入的那几条，
+                 不是服务端那份全量。写 allEntries.length 会让用户以为导入没生效。 */
+              { label: '当前视图', value: rows.length },
               { label: '过滤', value: filterActive ? `${auditFilter.action || '*'} · ${auditFilter.actor || '*'}` : '无', tone: filterActive ? 'warn' : undefined },
             ]}
           />

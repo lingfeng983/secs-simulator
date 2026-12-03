@@ -134,6 +134,8 @@ final class SessionLifecycle {
         this.host.communicator = null;
         this.host.dispatcher = null;
         this.host.terminalInbox = null;
+        /* 应答发送线程一起停：它握着旧连接，写出去也是白写 */
+        this.host.sender.shutdown();
         if (comm != null) {
             try {
                 comm.close();
@@ -142,7 +144,9 @@ final class SessionLifecycle {
             }
         }
         this.host.changeControlState(EquipmentControlState.OFFLINE);
-        this.host.state.set(SessionState.CLOSED);
+        /* 只断链 ≠ 销毁：会话对象还能复用（reconnect() 会再 open 一次）。
+           标成 DISCONNECTED 才分得开"断链待重连"与"已销毁"（评审 P1-5）。 */
+        this.host.state.set(SessionState.DISCONNECTED);
         this.changeLinkPhase(SessionRuntime.LinkPhase.DISCONNECTED);
     }
 
@@ -162,6 +166,8 @@ final class SessionLifecycle {
         if (this.host.alarmAckSender == null || this.host.alarmAckSender.isShutdown()) {
             this.host.alarmAckSender = this.newAckSender("s5f1-ack-" + this.host.spec.id());
         }
+        /* 应答发送线程（重连后要能继续回应答） */
+        this.host.sender.ensureSender();
 
         try {
             /* open() 返回之前就可能收到报文（主机 SELECT 后立刻发 S1F1）。
@@ -260,6 +266,7 @@ final class SessionLifecycle {
         if (alarmSender != null) {
             alarmSender.shutdownNow();
         }
+        this.host.sender.shutdown();
 
         SecsCommunicator comm = this.host.communicator;
         if (comm == null) {

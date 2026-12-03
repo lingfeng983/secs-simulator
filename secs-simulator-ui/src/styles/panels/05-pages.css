@@ -373,7 +373,7 @@
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface-1, #fff);
+  background: var(--surface);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
   display: grid;
   grid-template-columns: repeat(2, minmax(140px, 1fr));

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createClient } from '../api';
+import type { CollectPlan, TracePlan } from '../api';
 import { usePersistentState } from './usePersistentState';
 
 /**
@@ -10,29 +11,9 @@ import { usePersistentState } from './usePersistentState';
  * 配置区的「保存为方案」是配置数据，换机器、重启后端都不丢。</p>
  */
 
-/** 一条已保存的 Trace 采集计划（对应一条 S2F23）。 */
-export interface TracePlan {
-  id: string;
-  name: string;
-  trid: number;
-  dsper: number;
-  totsmp: number;
-  repgsz: number;
-  /** 逗号/空格分隔的 SVID 文本，保持用户原始填写形态。 */
-  svids: string;
-  createdAt: number;
-}
-
-/** 一条已保存的 S1F3 采集配置。 */
-export interface CollectPlan {
-  id: string;
-  name: string;
-  startCeid: string;
-  stopCeid: string;
-  intervalMs: string;
-  svids: string;
-  createdAt: number;
-}
+/* 方案的类型定义放在 api 层（接口与界面共用一份）：这里再导出一次，
+   免得别的模块为了引一个类型而绕到 api 层去。 */
+export type { CollectPlan, TracePlan };
 
 /** Trace 表单草稿（配置区与运行区共用）。 */
 export interface TraceDraft {
@@ -87,7 +68,7 @@ export function useCollectPlans(hostId: string) {
  * 两个列表做差量同步——新增的 POST、删除的 DELETE，失败只记控制台，
  * 本地列表保持乐观更新。</p>
  */
-function useHostPlansDb<T extends { id: string }>(
+function useHostPlansDb<T extends TracePlan | CollectPlan>(
   hostId: string,
   kind: 'trace' | 'collect',
 ): [T[], (updater: (previous: T[]) => T[]) => void] {
@@ -98,10 +79,10 @@ function useHostPlansDb<T extends { id: string }>(
       return;
     }
     let cancelled = false;
-    void createClient().listHostPlansV2(hostId, kind)
+    void createClient().listHostPlansV2<T>(hostId, kind)
       .then((list) => {
         if (!cancelled) {
-          setPlansLocal(list as T[]);
+          setPlansLocal(list);
         }
       })
       .catch(() => {
@@ -122,11 +103,11 @@ function useHostPlansDb<T extends { id: string }>(
 }
 
 /** 对前后两个列表做差量同步：新增 POST、删除 DELETE。 */
-async function syncHostPlans(
+async function syncHostPlans<T extends TracePlan | CollectPlan>(
   hostId: string,
   kind: 'trace' | 'collect',
-  previous: ReadonlyArray<{ id: string }>,
-  next: ReadonlyArray<{ id: string }>,
+  previous: ReadonlyArray<T>,
+  next: ReadonlyArray<T>,
 ): Promise<void> {
   if (hostId === '') {
     return;
@@ -137,7 +118,7 @@ async function syncHostPlans(
   for (const plan of next) {
     if (!previousIds.has(plan.id)) {
       try {
-        await client.saveHostPlanV2(hostId, kind, plan as unknown as Record<string, unknown>);
+        await client.saveHostPlanV2(hostId, kind, plan);
       } catch (error) {
         console.error('保存主机方案失败', error);
       }

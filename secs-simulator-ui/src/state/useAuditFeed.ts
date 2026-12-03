@@ -6,6 +6,15 @@ import { createRequestSeq } from './requestSeq';
 /** 每页条数：轮询窗口与「载入更早」共用。 */
 const AUDIT_PAGE = 200;
 
+/**
+ * 「载入更早」最多保留多少条。
+ *
+ * <p>每页 200 条且没有上限：一直点「载入更早」会把数组撑到几万条，
+ * 每次渲染都要全量排序与去重，页面会越来越卡。超过上限就丢掉最旧的
+ * （用户要的是"最近这一段历史"，不是把整本审计装进内存）。</p>
+ */
+const MAX_OLDER_ENTRIES = 2000;
+
 /** 审计条目的去重键：翻页合并时同一个动作可能从两页各来一次。 */
 function auditEntryKey(entry: AuditEntryView): string {
   return `${entry.at}-${entry.actor}-${entry.action}-${entry.target}-${entry.detail}`;
@@ -128,7 +137,9 @@ export function useAuditFeed(client: ApiClient | null, notifier: Notifier): Audi
       setOlder((previous) => {
         const seen = new Set(previous.map(auditEntryKey));
         const fresh = page.filter((entry) => !seen.has(auditEntryKey(entry)));
-        return [...previous, ...fresh].sort((left, right) => right.at - left.at);
+        /* 按时间倒序（新的在前）：超上限时丢最旧的一批 */
+        const merged = [...previous, ...fresh].sort((left, right) => right.at - left.at);
+        return merged.length > MAX_OLDER_ENTRIES ? merged.slice(0, MAX_OLDER_ENTRIES) : merged;
       });
     } catch (caught) {
       if (!olderSeqRef.current.isCurrent(token)) {

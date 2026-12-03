@@ -36,6 +36,13 @@ final class SvidReader {
     /** 主机侧报文处理（取 S1F3 请求的 SVID）。 */
     private final HostCommandHandler hostSide;
 
+    /**
+     * 应答出口：S1F4 走队列发送，不占住协议分发线程（评审 P1-41）。
+     *
+     * <p>{@code null} 时回落到直接发送（旧的直连路径）。</p>
+     */
+    private volatile ProtocolReply replySink;
+
     /** 当前时钟（毫秒）。 */
     private final java.util.function.LongSupplier clock;
 
@@ -49,6 +56,11 @@ final class SvidReader {
         this.communicator = communicator;
         this.hostSide = hostSide;
         this.clock = clock;
+    }
+
+    /** 设置应答出口。 */
+    void replySink(ProtocolReply sink) {
+        this.replySink = sink;
     }
 
     /**
@@ -72,7 +84,19 @@ final class SvidReader {
             }
         }
 
-        this.communicator.get().send(primary, 1, 4, false, Secs2.getBuilder().list(values));
+        Secs2 body = Secs2.getBuilder().list(values);
+        ProtocolReply sink = this.replySink;
+        if (sink != null) {
+            sink.reply(primary, 1, 4, body);
+            return;
+        }
+        /* 没有应答出口（老路径）：直接发。链路可能刚好断了——安静丢弃，
+           不抛 NPE（评审 P1-6）。 */
+        var comm = this.communicator.get();
+        if (comm == null) {
+            return;
+        }
+        comm.send(primary, 1, 4, false, body);
     }
 
     /** 取单个 SVID 项的值。 */

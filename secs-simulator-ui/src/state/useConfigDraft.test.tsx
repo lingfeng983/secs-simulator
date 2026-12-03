@@ -355,4 +355,87 @@ describe('useConfigDraft · 读盘失败', () => {
     expect(hook.result.current.notice).toContain('读不到');
     hook.unmount();
   });
+
+  it('后来读到了：那条"读不到"的提示要消失', async () => {
+    const name = nameOf();
+    /* 读盘结果可以变：先读不到，后来又能读到了 */
+    let missing = true;
+    const backend = {
+      sessions: [],
+      readConfig: async () => (missing ? null : { text: BASE, modifiedMs: 100 }),
+      validateConfig: async () => ({ valid: true, problems: [] }),
+      saveConfigSections: vi.fn(async () => saveResult()),
+      applyConfigSections: vi.fn(async () => applyResult()),
+      saveConfig: vi.fn(async () => ({ status: 200, problems: [] })),
+      refreshConfigs: vi.fn(async () => undefined),
+    } as unknown as BackendController;
+    const hook = renderHook(() => useConfigDraft(backend, 'S1', name, ['cycle']));
+    await flush();
+    expect(hook.result.current.notice).toContain('读不到');
+
+    missing = false;
+    await actAsync(() => hook.result.current.reload());
+    await flush();
+
+    expect(hook.result.current.status).toBe('ready');
+    /* 提示位上不能还挂着"读不到" */
+    expect(hook.result.current.notice).not.toContain('读不到');
+    hook.unmount();
+  });
+});
+
+describe('useConfigDraft · 切换配置', () => {
+  it('保存在途时切走配置：busy 要放下，旧响应不能写进新配置', async () => {
+    const first = nameOf();
+    const second = nameOf();
+    /* 保存请求卡在闸门上，直到我们放它过去 */
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { backend } = fakeBackend({
+      saveSections: async () => {
+        await gate;
+        return saveResult({ changed: ['cycle'] });
+      },
+    });
+
+    let current = first;
+    const hook = renderHook(() => useConfigDraft(backend, 'S1', current, ['cycle']));
+    await flush();
+    edit(hook, BASE.replace('180000', '240000'));
+
+    let pending: Promise<void> = Promise.resolve();
+    actSync(() => {
+      pending = hook.result.current.save();
+    });
+    await flush();
+    expect(hook.result.current.busy).toBe(true);
+
+    /* 用户切到另一份配置 */
+    current = second;
+    actSync(() => {
+      hook.rerender();
+    });
+    await flush();
+
+    /* 按钮不能一直卡在"保存中" */
+    expect(hook.result.current.busy).toBe(false);
+    expect(hook.result.current.configName).toBe(second);
+
+    /* 旧保存这时才回来：它是上一份配置的，不能写进新配置的页面 */
+    await actAsync(async () => {
+      release?.();
+      await pending;
+    });
+    await flush();
+
+    expect(hook.result.current.busy).toBe(false);
+    expect(hook.result.current.notice).toBe('');
+    /* 新配置是干净的（没被旧响动的基线推进过） */
+    expect(getDraftSnapshot(second).text).toBe(getDraftSnapshot(second).baselineText);
+    /* 旧响应也不能把上一份配置当成"已保存" */
+    expect(getDraftSnapshot(first).current.cycle).not.toBe(getDraftSnapshot(first).baseline.cycle);
+    hook.unmount();
+  });
 });

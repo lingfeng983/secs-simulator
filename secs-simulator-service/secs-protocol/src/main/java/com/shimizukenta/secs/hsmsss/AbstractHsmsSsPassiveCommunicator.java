@@ -12,7 +12,9 @@ import java.util.Collection;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.shimizukenta.secs.SecsException;
 
@@ -137,31 +139,29 @@ public abstract class AbstractHsmsSsPassiveCommunicator extends AbstractHsmsSsCo
 					remote = channel.getRemoteAddress();
 					
 					notifyLog(HsmsSsConnectionLog.accepted(local, remote));
-					
-					completedAction(channel);
 				}
 				catch ( IOException e ) {
 					notifyLog(e);
 				}
-				catch ( InterruptedException ignore ) {
+				
+				/* P1-39：accept 回调线程不能被连接生命周期占住。
+				   completedAction 会一直等到这条连接结束（读线程退出或 T7 超时），
+				   回调线程被占住时：NIO 共享线程池被长期占用，accept 回调排队，
+				   连接一多就把回调线程耗光，新连接再也接不进来。
+				   这里把连接生命周期交给独立线程，回调线程立刻返回。 */
+				final AsynchronousSocketChannel accepted = channel;
+				final SocketAddress localAddr = local;
+				final SocketAddress remoteAddr = remote;
+				
+				try {
+					executorService().execute(() -> handleAccepted(accepted, localAddr, remoteAddr));
 				}
-				finally {
-					
-					try {
-						channel.shutdownOutput();
-					}
-					catch ( IOException ignore ) {
-					}
-					
-					try {
-						channel.close();
-					}
-					catch ( IOException e ) {
-						notifyLog(e);
-					}
-					
-					notifyLog(HsmsSsConnectionLog.closed(local, remote));
+				catch ( RejectedExecutionException e ) {
+					/* 通信器正在关闭：没有线程可以跑这条连接了 */
+					closeAccepted(accepted, localAddr, remoteAddr);
 				}
+				
+				acceptCallbacks.incrementAndGet();
 			}
 			
 			@Override
@@ -174,11 +174,77 @@ public abstract class AbstractHsmsSsPassiveCommunicator extends AbstractHsmsSsCo
 		});
 	}
 	
-	protected void completedAction(AsynchronousSocketChannel channel) throws InterruptedException {
+	/**
+	 * accept 回调已返回的次数。
+	 *
+	 * <p>测试据此确认回调线程没有被连接生命周期占住（P1-39）。</p>
+	 */
+	private final AtomicInteger acceptCallbacks = new AtomicInteger();
+	
+	/**
+	 * accept 回调已返回的次数。
+	 *
+	 * @return 次数
+	 */
+	int acceptedCallbackCount() {
+		return this.acceptCallbacks.get();
+	}
+	
+	/**
+	 * 跑完一条已接受连接的连接生命周期，然后收尾（关 channel、记日志）。
+	 *
+	 * <p>这一步跑在独立线程上：accept 回调线程不能被它占住。</p>
+	 *
+	 * @param channel 已接受的连接
+	 * @param local 本地地址
+	 * @param remote 对端地址
+	 */
+	private void handleAccepted(AsynchronousSocketChannel channel, SocketAddress local, SocketAddress remote) {
 		
 		try {
-			final PassiveInnerConnection conn = new PassiveInnerConnection(channel);
-
+			completedAction(channel);
+		}
+		catch ( InterruptedException e ) {
+			Thread.currentThread().interrupt();
+		}
+		catch ( RuntimeException e ) {
+			notifyLog(e);
+		}
+		finally {
+			closeAccepted(channel, local, remote);
+		}
+	}
+	
+	/**
+	 * 关闭一条已接受的连接并记录日志。
+	 *
+	 * @param channel 连接
+	 * @param local 本地地址
+	 * @param remote 对端地址
+	 */
+	private void closeAccepted(AsynchronousSocketChannel channel, SocketAddress local, SocketAddress remote) {
+		
+		try {
+			channel.shutdownOutput();
+		}
+		catch ( IOException ignore ) {
+		}
+		
+		try {
+			channel.close();
+		}
+		catch ( IOException e ) {
+			notifyLog(e);
+		}
+		
+		notifyLog(HsmsSsConnectionLog.closed(local, remote));
+	}
+	
+	protected void completedAction(AsynchronousSocketChannel channel) throws InterruptedException {
+		
+		final PassiveInnerConnection conn = new PassiveInnerConnection(channel);
+		
+		try {
 			final Collection<Callable<Void>> tasks = Arrays.asList(
 					() -> {
 						try {
@@ -196,8 +262,8 @@ public abstract class AbstractHsmsSsPassiveCommunicator extends AbstractHsmsSsCo
 						}
 						return null;
 					}
-					);
-			
+				);
+				
 			this.executeInvokeAny(tasks);
 		}
 		catch ( ExecutionException e ) {
@@ -209,6 +275,10 @@ public abstract class AbstractHsmsSsPassiveCommunicator extends AbstractHsmsSsCo
 			}
 
 			notifyLog(t);
+		}
+		finally {
+			/* 连接结束：停掉出站写线程，否则它会一直阻塞在队列上 */
+			conn.shutdownOutbound();
 		}
 	}
 	

@@ -78,23 +78,57 @@ export function messageKey(message: WireMessage): string {
 }
 
 /**
+ * 每个结果数组对应的去重键集合。
+ *
+ * <p>合并是高频路径（界面上每 150 ms 一次，缓冲里最多几千条）：
+ * 每次都 {@code new Set(existing.map(messageKey))} 就是每轮重建几千个字符串，
+ * 全烧在重复劳动上。把集合挂在上一轮的结果数组上，下一轮直接复用。</p>
+ */
+const keySets = new WeakMap<readonly WireMessage[], Set<string>>();
+
+/** 诊断：去重键集合被重建过几次（0 = 一直在复用上一轮的集合）。 */
+let keyRebuilds = 0;
+
+/**
+ * 诊断用：返回去重键集合重建的次数。
+ *
+ * <p>合并是每 150 ms 一次的高频路径，键集合每轮都重建就是每轮几千个字符串
+ * 的无用分配。这个计数就是为了让"有没有在复用"能被测出来。</p>
+ */
+export function mergeKeyRebuildCount(): number {
+  return keyRebuilds;
+}
+
+/**
  * 合并两批报文：去重、按时间升序、只保留最近 max 条。
  *
  * <p>历史补拉与 SSE 增量会重叠，不去重的话刷新一次就出现双份。</p>
+ *
+ * @param existing 现有报文
+ * @param incoming 新到的报文
+ * @param max      最多保留多少条
+ * @param seen     可选：调用方自带的持久键集合（复用同一份集合时传进来）
  */
 export function mergeMessages(
   existing: readonly WireMessage[],
   incoming: readonly WireMessage[],
   max = 500,
+  seen?: Set<string>,
 ): WireMessage[] {
-  const seen = new Set(existing.map(messageKey));
+  /* 优先用调用方给的集合；否则复用上一轮结果数组上挂着的那个；
+     都没有才真的重建（第一次合并时）。 */
+  const cached = seen ?? (existing.length > 0 ? keySets.get(existing) : undefined);
+  if (cached === undefined) {
+    keyRebuilds += 1;
+  }
+  const keys = cached ?? new Set(existing.map(messageKey));
   const merged = [...existing];
   for (const message of incoming) {
     const key = messageKey(message);
-    if (seen.has(key)) {
+    if (keys.has(key)) {
       continue;
     }
-    seen.add(key);
+    keys.add(key);
     merged.push(message);
   }
   /* 增量追加时（SSE 有序、补拉历史也按时间升序）数组本来就是有序的，
@@ -111,7 +145,18 @@ export function mergeMessages(
   if (!ordered) {
     merged.sort((left, right) => left.at - right.at);
   }
-  return merged.length > max ? merged.slice(merged.length - max) : merged;
+  if (merged.length > max) {
+    /* 丢掉最旧的一批：键集合里也要一起删，否则它会一直涨下去 */
+    const overflow = merged.length - max;
+    for (let index = 0; index < overflow; index += 1) {
+      keys.delete(messageKey(merged[index]));
+    }
+    const result = merged.slice(overflow);
+    keySets.set(result, keys);
+    return result;
+  }
+  keySets.set(merged, keys);
+  return merged;
 }
 
 /** 各分类的条数（给过滤条上的计数用）。 */

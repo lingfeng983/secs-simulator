@@ -30,13 +30,17 @@ final class ConfigHandler extends HttpSupport {
      * 时间窗相对模拟时钟的 0..N 毫秒（草稿没有运行时态，从种子确定性重放）。</p>
      */
     void handleConfigPreview(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/config-previewXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.CONFIG_PREVIEW)) {
+            return;
+        }
         /* 草稿预览会触发一次完整编译与临时文件写入：和同文件其它写路径同属 OPERATOR。
            鉴权放在方法检查之前：没凭据的请求不该先知道"这里有这条路"（405） */
         if (!requireRole(ex, ApiRole.OPERATOR)) {
             return;
         }
         if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
         long fromMs = 0L;
@@ -86,10 +90,6 @@ final class ConfigHandler extends HttpSupport {
         }
 
         String text = readBody(ex, MAX_CONFIG_BYTES);
-        if (text == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
         String rawSvids = ex.getRequestURI().getRawQuery();
         if (rawSvids != null) {
             for (String pair : rawSvids.split("&")) {
@@ -148,7 +148,7 @@ final class ConfigHandler extends HttpSupport {
         if (!requireRole(ex, ApiRole.VIEWER)) {
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET, POST");
     }
 
 
@@ -161,10 +161,6 @@ final class ConfigHandler extends HttpSupport {
      */
     void createConfig(HttpExchange ex) throws IOException {
         String body = readBody(ex);
-        if (body == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
 
         NewConfigRequest request = newConfigRequestFrom(body);
         if (request == null) {
@@ -276,11 +272,16 @@ final class ConfigHandler extends HttpSupport {
      * 让人自己收拾；宁可整批重来，让用户改前缀或起始序号。</p>
      */
     void createDevicesBulk(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/devices/bulkXYZ 也会进这里，
+           拼错的批量建端点会真的建出一批设备。 */
+        if (!requireExactPath(ex, ApiPaths.DEVICES_BULK)) {
+            return;
+        }
         if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
             if (!requireRole(ex, ApiRole.VIEWER)) {
                 return;
             }
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
         if (!requireRole(ex, ApiRole.OPERATOR)) {
@@ -288,10 +289,6 @@ final class ConfigHandler extends HttpSupport {
         }
 
         String body = readBody(ex);
-        if (body == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
 
         DeviceBatch.Request request;
         try {
@@ -347,7 +344,10 @@ final class ConfigHandler extends HttpSupport {
     /** 批量新建的结果 JSON。 */
     private static String bulkJson(DeviceBatch.Result result) {
         StringBuilder sb = new StringBuilder(128);
-        sb.append("{\"created\":[");
+        /* 信封与其它端点一致：ok 表示"这批请求本身被处理了"，
+           逐台成败在 created/failed/conflicts 里说。
+           没有 ok 的批量结果，脚本按统一信封解析会直接失败。 */
+        sb.append("{\"ok\":true,\"created\":[");
         for (int i = 0; i < result.created().size(); i++) {
             DeviceBatch.Created item = result.created().get(i);
             if (i > 0) {
@@ -402,7 +402,7 @@ final class ConfigHandler extends HttpSupport {
         /* 分段保存：PUT /api/v1/configs/{name}/sections（2026-11-18） */
         if (isSectionsPath(ex)) {
             if (!"PUT".equalsIgnoreCase(ex.getRequestMethod())) {
-                respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+                respondMethodNotAllowed(ex, "PUT");
                 return;
             }
             if (!requireRole(ex, ApiRole.OPERATOR)) {
@@ -440,7 +440,7 @@ final class ConfigHandler extends HttpSupport {
             return;
         }
 
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "GET, POST, PUT, DELETE");
     }
 
 
@@ -452,7 +452,9 @@ final class ConfigHandler extends HttpSupport {
      */
     void readConfig(HttpExchange ex) throws IOException {
         String name = configNameFromPath(ex);
-        if (name == null) {
+        if (name == null || isValidatePath(ex)) {
+            /* 校验子路径只回校验结果：把 GET 打上去却拿到整份配置正文，
+               等于把"只校验"变成了"偷偷读配置"。 */
             respond(ex, 400, "{\"ok\":false,\"error\":\"bad-path\"}");
             return;
         }
@@ -465,8 +467,29 @@ final class ConfigHandler extends HttpSupport {
             return;
         }
 
+        /* 标准 ETag：并发保护靠它，客户端也能直接拿它当 If-Match 带回来。
+           正文里的 modifiedMs 保留（旧前端读的是它）。 */
+        String etag = configEtag(snapshot.modifiedMs());
+        if (etag != null) {
+            ex.getResponseHeaders().set("ETag", etag);
+        }
+
         String meta = snapshot.modifiedMs() == null ? "" : ",\"modifiedMs\":" + snapshot.modifiedMs();
         respond(ex, 200, "{\"name\":\"" + json(name) + "\",\"text\":\"" + json(snapshot.text()) + "\"" + meta + "}");
+    }
+
+
+    /**
+     * 配置的 ETag：拿修改时间当强校验器。
+     *
+     * <p>没有修改时间就没有 ETag——宁可没有头，也不要给一个永远不变的假校验器：
+     * 客户端拿它当 If-Match 带回来会一直"匹配成功"，并发保护形同虚设。</p>
+     *
+     * @param modifiedMs 修改时间（epoch 毫秒）
+     * @return 形如 {@code "1700000000000"} 的 ETag；{@code null} 表示没有
+     */
+    static String configEtag(Long modifiedMs) {
+        return modifiedMs == null ? null : "\"" + modifiedMs + "\"";
     }
 
 
@@ -485,10 +508,6 @@ final class ConfigHandler extends HttpSupport {
         }
 
         String text = readBody(ex, MAX_CONFIG_BYTES);
-        if (text == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
 
         List<String> problems = this.context.validateConfig(text);
         respond(ex, 200, problemsJson(problems.isEmpty(), problems));
@@ -510,21 +529,14 @@ final class ConfigHandler extends HttpSupport {
         }
 
         String text = readBody(ex, MAX_CONFIG_BYTES);
-        if (text == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
 
         /* If-Match：编辑器把 GET 时拿到的 modifiedMs 原样带回来；编辑期间文件被别人改过就拒绝覆盖 */
-        Long expectedModifiedMs = null;
-        String ifMatch = ex.getRequestHeaders().getFirst("If-Match");
-        if (ifMatch != null && !ifMatch.isBlank()) {
-            try {
-                expectedModifiedMs = Long.parseLong(ifMatch.trim().replace("\"", ""));
-            } catch (NumberFormatException e) {
-                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-if-match\"}");
-                return;
-            }
+        Long expectedModifiedMs;
+        try {
+            expectedModifiedMs = ifMatch(ex);
+        } catch (BadIfMatchException e) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-if-match\"}");
+            return;
         }
 
         ConfigResult result = this.context.saveConfig(name, text, expectedModifiedMs);
@@ -555,11 +567,15 @@ final class ConfigHandler extends HttpSupport {
             return;
         }
         String body = readBody(ex, MAX_CONFIG_BYTES);
-        if (body == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
+        Long expectedModifiedMs;
+        try {
+            expectedModifiedMs = ifMatch(ex);
+        } catch (BadIfMatchException e) {
+            /* 坏掉的 If-Match 必须回 400：当成"没带"等于悄悄关掉并发保护，
+               后写的人直接覆盖先写的人——这正是这段代码要防的事。 */
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-if-match\"}");
             return;
         }
-        Long expectedModifiedMs = ifMatch(ex);
         boolean confirmOverwrite = queryFlag(ex, "confirmOverwrite");
         ApiContextConfigOps.SectionSaveResult result =
                 this.context.saveConfigSections(name, body, expectedModifiedMs, confirmOverwrite);
@@ -567,16 +583,41 @@ final class ConfigHandler extends HttpSupport {
         respond(ex, result.status(), result.json());
     }
 
-    /** If-Match 头 → modifiedMs；缺省或非法返回 null（非法时由上层按"不检查"处理）。 */
+    /**
+     * If-Match 头 → 修改时间（epoch 毫秒）。
+     *
+     * <p>同时接受标准 ETag 写法（{@code "1700000000000"}）与旧客户端的裸毫秒
+     * （{@code 1700000000000}）：前端现在发的是后者，换成标准写法不能把界面打死。</p>
+     *
+     * <p>解析不出来就抛 {@link BadIfMatchException}：把坏掉的 If-Match 当成"没带"
+     * 等于悄悄关掉并发保护（后写的人直接覆盖先写的人），必须让调用方回 400。</p>
+     *
+     * @param ex 交换
+     * @return 修改时间；没带 If-Match 时返回 {@code null}（表示不检查）
+     */
     private static Long ifMatch(HttpExchange ex) {
         String value = ex.getRequestHeaders().getFirst("If-Match");
         if (value == null || value.isBlank()) {
             return null;
         }
+        String trimmed = value.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1);
+        }
         try {
-            return Long.parseLong(value.trim().replace("\"", ""));
+            return Long.valueOf(trimmed);
         } catch (NumberFormatException e) {
-            return null;
+            throw new BadIfMatchException();
+        }
+    }
+
+    /** If-Match 头不合法：必须回 400 {@code bad-if-match}，不能当成"没带"。 */
+    static final class BadIfMatchException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        BadIfMatchException() {
+            super("bad-if-match");
         }
     }
 
@@ -622,7 +663,8 @@ final class ConfigHandler extends HttpSupport {
 
 
     /** 问题清单的 JSON。 */
-    static String problemsJson(boolean valid, List<String> problems) {        StringBuilder sb = new StringBuilder("{\"ok\":").append(valid)
+    static String problemsJson(boolean valid, List<String> problems) {
+        StringBuilder sb = new StringBuilder("{\"ok\":").append(valid)
                 .append(",\"valid\":").append(valid)
                 .append(",\"problems\":[");
         for (int i = 0; i < problems.size(); i++) {

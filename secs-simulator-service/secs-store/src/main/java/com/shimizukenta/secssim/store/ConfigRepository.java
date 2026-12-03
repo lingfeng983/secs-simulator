@@ -168,9 +168,9 @@ public final class ConfigRepository {
                 st.setInt(2, Schema.VERSION);
                 st.setLong(3, next);
                 st.setString(4, sha);
-                st.setLong(5, System.currentTimeMillis());
-                st.setString(6, actor == null ? "local" : actor);
-                st.setString(7, note == null ? "" : note);
+				st.setLong(5, nextUpdatedAt(currentUpdatedAt));
+				st.setString(6, actor == null ? "local" : actor);
+				st.setString(7, note == null ? "" : note);
                 st.setString(8, device.id());
                 /* CAS 条件同时写进 UPDATE：以前只靠上面那次 SELECT 比对，
                    完全依赖「Db 只有一个写者」这个隐含前提。哪天出现第二个写者
@@ -221,17 +221,19 @@ public final class ConfigRepository {
         String sha = ContentHash.sha256Hex(newBody);
         ConstantsUpdate updated = this.db.writeConfig(unchecked(connection -> {
             DeviceRow device = findLiveDevice(connection, key);
-            long currentRevision;
-            try (PreparedStatement st = connection.prepareStatement(
-                    "SELECT revision FROM config_document WHERE device_id=?")) {
-                st.setString(1, device.id());
-                try (ResultSet rs = st.executeQuery()) {
-                    if (!rs.next()) {
-                        throw StoreException.notFound("设备没有配置正文: " + key);
-                    }
-                    currentRevision = rs.getLong(1);
-                }
-            }
+			long currentRevision;
+			long currentUpdatedAt;
+			try (PreparedStatement st = connection.prepareStatement(
+					"SELECT revision, updated_at FROM config_document WHERE device_id=?")) {
+				st.setString(1, device.id());
+				try (ResultSet rs = st.executeQuery()) {
+					if (!rs.next()) {
+						throw StoreException.notFound("设备没有配置正文: " + key);
+					}
+					currentRevision = rs.getLong(1);
+					currentUpdatedAt = rs.getLong(2);
+				}
+			}
             if (expectedRevision != null && expectedRevision != currentRevision) {
                 throw StoreException.conflict("常量回写基于 v" + expectedRevision
                         + "，但配置已被修改到 v" + currentRevision + "，请重读后重试");
@@ -244,9 +246,9 @@ public final class ConfigRepository {
                 st.setInt(2, Schema.VERSION);
                 st.setLong(3, next);
                 st.setString(4, sha);
-                st.setLong(5, System.currentTimeMillis());
-                st.setString(6, actor == null ? "device" : actor);
-                st.setString(7, device.id());
+				st.setLong(5, nextUpdatedAt(currentUpdatedAt));
+				st.setString(6, actor == null ? "device" : actor);
+				st.setString(7, device.id());
                 st.executeUpdate();
             }
             touchDevice(connection, device.id());
@@ -266,7 +268,25 @@ public final class ConfigRepository {
         return updated.revision();
     }
 
-    /** 按 key（设备名或设备 id）找未删除设备。 */
+	/**
+	 * 新的 updated_at：严格递增。
+	 *
+	 * <p>P1-59：updated_at 既是并发基准（If-Match）又是界面显示的修改时间。
+	 * 直接写 {@code System.currentTimeMillis()} 时，同一毫秒里的两次写入会拿到
+	 * <b>同一个值</b>：客户端在第一次写入后读到的 updated_at 与第二次写入后的
+	 * 相同，它手里的 If-Match 依然「匹配」，于是第二次写入被乐观锁当成没冲突而
+	 * 直接覆盖——毫秒粒度的乐观锁在同一毫秒内形同虚设。这里保证新值一定大于
+	 * 当前值：时间没前进就 +1。</p>
+	 *
+	 * @param currentUpdatedAt 当前 updated_at（毫秒）
+	 * @return 新的 updated_at（毫秒），一定大于 currentUpdatedAt
+	 */
+	private static long nextUpdatedAt(long currentUpdatedAt) {
+		long now = System.currentTimeMillis();
+		return (now > currentUpdatedAt) ? now : currentUpdatedAt + 1L;
+	}
+	
+	/** 按 key（设备名或设备 id）找未删除设备。 */
     public Optional<DeviceView> findDevice(String key) {
         try (Connection connection = this.db.readConfig()) {
             DeviceRow row = findLiveDevice(connection, key);

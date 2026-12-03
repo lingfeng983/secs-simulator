@@ -19,7 +19,7 @@ import { ContextConfigPanel } from '../panels/ContextConfigPanel';
 import { CeidReportConfigPanel } from '../panels/CeidReportConfigPanel';
 import { PlanConfigPanel } from '../panels/PlanConfigPanel';
 import { CyclePanel } from '../panels/CyclePanel';
-import { EndpointTag, SubTabs, ZoneSwitch } from '../../shared/ui/zone';
+import { EndpointTag, SubTabs, ZoneSwitch, subTabId } from '../../shared/ui/zone';
 import { Panel } from '../../shared/ui/Panel';
 import { useDeviceEndpoint } from '../../state/deviceEndpoint';
 import { useDirtyPages } from '../../state/configDraftStore';
@@ -140,8 +140,30 @@ export function DevicePage({
   };
 
   /* 会话与配置库里都找不到（被删掉、或手输/收藏了旧地址）时不要继续渲染面板：
-     面板按 activeSession 取数，会把"上一台设备"的数据挂在这个不存在的 id 下。 */
-  const sessionKnown = session !== undefined || isConfigOnly || backend.sessions.length === 0;
+     面板按 activeSession 取数，会把"上一台设备"的数据挂在这个不存在的 id 下。
+     清单为空有两种情况，不能混为一谈：
+       - 后端还没答话（首帧）：这时候说"设备不存在"是把"还没加载"讲成"被删了"；
+       - 清单已经拿到、确实一台设备都没有：这时任何 id 都不存在，必须给空态。
+     所以用 health 有没有回包当"清单到没到"的判据（后端可达 ⇒ 清单是真的空）。 */
+  const sessionsResolved = backend.health !== null && backend.health !== undefined;
+  const sessionKnown = session !== undefined || isConfigOnly || (!sessionsResolved && backend.sessions.length === 0);
+  /* 后端不可达：先把原因说出来，别摆一屏空表让人以为设备坏了 */
+  const backendError = backend.backendError ?? '';
+  if (backendError !== '') {
+    return (
+      <div className="panel-stack">
+        <div className="empty-state">
+          <p className="empty-text">后端不可达</p>
+          <p className="empty-hint">{backendError}。后端恢复后本页会自动刷新。</p>
+          <div className="empty-action">
+            <button type="button" onClick={() => goTo?.('workbench')}>
+              ← 设备清单
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!sessionKnown) {
     return (
       <div className="panel-stack">
@@ -165,6 +187,9 @@ export function DevicePage({
     : DEVICE_RUNTIME_PAGES.map((id) => ({ id, label: DEVICE_RUNTIME_PAGE_LABELS[id], note: DEVICE_RUNTIME_PAGE_NOTES[id] }));
   /* 标题行不展示了，设备名仍要能被读屏与自动化认出来：挂在页面根节点的 aria-label 上 */
   const deviceLabel = (session?.device ?? (configOnlyName !== '' ? configOnlyName : sessionId)).replace(/\.json$/i, '');
+  /* 内容面板的 id：区切换与子页签都用 aria-controls 指到它，
+     面板自己用 aria-labelledby 指回当前子页签（ARIA 的 tabs 模式）。 */
+  const panelId = `device-panel-${sessionId.replace(/[^A-Za-z0-9_-]/g, '_')}`;
 
   return (
     <div className="panel-stack device-page" role="region" aria-label={`设备 ${deviceLabel}`} data-device={deviceLabel}>
@@ -174,6 +199,7 @@ export function DevicePage({
         <ZoneSwitch
           zone={zone}
           onChange={(next) => goTo?.(`device-zone:${sessionId}:${next}`)}
+          panelId={panelId}
           configNote="▣ 修改的是设备定义;保存后需重启设备才会进入运行。"
           runtimeNote="◉ 这里的操作只对本次运行有效;重启后按配置恢复。"
         />
@@ -239,10 +265,16 @@ export function DevicePage({
         pages={pages}
         active={page}
         onSelect={(next) => goTo?.(`device-page:${sessionId}:${zone}:${next}`)}
+        panelId={panelId}
       />
 
       {/* 面板按会话重挂：切设备时编辑器/自动打开的配置不能沿用上一台设备的状态 */}
-      <div className="tab-page">
+      <div
+        className="tab-page"
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={subTabId(panelId, page)}
+      >
         {zone === 'config' && page === 'overview' && (
           <DeviceOverviewPanel {...baseProps} sessionId={deviceSessionId} configName={configName} />
         )}

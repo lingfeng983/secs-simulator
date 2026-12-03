@@ -27,16 +27,30 @@ export interface RegionsState {
   addRegion: (name: string) => void;
 }
 
-function cleanName(value: string): string {
+/**
+ * 分组名清洗。
+ *
+ * <p>存下来的东西不一定是自己写进去的：别的脚本、旧的版本、手改的
+ * localStorage 都可能塞进来一个数字或对象。这里只认字符串，其它一律当空串——
+ * 以前直接 {@code value.trim()}，一个 {@code {"devices":{"x":123}}} 的坏数据
+ * 就能让整个界面在渲染时崩掉。</p>
+ */
+function cleanName(value: unknown): string {
+  if (typeof value !== 'string') {
+    return '';
+  }
   return value.trim().slice(0, 32);
 }
 
-function normalize(store: RegionStore): RegionStore {
-  return {
-    names: Array.isArray(store.names) ? store.names.filter((name) => typeof name === 'string' && name.trim() !== '') : [],
-    devices: store.devices !== null && typeof store.devices === 'object' ? store.devices : {},
-    hosts: store.hosts !== null && typeof store.hosts === 'object' ? store.hosts : {},
-  };
+/** 存下来的结构也可能是坏的：逐个字段兜住，别让渲染期抛错。 */
+function normalize(store: unknown): RegionStore {
+  const source = (store !== null && typeof store === 'object' ? store : {}) as Partial<RegionStore>;
+  const names = Array.isArray(source.names)
+    ? source.names.filter((name): name is string => typeof name === 'string' && name.trim() !== '')
+    : [];
+  const devices = source.devices !== null && typeof source.devices === 'object' ? source.devices : {};
+  const hosts = source.hosts !== null && typeof source.hosts === 'object' ? source.hosts : {};
+  return { names, devices, hosts };
 }
 
 /**

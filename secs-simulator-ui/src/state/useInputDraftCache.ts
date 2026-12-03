@@ -87,15 +87,63 @@ function allDraftElements(root: HTMLElement): DraftElement[] {
     .filter(isDraftable);
 }
 
-/** 元素 → 草稿 key 的一次性映射（同一 base 内的序号与逐个 indexOf 等价）。 */
+/**
+ * 行内控件的稳定身份。
+ *
+ * <p>同一类控件在一张表里往往有很多个，光靠"第几个"区分，插一行、删一行、
+ * 排个序，序号就整体漂移——存好的草稿会被回填到<b>别的字段</b>里。
+ * 所以行内控件要带上行自己的身份（data-draft-row / data-row-id / data-id / id）；
+ * 拿不到稳定身份的行，宁可让这个控件不进缓存：填错字段比不填更糟。</p>
+ */
+function rowIdentity(element: DraftElement): string {
+  const owner = element.closest('[data-draft-row], [data-row-id], [data-id], tr');
+  if (owner === null) {
+    return '';
+  }
+  const explicit = owner.getAttribute('data-draft-row')
+    ?? owner.getAttribute('data-row-id')
+    ?? owner.getAttribute('data-id')
+    ?? owner.getAttribute('id')
+    ?? '';
+  return explicit.trim();
+}
+
+/**
+ * 元素 → 草稿 key 的一次性映射。
+ *
+ * <p>区分同类的几个控件时，编号必须<b>不会因为排序/插删而漂移</b>：
+ * 语义 key 在本页唯一时直接用它；同名的一组要带上行身份（还是拿不到身份
+ * 就不进缓存，绝不赌一把把草稿填到别的字段上）。</p>
+ */
 function buildKeyMap(root: HTMLElement): Map<DraftElement, string> {
-  const counters = new Map<string, number>();
-  const keys = new Map<DraftElement, string>();
+  const groups = new Map<string, DraftElement[]>();
   for (const element of allDraftElements(root)) {
     const base = baseKey(element);
-    const index = counters.get(base) ?? 0;
-    counters.set(base, index + 1);
-    keys.set(element, `${base}#${index}`);
+    const group = groups.get(base);
+    if (group === undefined) {
+      groups.set(base, [element]);
+    } else {
+      group.push(element);
+    }
+  }
+  const keys = new Map<DraftElement, string>();
+  for (const [base, group] of groups) {
+    if (group.length === 1) {
+      /* 本页只有这一个：语义 key 已经够唯一，序号没意义（格式沿用旧的 #0） */
+      keys.set(group[0], `${base}#0`);
+      continue;
+    }
+    const rowCounters = new Map<string, number>();
+    for (const element of group) {
+      const row = rowIdentity(element);
+      if (row === '') {
+        /* 同名又没有稳定身份：宁可不缓存，也不把草稿回填到别的字段 */
+        continue;
+      }
+      const index = rowCounters.get(row) ?? 0;
+      rowCounters.set(row, index + 1);
+      keys.set(element, `${base}@${row}#${index}`);
+    }
   }
   return keys;
 }
@@ -147,6 +195,8 @@ export function useInputDraftCache(scopeKey: string): void {
    * 把已经不需要的值重新塞回控件。</p>
    */
   const baseline = useRef<Map<string, string>>(new Map());
+  /** 上一次生效的范围：离开它时要把它的"初始值"记录清掉。 */
+  const appliedScopeRef = useRef(scopeKey);
   /** 待落盘的改动：防抖期间攒在这里，攒够 300 ms 或页面要走了才写一次。 */
   const pending = useRef<Map<string, { scope: string; key: string; value: string }>>(new Map());
   const flushTimer = useRef<number | null>(null);
@@ -221,16 +271,15 @@ export function useInputDraftCache(scopeKey: string): void {
     };
     document.addEventListener('input', onEdit, true);
     document.addEventListener('change', onEdit, true);
-    /* 结构或标识属性一变，序号可能漂移：直接丢弃缓存，下次按键重建一次 */
+    /* 结构一变，序号可能漂移：直接丢弃缓存，下次按键重建一次。
+       只盯 .content 里的子树、且只看子节点的增删：以前盯着整个 body 还连
+       属性变化一起看，界面里任何一处属性变动（两秒一次的表格刷新就会改
+       一堆属性）都把缓存作废，下一次按键就得重建整张控件表。 */
     const observer = new MutationObserver(() => {
       keyCache.current = null;
     });
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['aria-label', 'name', 'id', 'placeholder', 'type', 'data-draft-key', 'data-draft-skip'],
-    });
+    const content = document.querySelector<HTMLElement>('.content');
+    observer.observe(content ?? document.body, { childList: true, subtree: true });
     /* 关页面 / 切到后台前先把攒着的改动落盘：否则最后 300 ms 的输入会丢 */
     const onLeave = () => flush();
     window.addEventListener('pagehide', onLeave);
@@ -250,6 +299,18 @@ export function useInputDraftCache(scopeKey: string): void {
     /* 换页前先把上一页攒着的改动写掉：防抖窗口不能跨页生效 */
     flush();
     const scope = scopeRef.current;
+    /* 离开上一个范围：那些"初始值"记录没用了，清掉免得一直攒着
+       （baseline 是按 scope::key 记的，不清就是每翻一页多几十条） */
+    const previousScope = appliedScopeRef.current;
+    appliedScopeRef.current = scopeKey;
+    if (previousScope !== scopeKey) {
+      const prefix = `${previousScope}::`;
+      for (const id of [...baseline.current.keys()]) {
+        if (id.startsWith(prefix)) {
+          baseline.current.delete(id);
+        }
+      }
+    }
     const restore = () => {
       const root = document.querySelector<HTMLElement>('.content');
       if (root === null) {

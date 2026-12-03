@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, request, readJson, setRuntimeApiFailure } from './base';
+import { ApiError, readJson, readJsonAllow, request, requireText, setRuntimeApiFailure } from './base';
 
 /**
  * 请求封装的单测。
@@ -42,7 +42,7 @@ describe('request', () => {
     expect(new Headers(init.headers).has('Authorization')).toBe(false);
   });
 
-  it('调用方自带的 signal 优先，不被默认超时覆盖', async () => {
+  it('调用方自带的 signal 与超时并存：取消仍然生效，超时也没被顶掉', async () => {
     const controller = new AbortController();
     const fakeFetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fakeFetch);
@@ -50,7 +50,62 @@ describe('request', () => {
     await request('http://example.test/health', { signal: controller.signal });
 
     const init = fakeFetch.mock.calls[0]?.[1] as RequestInit;
-    expect(init.signal).toBe(controller.signal);
+    /* 传下去的是"调用方信号 + 超时"的合成信号，不是调用方那一个 */
+    expect(init.signal).not.toBe(controller.signal);
+    expect(init.signal?.aborted).toBe(false);
+
+    /* 调用方取消：合成信号跟着取消 */
+    controller.abort();
+    expect(init.signal?.aborted).toBe(true);
+  });
+
+  it('调用方自带 signal 时超时照样生效（不会被整个顶掉）', async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal === undefined || signal === null) {
+          return;
+        }
+        signal.addEventListener('abort', () => reject(signal.reason));
+      })),
+    );
+
+    /* 调用方没有取消：只有超时能救场 */
+    await expect(request('http://example.test/slow', { signal: controller.signal }, 20)).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 408,
+      code: 'timeout',
+    });
+  });
+
+  it('调用方取消时保留 AbortError：界面靠这个名字区分"用户取消"与"失败"', async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        signal?.addEventListener('abort', () => reject(signal.reason));
+      })),
+    );
+
+    const pending = request('http://example.test/slow', { signal: controller.signal });
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('网络错误也归一成 ApiError（界面各处都按 status/code 取值）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }));
+
+    await expect(request('http://example.test/health')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 0,
+      code: 'network-error',
+    });
   });
 
   it('ApiError 保留后端错误码', () => {
@@ -98,5 +153,58 @@ describe('后端不可用', () => {
       code: 'bad-json',
       message: expect.stringContaining('网页'),
     });
+  });
+});
+
+/**
+ * 错误归一化：所有端点的失败都得是同一种形状（ApiError），
+ * 否则界面上一处按 status 判断、另一处按 message 判断，行为就拧了。
+ */
+describe('响应解析', () => {
+  it('非 2xx 一律是带状态码的 ApiError', async () => {
+    const response = new Response('{"ok":false,"error":"not-found"}', { status: 404 });
+
+    await expect(readJson(response)).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 404,
+      code: 'not-found',
+    });
+  });
+
+  it('readJsonAllow：白名单里的状态码照样当成功解析', async () => {
+    const response = new Response('{"created":[],"conflicts":["a.json"]}', { status: 409 });
+
+    await expect(readJsonAllow<{ created: string[] }>(response, [409])).resolves.toEqual({
+      created: [],
+      conflicts: ['a.json'],
+    });
+  });
+
+  it('readJsonAllow：不在白名单里的状态码仍然是 ApiError', async () => {
+    const response = new Response('{"ok":false,"error":"boom"}', { status: 500 });
+
+    await expect(readJsonAllow(response, [409])).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 500,
+      code: 'boom',
+    });
+  });
+
+  it('requireText：必填字段缺失就抛错，不让 undefined 流下去', () => {
+    expect(() => requireText('t1', 'SSE 票据')).not.toThrow();
+    expect(() => requireText(undefined, 'SSE 票据')).toThrowError(ApiError);
+    expect(() => requireText('', 'SSE 票据')).toThrowError(ApiError);
+    expect(() => requireText(123, 'SSE 票据')).toThrowError(ApiError);
+  });
+
+  it('requireText：缺字段时带上可读的原因与错误码', () => {
+    let caught: unknown = null;
+    try {
+      requireText(undefined, '主机实例 id', 200);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ name: 'ApiError', status: 200, code: 'missing-field' });
+    expect((caught as Error).message).toContain('主机实例 id');
   });
 });

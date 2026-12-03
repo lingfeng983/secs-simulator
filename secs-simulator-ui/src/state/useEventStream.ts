@@ -42,6 +42,8 @@ export interface EventStreamHandlers {
   onState?: (state: StreamState, detail: string) => void;
   /** 需要写进事件流日志的提示（重连、票据失败等）;界面不再展示日志,可选。 */
   onNotice?: (text: string) => void;
+  /** 暂停期间因为缓冲写满而丢弃的报文条数（累计值）；可选。 */
+  onDropped?: (count: number) => void;
   /** 重连成功后触发：上层用它在补拉断线期间的增量报文。 */
   onReconnected?: () => void;
   /** 类型化通知（v6:事件/报警/状态迁移）;工作台与设备页的事件流订阅它。 */
@@ -78,6 +80,10 @@ export function useEventStream(
 
   const pausedRef = useRef(paused);
   const bufferRef = useRef<WireMessage[]>([]);
+  /** 暂停期间被丢掉的报文条数：丢是必要的，但必须让人知道丢了多少。 */
+  const droppedRef = useRef(0);
+  /** 这一段暂停里是不是已经提示过"有报文被丢弃"（避免每丢一条弹一次）。 */
+  const droppedNoticedRef = useRef(false);
 
   /* 暂停 → 恢复：把暂存的报文一次性交给上层 */
   useEffect(() => {
@@ -89,6 +95,12 @@ export function useEventStream(
       if (pending.length > 0) {
         handlersRef.current.onFlush(pending);
       }
+      /* 这一段暂停期间丢掉的报文，到恢复时一并报出来 */
+      if (droppedRef.current > 0) {
+        handlersRef.current.onDropped?.(droppedRef.current);
+        droppedRef.current = 0;
+      }
+      droppedNoticedRef.current = false;
     }
   }, [paused]);
 
@@ -163,9 +175,21 @@ export function useEventStream(
           if (pausedRef.current) {
             bufferRef.current.push(parsed);
             /* 暂停可能持续很久（后台标签页/用户忘了恢复）：
-               不设上限会把整页内存拖爆，只留最近的 5000 条 */
+               不设上限会把整页内存拖爆，只留最近的 5000 条。
+               丢掉的部分要报出来：用户看到的报文列表是缺了一段，
+               不说一声就变成了"中间本来就没有报文"。 */
             if (bufferRef.current.length > MAX_PAUSED_BUFFER) {
-              bufferRef.current.splice(0, bufferRef.current.length - MAX_PAUSED_BUFFER);
+              const overflow = bufferRef.current.length - MAX_PAUSED_BUFFER;
+              bufferRef.current.splice(0, overflow);
+              droppedRef.current += overflow;
+              handlersRef.current.onDropped?.(droppedRef.current);
+              /* 提示只报一次：每丢一条就弹一次提示会把界面刷爆 */
+              if (!droppedNoticedRef.current) {
+                droppedNoticedRef.current = true;
+                handlersRef.current.onNotice?.(
+                  `暂停期间报文超过 ${MAX_PAUSED_BUFFER} 条，最早的 ${overflow} 条已被丢弃`,
+                );
+              }
             }
             return;
           }

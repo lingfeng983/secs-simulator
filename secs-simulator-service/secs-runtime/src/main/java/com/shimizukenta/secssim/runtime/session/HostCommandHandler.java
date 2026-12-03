@@ -547,11 +547,18 @@ final class HostCommandHandler {
             if (reportList.size() == 0) {
                 this.hostReports.clearReports();
             } else {
+                /* 先全部解析校验，再一次性提交。
+                   半途失败时如果边解析边写表，回 DRACK=1 的同时前面几条已经生效，
+                   主机据此无法判断设备到底收下了什么——这与同文件里 S2F15
+                   刻意选择的"整批不生效"语义冲突（评审 P1-4）。 */
+                List<PendingEntry> pending = new ArrayList<>();
                 for (int i = 0; i < reportList.size(); i++) {
                     Secs2 item = reportList.get(i);
-                    this.hostReports.defineReport(
-                            Secs2Read.asInt(item.get(0)),
-                            this.intList(item.get(1)));
+                    pending.add(new PendingEntry(Secs2Read.asInt(item.get(0)),
+                            this.intList(item.get(1))));
+                }
+                for (PendingEntry entry : pending) {
+                    this.hostReports.defineReport(entry.id(), entry.values());
                 }
             }
         } catch (Exception e) {
@@ -560,6 +567,18 @@ final class HostCommandHandler {
         }
 
         this.ackDynamicReport(primary, 34, code);
+    }
+
+
+    /**
+     * S2F33 / S2F35 待提交条目。
+     *
+     * <p>攒齐一批再落表，保证"要么全生效，要么全不生效"。</p>
+     *
+     * @param id     报告 id（S2F33）或事件 id（S2F35）
+     * @param values 报告 id 列表（S2F33）或报告 id 列表（S2F35）
+     */
+    private record PendingEntry(int id, List<Integer> values) {
     }
 
 
@@ -680,11 +699,15 @@ final class HostCommandHandler {
             if (links.size() == 0) {
                 this.hostReports.clearLinks();
             } else {
+                /* 同 S2F33：整批校验通过后才落表（评审 P1-4）。 */
+                List<PendingEntry> pending = new ArrayList<>();
                 for (int i = 0; i < links.size(); i++) {
                     Secs2 item = links.get(i);
-                    this.hostReports.link(
-                            Secs2Read.asInt(item.get(0)),
-                            this.intList(item.get(1)));
+                    pending.add(new PendingEntry(Secs2Read.asInt(item.get(0)),
+                            this.intList(item.get(1))));
+                }
+                for (PendingEntry entry : pending) {
+                    this.hostReports.link(entry.id(), entry.values());
                 }
             }
         } catch (Exception e) {

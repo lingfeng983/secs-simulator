@@ -359,7 +359,7 @@
 /* 悬停读数:时刻 + 每条参数在该时刻的均值,推到行尾 */
 .event-curve-readout {
   margin-left: auto;
-  color: var(--fg-strong);
+  color: var(--ink);
 }
 
 /* ===== 单变量曲线图(带坐标轴) ===== */
@@ -384,7 +384,7 @@
 
 .variable-chart-readout {
   margin-left: auto;
-  color: var(--fg-strong);
+  color: var(--ink);
 }
 
 /* 事件清单：图上标不下时,这里按时刻列全 */

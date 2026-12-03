@@ -169,7 +169,7 @@ public final class HsmsSessionRuntime implements SessionRuntime {
     private final SessionTailView tailView;
 
     /** 发送出口。 */
-    private final SessionSender sender;
+    final SessionSender sender;
 
     /**
      * 用系统时钟创建会话。
@@ -304,6 +304,8 @@ public final class HsmsSessionRuntime implements SessionRuntime {
                 () -> this.communicator,
                 this.hostSide,
                 () -> this.clock.nowMs());
+        /* S1F4 也走应答队列：写 socket 不能占住协议分发线程（评审 P1-41） */
+        this.svidReader.replySink(this.sender::reply);
         this.smlSender = new SmlSender(() -> this.communicator,
                 () -> this.state() == com.shimizukenta.secssim.app.session.SessionState.OPEN,
                 () -> this.control.communicatable());

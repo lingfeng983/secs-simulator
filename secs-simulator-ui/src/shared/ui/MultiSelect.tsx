@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 /** 下拉多选里的一项：name 是明细与摘要都用的人话，meta 是编号（等宽显示）。 */
 export interface MultiSelectOption<T> {
@@ -41,6 +41,8 @@ export function MultiSelect<T extends string | number>({
 }: MultiSelectProps<T>): JSX.Element {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  /* 浮层 id：触发按钮的 aria-controls 指到它 */
+  const menuId = useId();
 
   useEffect(() => {
     if (!open) {
@@ -85,8 +87,13 @@ export function MultiSelect<T extends string | number>({
       <button
         type="button"
         className="multi-select-trigger"
-        aria-haspopup="listbox"
+        /* 展开的是"一组复选框"，不是 listbox：
+           以前这里写 aria-haspopup="listbox"，浮层却又声明 role="listbox"
+           却装着 checkbox——listbox 的合法子元素只有 option，两边说法打架，
+           读屏把这个下拉当成了单选列表。现在浮层是一组复选框（group），
+           触发按钮只说"展开/收起"，并用 aria-controls 指到它。 */
         aria-expanded={open}
+        aria-controls={menuId}
         aria-label={ariaLabel ?? `${label}多选`}
         title={chosen.length === 0 ? `选择要展示的${label}` : `已选：${names.join('、')}`}
         onClick={() => setOpen((previous) => !previous)}
@@ -97,11 +104,14 @@ export function MultiSelect<T extends string | number>({
       </button>
 
       {open && (
-        <div className="multi-select-menu" role="listbox" aria-multiselectable="true">
+        <div className="multi-select-menu" id={menuId} role="group" aria-label={`${label}多选`}>
           {options.length === 0 ? (
             <p className="hint multi-select-empty">{emptyText}</p>
           ) : (
-            <div className="multi-select-options">
+            /* fieldset/legend：给这组复选框一个名字（读屏会念出来），
+               同时保留原生 checkbox 的行为与外观。 */
+            <fieldset className="multi-select-options">
+              <legend className="multi-select-legend">{label}</legend>
               {options.map((option) => {
                 const checked = value.includes(option.value);
                 return (
@@ -112,7 +122,7 @@ export function MultiSelect<T extends string | number>({
                   </label>
                 );
               })}
-            </div>
+            </fieldset>
           )}
           <div className="multi-select-actions">
             <button

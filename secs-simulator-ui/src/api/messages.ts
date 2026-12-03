@@ -5,7 +5,7 @@
  */
 
 import type { ApiClient, AuditEntryView, AuditFilters, MessageHistoryOptions, MessagePage } from './types';
-import { apiUrl, readJson, request } from './base';
+import { apiUrl, readJson, request, requireText } from './base';
 
 type MessageApi = Pick<
   ApiClient,
@@ -19,10 +19,12 @@ type MessageApi = Pick<
 
 export const messageApi: MessageApi = {
   async ticket() {
-    const body = await readJson<{ ticket: string }>(
+    const body = await readJson<Record<string, unknown>>(
       await request(apiUrl('/api/v1/ticket'), { method: 'POST' }),
     );
-    return body.ticket;
+    /* 票据缺了就是协议不对：以前返回 undefined，界面拿它拼出
+       "?ticket=undefined" 的 SSE 地址，然后一直重连到底。 */
+    return requireText(body.ticket, 'SSE 票据');
   },
   eventsUrl(ticket) {
     return apiUrl(`/api/v1/events?ticket=${encodeURIComponent(ticket)}`);

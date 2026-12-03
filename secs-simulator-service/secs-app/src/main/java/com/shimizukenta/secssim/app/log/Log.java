@@ -13,6 +13,9 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 极简日志：单行、带时间与来源、写 stderr，可选追加到文件。
@@ -47,7 +50,66 @@ public final class Log {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     /** 单个日志文件的上限。超过就轮转，避免长期运行的设备把磁盘写满。 */
-    private static final long MAX_BYTES = 8L * 1024L * 1024L;
+    private static final long DEFAULT_MAX_BYTES = 8L * 1024L * 1024L;
+
+    /**
+     * 当前生效的文件大小上限（字节）。
+     *
+     * <p>做成可变而不是常量：测试要把上限调小才能触发轮转（写满 8MB 太慢）。</p>
+     */
+    private static volatile long maxBytes = DEFAULT_MAX_BYTES;
+
+    /**
+     * 待写文件日志行的上限。
+     *
+     * <p>有界队列：写盘慢时丢最旧的诊断行，绝不阻塞调用方。</p>
+     */
+    private static final int FILE_QUEUE_CAPACITY = 4096;
+
+    /**
+     * 待写文件日志行。
+     *
+     * <p><b>为什么要有它</b>：类约束写着"写盘不能卡住事件线程"，但原来写盘就在
+     * 类锁里（{@code emit()} 里直接 {@code writeToFile}）。磁盘一慢（机械盘、
+     * 网络盘、杀毒软件扫描）就会把事件线程连同 100ms 的事件心跳一起堵住几秒。
+     * 现在调用方只做一次入队（非阻塞），真正的写与 flush 交给写盘线程。</p>
+     */
+    private static final BlockingQueue<String> FILE_QUEUE =
+            new ArrayBlockingQueue<>(FILE_QUEUE_CAPACITY);
+
+    /** 写盘线程；{@code null} 表示还没起（按需启动）。 */
+    private static volatile Thread fileWriter;
+
+    /** 已入队的行数（测试用：等队列写空）。 */
+    private static final AtomicLong fileEnqueued = new AtomicLong();
+
+    /** 已写完的行数（测试用：等队列写空）。 */
+    private static final AtomicLong fileWritten = new AtomicLong();
+
+    /**
+     * 队列满时被丢掉的行数（测试用：等队列写空）。
+     *
+     * <p>丢掉的行永远不会落盘，所以"已写盘 >= 已入队"这个等空条件必须把它算进去，
+     * 否则计数永远追不上，等空只能干等到超时。</p>
+     */
+    private static final AtomicLong fileDropped = new AtomicLong();
+
+    /**
+     * 轮转失败熔断。
+     *
+     * <p>轮转失败时原文件还在、大小照旧；{@code openWriter} 又把 {@code bytes}
+     * 对齐回文件实际大小——于是"超过上限"这个条件每写一行都成立，每行都要重试
+     * 一次完整的轮转（关句柄 + 2×KEEP_ROTATED 次 move + 重开句柄），而这一切
+     * 都发生在全局类锁里，事件心跳被一起拖住。熔断后不再逐行重试：原因只报一次，
+     * 日志继续追加到当前文件。</p>
+     */
+    private static volatile boolean rotateFailed;
+
+    /** 轮转尝试次数（测试用：证明失败后不再逐行重试）。 */
+    private static final AtomicLong rotateAttempts = new AtomicLong();
+
+    /** 测试钩子：让轮转必然失败（跨平台可靠地触发熔断路径）。 */
+    private static volatile boolean failRotateForTest;
 
     /** 保留的历史份数（app.log.1 … app.log.N）。 */
     private static final int KEEP_ROTATED = 3;
@@ -323,6 +385,12 @@ public final class Log {
      */
     public static synchronized void toFile(Path path) {
         closeWriter();
+        FILE_QUEUE.clear();
+        fileEnqueued.set(0L);
+        fileWritten.set(0L);
+        fileDropped.set(0L);
+        /* 换了一个日志文件：给轮转一次重新机会（目录可能刚被修好） */
+        rotateFailed = false;
         try {
             Path dir = path.getParent();
             if (dir != null) {
@@ -404,9 +472,91 @@ public final class Log {
      */
     public static synchronized void reset() {
         closeWriter();
+        FILE_QUEUE.clear();
+        fileEnqueued.set(0L);
+        fileWritten.set(0L);
+        fileDropped.set(0L);
+        rotateFailed = false;
+        failRotateForTest = false;
         file = null;
         level = Level.INFO;
         CONTEXT.remove();
+    }
+
+    /**
+     * 当前文件大小上限（字节）。
+     *
+     * <p>测试用：把上限调小才能在测试里触发轮转。</p>
+     *
+     * @param value 上限字节数
+     */
+    static void maxBytes(long value) {
+        maxBytes = value;
+    }
+
+    /**
+     * 轮转尝试次数。
+     *
+     * <p>测试用：轮转失败后这个数必须不再增长。</p>
+     *
+     * @return 尝试次数
+     */
+    static long rotateAttempts() {
+        return rotateAttempts.get();
+    }
+
+    /**
+     * 让轮转必然失败（测试用）。
+     *
+     * <p>轮转失败的原因在 Windows 与 POSIX 上各不相同（目录非空、文件被占用、
+     * 权限不足……），靠摆文件布局制造失败并不可靠；这里直接注入一次 IOException，
+     * 走的是真实的熔断路径（{@code rotateFailed = true} + 重新打开句柄）。</p>
+     *
+     * @param fail {@code true} 表示让轮转失败
+     */
+    static void failRotateForTest(boolean fail) {
+        failRotateForTest = fail;
+    }
+
+    /** 最近一次文件写所在的线程名（测试用：确认文件写不在调用线程上）。 */
+    private static volatile String lastFileWriteThread;
+
+    /**
+     * 最近一次文件写所在的线程名。
+     *
+     * <p>测试用：文件写必须发生在写盘线程上，不能占用调用线程与全局类锁（P1-12）。</p>
+     *
+     * @return 线程名；还没写过返回 {@code null}
+     */
+    static String lastFileWriteThread() {
+        return lastFileWriteThread;
+    }
+
+    /**
+     * 等文件队列写空（测试用）。
+     *
+     * @param timeoutMs 等待毫秒
+     * @return 队列已写空返回 {@code true}
+     */
+    static boolean awaitFileQueueDrained(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            if (drained()) {
+                return true;
+            }
+            try {
+                Thread.sleep(10L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return drained();
+    }
+
+    /** 队列是否已写空（已写完 + 已丢弃 >= 已入队）。 */
+    private static boolean drained() {
+        return fileWritten.get() + fileDropped.get() >= fileEnqueued.get();
     }
 
     /* ---------- 旧签名（保留：全仓 150+ 调用点，来源记为 app） ---------- */
@@ -481,7 +631,7 @@ public final class Log {
         emit(Level.INFO, "main", "app", "运行态库  " + absolute(runtimeDb), null, true);
         emit(Level.INFO, "main", "http", "监听      http://" + bindAddr + ":" + port, null, true);
         emit(Level.INFO, "main", "app", "日志级别  " + lvl.name() + " → "
-                + absolute(logFile) + " (" + (MAX_BYTES / (1024 * 1024)) + "MB × " + KEEP_ROTATED + ")", null, true);
+                + absolute(logFile) + " (" + (maxBytes / (1024 * 1024)) + "MB × " + KEEP_ROTATED + ")", null, true);
         emit(Level.WARN, "main", "http", "CORS 白名单未配置，仅允许本机来源", null, true);
     }
 
@@ -506,12 +656,78 @@ public final class Log {
         String text = compose(lvl, ctx, source, truncate(message), cause);
 
         /*
-         * stderr 与文件必须在同一把锁里：否则多线程下终端看到的顺序和文件里的
+         * stderr 与文件必须在同一把顺序里：否则多线程下终端看到的顺序和文件里的
          * 顺序会不一致，排障时"谁先谁后"直接失真。
+         *
+         * 写盘本身已经挪到写盘线程（见 {@link #FILE_QUEUE}），锁内只做一次
+         * 非阻塞入队——入队顺序与 stderr 顺序一致，文件里的顺序也就一致。
          */
         synchronized (Log.class) {
             System.err.println(text);
-            writeToFile(text);
+            enqueueToFile(text);
+        }
+    }
+
+    /**
+     * 把一行交给写盘线程（非阻塞）。
+     *
+     * <p>队列满时丢最旧的一行：日志是诊断材料，不能反过来把设备拖死。</p>
+     *
+     * @param text 已组装好的日志行
+     */
+    private static void enqueueToFile(String text) {
+        /*
+         * 判断"文件日志开没开"要看 file，不能看 out：轮转时 closeWriter() 会把 out
+         * 置空一瞬（关句柄 → 搬文件 → 重开句柄），这段时间里进来的日志要是按
+         * out == null 丢掉，就既没落盘也没记账——现场表现是"日志里少了几行，
+         * 而且谁也说不清少了哪几行"。
+         */
+        if (file == null) {
+            return;
+        }
+        /*
+         * 先记账再入队：写盘线程可能在 offer 之后立刻就把这一行取走、写完并
+         * 自增"已写盘"。要是先 offer 再记账，这一瞬间就会出现"已写盘 > 已入队"，
+         * 等队列写空的判断会提前成立——最后一行还在写，调用方已经读文件了。
+         */
+        fileEnqueued.incrementAndGet();
+        if (!FILE_QUEUE.offer(text)) {
+            /* 队列满：丢最旧的一行。丢掉的行不会被写盘，"已入队"必须同步记一笔丢弃，
+               否则"已写盘 >= 已入队"永远不成立。 */
+            if (FILE_QUEUE.poll() != null) {
+                fileDropped.incrementAndGet();
+            }
+            FILE_QUEUE.offer(text);
+        }
+        startFileWriter();
+    }
+
+    /** 启动写盘线程（按需；已有就不再起）。 */
+    private static synchronized void startFileWriter() {
+        if (fileWriter != null) {
+            return;
+        }
+        Thread thread = new Thread(Log::fileWriterLoop, "log-file-writer");
+        thread.setDaemon(true);
+        fileWriter = thread;
+        thread.start();
+    }
+
+    /** 写盘线程：取一行写一行；写盘异常只报到 stderr，不影响业务。 */
+    private static void fileWriterLoop() {
+        for (;;) {
+            String text;
+            try {
+                text = FILE_QUEUE.take();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            try {
+                writeToFile(text);
+            } finally {
+                fileWritten.incrementAndGet();
+            }
         }
     }
 
@@ -609,8 +825,9 @@ public final class Log {
         return String.valueOf(value);
     }
 
-    /** 调用方必须已持有 {@code Log.class} 锁。 */
+    /** 只由写盘线程调用。 */
     private static void writeToFile(String text) {
+        lastFileWriteThread = Thread.currentThread().getName();
         OutputStream target = out;
         if (target == null) {
             return;
@@ -619,7 +836,10 @@ public final class Log {
         byte[] raw = text.getBytes(StandardCharsets.UTF_8);
         long length = raw.length + 1L;
         try {
-            if (bytes + length > MAX_BYTES) {
+            /* 熔断优先：轮转失败过就不再逐行重试（否则每行都要关句柄+搬文件+重开，
+               全程占着全局锁，事件心跳被一起拖住）。 */
+            if (!rotateFailed && bytes + length > maxBytes) {
+                rotateAttempts.incrementAndGet();
                 rotate(file);
                 target = out;
                 if (target == null) {
@@ -648,6 +868,9 @@ public final class Log {
         }
         closeWriter();
         try {
+            if (failRotateForTest) {
+                throw new IOException("injected rotation failure (test)");
+            }
             for (int i = KEEP_ROTATED - 1; i >= 1; i--) {
                 Path older = target.resolveSibling(target.getFileName() + "." + i);
                 if (Files.exists(older)) {
@@ -658,7 +881,10 @@ public final class Log {
             Files.move(target, target.resolveSibling(target.getFileName() + ".1"),
                     StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            System.err.println("[LOG] 轮转日志失败（继续追加当前文件）：" + e);
+            /* 熔断：失败一次就不再逐行重试。原因只报这一次——
+               逐行重试会把"日志写不出去"放大成"整个进程被拖死"。 */
+            rotateFailed = true;
+            System.err.println("[LOG] 轮转日志失败（继续追加当前文件，不再重试轮转）：" + e);
         } finally {
             /* 无论轮转是否成功都必须把句柄重新打开：否则后续日志静默停写 */
             try {

@@ -27,11 +27,15 @@ final class PreviewHandler extends HttpSupport {
      * </p>
      */
     void handlePreview(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/previewXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.PREVIEW)) {
+            return;
+        }
         if (!requireRole(ex, ApiRole.VIEWER)) {
             return;
         }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
 
@@ -59,11 +63,15 @@ final class PreviewHandler extends HttpSupport {
      * svid 与 min/max/avg 双精度数组，小端。给大曲线或不走 JSON 的客户端用。</p>
      */
     void handlePreviewBinary(HttpExchange ex) throws IOException {
+        /* 同上：/api/v1/preview.binXYZ 不能落到二进制预览上 */
+        if (!requireExactPath(ex, ApiPaths.PREVIEW_BINARY)) {
+            return;
+        }
         if (!requireRole(ex, ApiRole.VIEWER)) {
             return;
         }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
 

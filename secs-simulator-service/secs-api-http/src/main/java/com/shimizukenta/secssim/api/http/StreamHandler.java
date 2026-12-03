@@ -121,11 +121,15 @@ final class StreamHandler extends HttpSupport {
      * </p>
      */
     void handleTicket(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/ticketXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.TICKET)) {
+            return;
+        }
         if (!requireRole(ex, ApiRole.VIEWER)) {
             return;
         }
         if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
 
@@ -153,8 +157,12 @@ final class StreamHandler extends HttpSupport {
      * </p>
      */
     void handleEvents(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/eventsXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.EVENTS)) {
+            return;
+        }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET");
             return;
         }
 

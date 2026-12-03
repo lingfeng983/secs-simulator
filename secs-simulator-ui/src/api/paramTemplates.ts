@@ -6,7 +6,8 @@
  * 之后修改库不影响已配置设备，设备里也不留引用。</p>
  */
 
-import { apiUrl, readJson, request } from './base';
+import type { ApiClientParamTemplates } from './types';
+import { ApiError, apiUrl, readJsonAllow, request, requireText } from './base';
 
 /** 参数模板条目（列表直接带模板体，设备绑定不用二次请求）。 */
 export interface ParamTemplate {
@@ -20,9 +21,15 @@ export interface ParamTemplate {
   updatedAt: number;
 }
 
-export const paramTemplateApi = {
+/** 域模块只实现参数模板这一块：少写一个方法在编译期就报出来。 */
+type ParamTemplateApi = Pick<
+  ApiClientParamTemplates,
+  'paramTemplates' | 'saveParamTemplate' | 'deleteParamTemplate'
+>;
+
+export const paramTemplateApi: ParamTemplateApi = {
   async paramTemplates(): Promise<ParamTemplate[]> {
-    const body = await readJson<{ templates?: ParamTemplate[] }>(
+    const body = await readJsonAllow<{ templates?: ParamTemplate[] }>(
       await request(apiUrl('/api/v2/param-templates')),
     );
     return body.templates ?? [];
@@ -36,20 +43,24 @@ export const paramTemplateApi = {
     /** 模板体 JSON 原文（后端归一化校验后入库）。 */
     body: string;
   }): Promise<string> {
-    const body = await readJson<{ ok?: boolean; error?: string; problems?: string[]; id?: string }>(
-      await request(apiUrl('/api/v2/param-templates'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body: JSON.stringify(requestBody),
-      }),
+    const response = await request(apiUrl('/api/v2/param-templates'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify(requestBody),
+    });
+    /* 400/404/409 也带着正文（问题清单在里面）：当成功响应解析，别把原因丢了 */
+    const body = await readJsonAllow<{ ok?: boolean; error?: string; problems?: string[]; id?: string }>(
+      response,
+      [400, 404, 409],
     );
     if (!body.ok) {
       const problem = body.problems !== undefined && body.problems.length > 0
         ? body.problems.join('；')
         : body.error ?? '保存参数模板失败';
-      throw new Error(problem);
+      throw new ApiError(response.status, body.error ?? 'param-template-failed', problem);
     }
-    return body.id ?? '';
+    /* 落库后的 id 是后面更新/删除的钥匙：缺了就当场失败 */
+    return requireText(body.id, '参数模板 id', response.status);
   },
 
   async deleteParamTemplate(id: string): Promise<boolean> {

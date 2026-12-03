@@ -57,17 +57,65 @@ interface Entry {
   snapshot: DraftSnapshot;
   listeners: Set<() => void>;
   loading: Promise<void> | null;
+  /** 最近一次被用到的时刻（LRU 淘汰用）。 */
+  usedAt: number;
 }
 
+/**
+ * 草稿仓库最多留多少份。
+ *
+ * <p>每一份草稿都留着整份原文 + 磁盘基线 + 每段的规范值，体积不小。
+ * 开过的配置名都留在模块级 Map 里的话，逛一圈配置目录就能撑爆内存。
+ * 超出上限就按"最近最少使用"淘汰（正在被页面订阅的先不动）。</p>
+ */
+const MAX_DRAFT_ENTRIES = 20;
+
 const entries = new Map<string, Entry>();
+
+/** 共享的空快照：同名请求拿到同一个对象，React 才不会无限重渲染。 */
+const EMPTY_SNAPSHOT = emptySnapshot();
 
 function entryOf(name: string): Entry {
   let entry = entries.get(name);
   if (entry === undefined) {
-    entry = { snapshot: emptySnapshot(), listeners: new Set(), loading: null };
+    entry = { snapshot: EMPTY_SNAPSHOT, listeners: new Set(), loading: null, usedAt: Date.now() };
     entries.set(name, entry);
+    evictOldEntries();
+  } else {
+    entry.usedAt = Date.now();
   }
   return entry;
+}
+
+/**
+ * 淘汰用得最少的草稿（没有页面订阅的先走）。
+ *
+ * <p>正在被页面订阅的条目不能淘汰：那个页面正拿着它的快照，
+ * 淘汰掉等于让它读到一份空草稿。</p>
+ */
+function evictOldEntries(): void {
+  if (entries.size <= MAX_DRAFT_ENTRIES) {
+    return;
+  }
+  const candidates = [...entries.entries()]
+    .filter(([, entry]) => entry.listeners.size === 0)
+    .sort((left, right) => left[1].usedAt - right[1].usedAt);
+  for (const [name] of candidates) {
+    if (entries.size <= MAX_DRAFT_ENTRIES) {
+      return;
+    }
+    entries.delete(name);
+  }
+}
+
+/** 丢掉某份草稿（配置被删掉时用：留着也没人再打开它）。 */
+export function dropDraft(name: string): void {
+  entries.delete(name);
+}
+
+/** 当前仓库里有多少份草稿（测试与排查用）。 */
+export function draftEntryCount(): number {
+  return entries.size;
 }
 
 function commit(name: string, patch: Partial<DraftSnapshot>): void {
@@ -90,12 +138,12 @@ export function subscribeDraft(name: string, listener: () => void): () => void {
 /** 当前快照（同一状态返回同一对象，React 才不会无限重渲染）。 */
 export function getDraftSnapshot(name: string): DraftSnapshot {
   if (name === '') {
-    return EMPTY_NAMED;
+    return EMPTY_SNAPSHOT;
   }
-  return entryOf(name).snapshot;
+  const entry = entries.get(name);
+  /* 读一个没打开过的配置名不该凭空造一份草稿：仓库会越攒越多 */
+  return entry === undefined ? EMPTY_SNAPSHOT : entry.snapshot;
 }
-
-const EMPTY_NAMED = emptySnapshot();
 
 /**
  * 从磁盘载入一次草稿。

@@ -83,6 +83,13 @@ export interface DeviceBatchResult {
   created: DeviceBatchCreated[];
   failed: DeviceBatchFailed[];
   conflicts: string[];
+  /**
+   * 后端给的原因清单（"前缀不能带斜杠"这类）。
+   *
+   * <p>以前这个字段直接被前端丢掉：用户传了非法前缀，后端明明回了原因，
+   * 界面只显示"一台都没建"，问题查不到。</p>
+   */
+  problems: string[];
 }
 
 export interface Counters {
@@ -328,6 +335,31 @@ export interface BurstResult {
 }
 
 /**
+ * 压测受理响应（POST /sessions/{id}/burst，HTTP 202）。
+ *
+ * <p>压测在服务端后台执行，POST 只回"收到了"，统计字段这时全是 0；
+ * 真正的结果要靠 {@link BurstStatus} 轮询取。以前这里写的是
+ * {@link BurstResult}，与实际返回的包络对不上，调用方一读就是 undefined。</p>
+ */
+export interface BurstAccepted {
+  ok: boolean;
+  /** 后端是否受理（受理才是 202）。 */
+  accepted: boolean;
+  /** 是否正在跑（受理时恒为 true）。 */
+  running: boolean;
+  /** 本轮计划发送的条数。 */
+  count: number;
+  sent: number;
+  failed: number;
+  skipped?: number;
+  aborted?: boolean;
+  durationMs: number;
+  latencyP50: number;
+  latencyP95: number;
+  latencyMax: number;
+}
+
+/**
  * 压测进度/最近一次结果（GET /sessions/{id}/burst）。
  *
  * <p>压测在服务端后台执行，POST 只回 202 受理；这里带 `running` 供界面轮询。</p>
@@ -523,13 +555,49 @@ export interface ConfigSectionApplyResult {
 }
 
 /**
+ * 一条已保存的 Trace 采集计划（对应一条 S2F23）。
+ *
+ * <p>定义放在 api 层：主机方案库既走 HTTP 接口也要在界面里编辑，
+ * 两边共用一份类型，免得接口这边只能写 {@code Record<string, unknown>}。</p>
+ */
+export interface TracePlan {
+  id: string;
+  name: string;
+  trid: number;
+  dsper: number;
+  totsmp: number;
+  repgsz: number;
+  /** 逗号/空格分隔的 SVID 文本，保持用户原始填写形态。 */
+  svids: string;
+  createdAt: number;
+}
+
+/** 一条已保存的 S1F3 采集配置。 */
+export interface CollectPlan {
+  id: string;
+  name: string;
+  startCeid: string;
+  stopCeid: string;
+  intervalMs: string;
+  svids: string;
+  createdAt: number;
+}
+
+/** 主机方案库里的方案（Trace 或 S1F3 采集）。 */
+export type HostPlan = TracePlan | CollectPlan;
+
+/**
  * 后端客户端接口。
  *
  * <p>实现按域拆在 {@code api/sessions.ts}、{@code api/configs.ts}、
  * {@code api/messages.ts}、{@code api/hostsim.ts}，由 {@code api/index.ts}
  * 的 {@code createClient()} 合并成这一个对象。</p>
+ *
+ * <p>3.0 v2 的两块（主机域、参数模板域）各自是独立接口，再由这里继承过来：
+ * 域模块用 {@code Pick<接口, ...>} 约束自己，少写一个方法就是编译错误——
+ * 不像以前那样把两段塞进同一个 interface 名里，第二段谁都没约束。</p>
  */
-export interface ApiClient {
+export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
   health(): Promise<Health>;
   sessions(): Promise<SessionSummary[]>;
   /** 新建会话；config 为 demo 或配置目录下的文件名。 */
@@ -637,8 +705,13 @@ export interface ApiClient {
 
   /** 工作台聚合（schema v6）。 */
   overview(): Promise<OverviewRow[]>;
-  /** 服务端压测（schema v6）。 */
-  burst(sessionId: string, request: BurstRequest): Promise<BurstResult>;
+  /**
+   * 服务端压测（schema v6）：受理一轮压测，返回的是<b>受理包络</b>，
+   * 最终统计要用 {@link burstStatus} 轮询取。
+   *
+   * @param signal 调用方的取消信号（面板卸载/用户取消时中断这条请求）
+   */
+  burst(sessionId: string, request: BurstRequest, signal?: AbortSignal): Promise<BurstAccepted>;
   /** 压测进度/最近一次结果（服务端后台执行，POST 只回受理）。 */
   burstStatus(sessionId: string): Promise<BurstStatus>;
   /** v2:设备配置版本历史(config_revision 快照,新→旧)。 */
@@ -649,8 +722,13 @@ export interface ApiClient {
   previewConfigDraft(text: string, fromMs: number, toMs: number, buckets: number, withEvents?: boolean): Promise<PreviewData | null>;
 }
 
-/** 3.0 v2：主机独立命名空间（实现见 api/hostsV2.ts）。 */
-export interface ApiClient {
+/**
+ * 3.0 v2 主机独立命名空间（实现见 api/hostsV2.ts）。
+ *
+ * <p>单独一个接口：域模块用 {@code Pick<ApiClientHostsV2, ...>} 约束自己，
+ * 少写一个方法在编译期就报出来。</p>
+ */
+export interface ApiClientHostsV2 {
   hostsV2(): Promise<import('./hostsV2').HostV2[]>;
   createHostV2(request: {
     name?: string;
@@ -674,8 +752,8 @@ export interface ApiClient {
   sendHostV2(hostId: string, sml: string): Promise<SentMessageResult>;
   hostTemplatesV2(): Promise<import('./hostsV2').HostTemplateRow[]>;
   /** 主机配置区方案库（Trace / S1F3 采集，落 config.db）。 */
-  listHostPlansV2(hostId: string, kind: 'trace' | 'collect'): Promise<Record<string, unknown>[]>;
-  saveHostPlanV2(hostId: string, kind: 'trace' | 'collect', plan: Record<string, unknown>): Promise<void>;
+  listHostPlansV2<T extends HostPlan = HostPlan>(hostId: string, kind: 'trace' | 'collect'): Promise<T[]>;
+  saveHostPlanV2<T extends HostPlan>(hostId: string, kind: 'trace' | 'collect', plan: T): Promise<void>;
   deleteHostPlanV2(hostId: string, kind: 'trace' | 'collect', planId: string): Promise<void>;
   saveHostTemplateV2(request: {
     id?: string;
@@ -686,7 +764,14 @@ export interface ApiClient {
     note?: string;
   }): Promise<void>;
   deleteHostTemplateV2(id: string): Promise<boolean>;
-  /** 参数模板库（所有设备共享的变化逻辑,实现见 api/paramTemplates.ts）。 */
+}
+
+/**
+ * 参数模板库（所有设备共享的变化逻辑，实现见 api/paramTemplates.ts）。
+ *
+ * <p>同样单独一个接口，由域模块用 {@code Pick<...>} 约束。</p>
+ */
+export interface ApiClientParamTemplates {
   paramTemplates(): Promise<import('./paramTemplates').ParamTemplate[]>;
   /** 新建（id 缺省,服务端生成）/ 更新参数模板；返回落库后的 id。 */
   saveParamTemplate(request: {

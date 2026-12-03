@@ -61,7 +61,7 @@ final class PlanExecutionsHandler extends HttpSupport {
             }
             if ("POST".equals(method)) {
                 String body = readBody(ex, MAX_CONFIG_BYTES);
-                if (body == null || body.isBlank()) {
+                if (body.isBlank()) {
                     respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                     return;
                 }
@@ -70,14 +70,14 @@ final class PlanExecutionsHandler extends HttpSupport {
                 ConfigHandler.respondEditStatus(ex, status);
                 return;
             }
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET, POST");
             return;
         }
 
         String planId = parts[3];
         if ("PUT".equals(method)) {
             String body = readBody(ex, MAX_CONFIG_BYTES);
-            if (body == null || body.isBlank()) {
+            if (body.isBlank()) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return;
             }
@@ -92,7 +92,7 @@ final class PlanExecutionsHandler extends HttpSupport {
             ConfigHandler.respondEditStatus(ex, status);
             return;
         }
-        respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+        respondMethodNotAllowed(ex, "PUT, DELETE");
     }
 
     /** GET /api/v2/devices/{id}/runtime/executions：执行台账（缺省不含试跑）。DELETE：清空台账。 */
@@ -114,7 +114,7 @@ final class PlanExecutionsHandler extends HttpSupport {
             return;
         }
         if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "GET, DELETE");
             return;
         }
         Map<String, String> query = parseQuery(ex.getRequestURI().getRawQuery());
@@ -150,7 +150,7 @@ final class PlanExecutionsHandler extends HttpSupport {
             return;
         }
         if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST");
             return;
         }
         TriggerOutcome outcome = this.context.stepPlanV2(deviceId, planId);
@@ -170,16 +170,12 @@ final class PlanExecutionsHandler extends HttpSupport {
         }
         String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
         if (!"POST".equals(method) && !"PUT".equals(method)) {
-            respond(ex, 405, "{\"ok\":false,\"error\":\"method-not-allowed\"}");
+            respondMethodNotAllowed(ex, "POST, PUT");
             return;
         }
         Map<String, String> query = parseQuery(ex.getRequestURI().getRawQuery());
         boolean enabled = !"false".equalsIgnoreCase(query.get("enabled"));
         String body = readBody(ex);
-        if (body == null) {
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
-            return;
-        }
         if (!body.isBlank()) {
             try {
                 JsonHub root = JsonHub.fromJson(body);
