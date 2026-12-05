@@ -45,6 +45,8 @@ public final class ConfigStore {
     private final ConfigRepository repository;
     private final TemplateRepository templates;
     private final Path workDir;
+    /** 配置名 → 端口解析结果；按 updated_at 失效，列表轮询不会每次重解析全量配置。 */
+    private final Map<String, PortCache> portCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * 创建配置门面。
@@ -77,10 +79,43 @@ public final class ConfigStore {
                     .orElse("");
             String name = device.name() + CONFIG_SUFFIX;
             entries.add(new Entry(name, body.getBytes(StandardCharsets.UTF_8).length,
-                    device.updatedAt(), device.templateId() == null ? "" : device.templateId()));
+                    device.updatedAt(), device.templateId() == null ? "" : device.templateId(),
+                    portOf(name, body, device.updatedAt()), device.revision()));
         }
         entries.sort(Comparator.comparing(Entry::name));
         return entries;
+    }
+
+    /**
+     * 配置里的监听端口。
+     *
+     * <p>列表页要显示"启动后会占哪个端口"，而端口只存在配置正文里。
+     * 逐台读全文是前端当初被迫做的事（N 台设备 N 次请求），这里把解析
+     * 结果缓存在进程内：同一份配置（{@code updated_at} 未变）只解析一次，
+     * 配置一改版本号就变，缓存自然失效。</p>
+     *
+     * @return 端口；配置坏掉或端口非法时返回 0（界面退回运行态数据）
+     */
+    private int portOf(String name, String body, long updatedAt) {
+        PortCache cached = this.portCache.get(name);
+        if (cached != null && cached.updatedAt() == updatedAt) {
+            return cached.port();
+        }
+        int port = 0;
+        try {
+            int candidate = SessionConfigJson.parse(body).spec().port();
+            if (candidate >= 1 && candidate <= 65535) {
+                port = candidate;
+            }
+        } catch (RuntimeException e) {
+            /* 配置当前不合法：端口未知就够了，别让一份坏配置拖垮整个目录列表 */
+        }
+        this.portCache.put(name, new PortCache(updatedAt, port));
+        return port;
+    }
+
+    /** 端口解析缓存：跟着配置的 {@code updated_at} 失效。 */
+    private record PortCache(long updatedAt, int port) {
     }
 
     /**
@@ -116,6 +151,8 @@ public final class ConfigStore {
             sb.append("{\"name\":\"").append(escape(entry.name()))
                     .append("\",\"sizeBytes\":").append(entry.sizeBytes())
                     .append(",\"modifiedMs\":").append(entry.modifiedMs())
+                    .append(",\"port\":").append(entry.port())
+                    .append(",\"revision\":").append(entry.revision())
                     .append(",\"template\":\"").append(escape(entry.template()))
                     .append("\"}");
         }
@@ -155,7 +192,7 @@ public final class ConfigStore {
     }
 
     /** 一个配置文件的元信息。 */
-    public record Entry(String name, long sizeBytes, long modifiedMs, String template) {
+    public record Entry(String name, long sizeBytes, long modifiedMs, String template, int port, long revision) {
     }
 
     /** 读原始文本。 */
@@ -602,6 +639,19 @@ public final class ConfigStore {
      * @return 校验/入库结果，问题清单随结果带回
      */
     public ConfigResult save(String name, String text, Long expectedModifiedMs) {
+        return this.save(name, text, expectedModifiedMs, "");
+    }
+
+    /**
+     * 保存正文并记一条版本备注（回滚等需要说明来由的写入口）。
+     *
+     * @param name               文件名
+     * @param text               JSON 文本
+     * @param expectedModifiedMs 期望的最后修改时间；null 表示不检查
+     * @param note               版本备注（写进 config_revision）
+     * @return 校验/入库结果
+     */
+    public ConfigResult save(String name, String text, Long expectedModifiedMs, String note) {
         String key;
         try {
             key = keyOf(name);
@@ -620,7 +670,7 @@ public final class ConfigStore {
                 /* v1 语义保留：save 可以从零建一份配置（模板编辑器场景） */
                 this.repository.createDevice(key, null, text, true, "ui");
             } else {
-                this.repository.saveDocument(key, text, null, expectedModifiedMs, "ui", "");
+                this.repository.saveDocument(key, text, null, expectedModifiedMs, "ui", note);
             }
             Log.info("配置已保存: " + name);
             return ConfigResult.ok();
@@ -631,6 +681,63 @@ public final class ConfigStore {
             Log.error("配置保存失败: " + name, e);
             return ConfigResult.failed(e.getMessage());
         }
+    }
+
+    /**
+     * 某一历史版本的原文（版本对比 / 回滚预览用）。
+     *
+     * @param name     文件名
+     * @param revision 版本号
+     * @return {@code {"revision":n,"body":"..."}}；配置或版本不存在返回 {@code null}
+     */
+    public String revisionJson(String name, long revision) {
+        String key;
+        try {
+            key = keyOf(name);
+        } catch (ConfigException e) {
+            return null;
+        }
+        if (this.repository.findDevice(key).isEmpty()) {
+            return null;
+        }
+        java.util.Optional<String> body = this.repository.readRevision(key, revision);
+        if (body.isEmpty()) {
+            return null;
+        }
+        com.shimizukenta.jsonhub.JsonHubBuilder b = com.shimizukenta.jsonhub.JsonHub.getBuilder();
+        return b.object(
+                b.pair("name", name),
+                b.pair("revision", revision),
+                b.pair("body", body.get())).toJson();
+    }
+
+    /**
+     * 回滚到某一历史版本。
+     *
+     * <p>语义是「把那一版的正文当作一次新的保存」：产生新版本、不删除历史，
+     * 所以回滚本身也能再被回滚。走 {@link #save} 意味着仍然要过编译校验，
+     * 历史版本如果已不符合当前 schema，会以 422 拒绝而不是把坏配置写进去。</p>
+     *
+     * @param name               文件名
+     * @param revision           目标版本
+     * @param expectedModifiedMs If-Match 带回的当前修改时间；null 不检查
+     * @return 结果
+     */
+    public ConfigResult revert(String name, long revision, Long expectedModifiedMs) {
+        String key;
+        try {
+            key = keyOf(name);
+        } catch (ConfigException e) {
+            return ConfigResult.notFound(e.getMessage());
+        }
+        if (this.repository.findDevice(key).isEmpty()) {
+            return ConfigResult.notFound("配置不存在: " + name);
+        }
+        java.util.Optional<String> body = this.repository.readRevision(key, revision);
+        if (body.isEmpty()) {
+            return ConfigResult.notFound("版本不存在: v" + revision);
+        }
+        return this.save(name, body.get(), expectedModifiedMs, "回滚到 v" + revision);
     }
 
     /**

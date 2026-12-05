@@ -34,18 +34,39 @@ public final class AuditLog implements AutoCloseable {
     /** 内存中保留的最近条数，也是 HTTP 审计接口的默认上限。 */
     public static final int DEFAULT_RECENT = 1_000;
 
-    /** 单个审计文件上限；超过就轮转。 */
-    private static final long MAX_BYTES = 8L * 1024L * 1024L;
+    /** 单个审计文件上限；可用 {@code -Dsecssim.audit.maxBytes} 覆盖（测试用）。 */
+    private static final long DEFAULT_MAX_BYTES = 8L * 1024L * 1024L;
 
-    /** 保留的历史份数（audit.jsonl.1 … .N）。 */
-    private static final int KEEP_ROTATED = 3;
+    /** 默认保留的历史份数（audit.jsonl.1 … .N）；可用 {@code -Dsecssim.audit.keepRotated} 覆盖。 */
+    private static final int DEFAULT_KEEP_ROTATED = 3;
+
+    /** 轮转失败后，文件再涨这么多字节才重试一次（同 P0-4 的教训）。 */
+    private static final long ROTATE_RETRY_GROWTH = 1024L * 1024L;
+
+    /** 测试用：让轮转必然失败。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean ROTATE_FAILS =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** 轮转尝试次数（测试用）。 */
+    private static final java.util.concurrent.atomic.AtomicLong ROTATE_ATTEMPTS =
+            new java.util.concurrent.atomic.AtomicLong();
 
     /** 重启时最多从文件尾部读这么多字节（与报文日志一致）。 */
     private static final long MAX_TAIL_BYTES = 4L * 1024L * 1024L;
 
     private final Path file;
+    private final long maxBytes;
+    private final int keepRotated;
     private BufferedWriter writer;
     private long bytes;
+    /**
+     * 下一次允许尝试轮转的字节数。
+     *
+     * <p>轮转失败时原文件还在、大小照旧，"超过上限"每条记录都成立；不设闸门
+     * 就会每条审计都做一次「关句柄 + 2×N 次 move + 重开句柄」，而 record() 是在
+     * HTTP 线程的 synchronized 里——现场表现是"日志一大，审计接口和写操作一起卡"。</p>
+     */
+    private long rotateRetryAt;
     private final int capacity;
     private final Deque<Entry> recent = new ArrayDeque<>();
     private boolean writeFailed;
@@ -80,9 +101,26 @@ public final class AuditLog implements AutoCloseable {
     private AuditLog(Path file, int capacity) throws IOException {
         this.file = file;
         this.capacity = capacity;
+        this.maxBytes = Math.max(1L, Long.getLong("secssim.audit.maxBytes", DEFAULT_MAX_BYTES));
+        this.keepRotated = Math.max(1,
+                Integer.getInteger("secssim.audit.keepRotated", DEFAULT_KEEP_ROTATED));
         this.writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         this.bytes = Files.exists(file) ? Files.size(file) : 0L;
+    }
+
+    /**
+     * 测试钩子：让轮转失败。
+     *
+     * @param value {@code true} 表示强制失败
+     */
+    static void failRotateForTest(boolean value) {
+        ROTATE_FAILS.set(value);
+    }
+
+    /** 轮转尝试次数（测试用）。 */
+    static long rotateAttempts() {
+        return ROTATE_ATTEMPTS.get();
     }
 
     /**
@@ -105,7 +143,7 @@ public final class AuditLog implements AutoCloseable {
         try {
             String json = toJson(entry);
             /* 先轮转再写：停机前最后一条审计留在当前文件里，重启就能读到 */
-            if ( this.bytes >= MAX_BYTES ) {
+            if ( this.bytes >= this.maxBytes && this.bytes >= this.rotateRetryAt ) {
                 rotate();
             }
             this.writer.write(json);
@@ -125,13 +163,17 @@ public final class AuditLog implements AutoCloseable {
 
     /** 关闭当前文件并轮转；最旧的 .N 被覆盖。 */
     private void rotate() {
+        ROTATE_ATTEMPTS.incrementAndGet();
         try {
             this.writer.close();
         } catch ( IOException ignore ) {
         }
 
         try {
-            for (int i = KEEP_ROTATED - 1; i >= 1; --i) {
+            if ( ROTATE_FAILS.get() ) {
+                throw new IOException("rotate disabled for test");
+            }
+            for (int i = this.keepRotated - 1; i >= 1; --i) {
                 Path from = this.file.resolveSibling(this.file.getFileName() + "." + i);
                 Path to = this.file.resolveSibling(this.file.getFileName() + "." + (i + 1));
                 if ( Files.exists(from) ) {
@@ -143,12 +185,16 @@ public final class AuditLog implements AutoCloseable {
             this.writer = Files.newBufferedWriter(this.file, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             this.bytes = 0L;
+            this.rotateRetryAt = 0L;
         } catch ( IOException e ) {
-            LOG.warn("审计日志轮转失败（继续追加当前文件）: {}", this.file, e);
+            LOG.warn("审计日志轮转失败（继续追加，文件再涨一段后重试）: {}", this.file, e);
             /* 轮转失败后仍要有可写的 writer：重新打开失败也只能记录，不能抛出 */
             try {
                 this.writer = Files.newBufferedWriter(this.file, StandardCharsets.UTF_8,
                         StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                this.bytes = Files.exists(this.file) ? Files.size(this.file) : 0L;
+                /* 失败后先继续追加：等文件再涨一段才值得重试整个轮转 */
+                this.rotateRetryAt = this.bytes + ROTATE_RETRY_GROWTH;
             } catch ( IOException ignored ) {
                 /* 下次 record 会暴露 */
             }

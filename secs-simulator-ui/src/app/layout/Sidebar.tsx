@@ -44,6 +44,8 @@ export interface SidebarDevice {
   config?: string;
   /** 区域分组；不传按 Default 处理。 */
   region?: string;
+  /** 这台设备还有未保存的配置改动。 */
+  dirty?: boolean;
 }
 
 /** 侧栏「主机清单」动态组里的一台主机（v2 独立实例）。 */
@@ -315,6 +317,9 @@ export function Sidebar({
               </span>
             )}
             {!collapsed && <span className="nav-label">{device.label}</span>}
+            {!collapsed && device.dirty === true && (
+              <span className="nav-dirty" title="还有未保存的配置改动" aria-label="有未保存的配置改动" />
+            )}
             {!collapsed && <span className={`nav-state tone-${tone}`}>{label}</span>}
           </button>
           {withPages && !collapsed && (

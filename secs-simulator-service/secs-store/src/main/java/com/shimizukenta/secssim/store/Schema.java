@@ -20,16 +20,26 @@ import java.util.List;
  * <p>两个文件物理隔离：<b>config.db</b> 是权威配置（可备份、有版本、软删除），
  * <b>runtime.db</b> 是可随时丢弃重建的运行态。</p>
  *
- * <p><b>版本策略：先读后判。</b>启动时先读 meta.schema_version，与
- * {@link #VERSION} 不一致就拒绝启动（本版本不提供迁移）；显式加
- * {@code --allow-schema-reset} 时才先备份成 {@code <db>.bak.<时间戳>}、再按
- * {@link ResetStrategy} 重建。绝不「写后覆盖版本号」——那会让旧结构看起来
- * 建表成功，下一版再也判断不出真实版本。</p>
+ * <p><b>版本策略：先读后判，能迁则迁。</b>启动时先读 meta.schema_version：
+ * 与 {@link #VERSION} 一致就直接复用（建表语句全部 {@code IF NOT EXISTS}，
+ * 顺带补齐被外部删掉的表与索引）；低于 {@link #VERSION} 时按 {@link Migration}
+ * 逐级升级，整条迁移链在一个事务里——中途失败整体回滚、版本号不前进，下次启动
+ * 从原版本重来；高于 {@link #VERSION}（旧程序打开新库）或没有完整迁移路径且
+ * 未授权重建时拒绝启动。显式加 {@code --allow-schema-reset} 才降级为
+ * 「先备份成 {@code <db>.bak.<时间戳>}、再按 {@link ResetStrategy} 重建」。
+ * 绝不「写后覆盖版本号」——那会让旧结构看起来建表成功，下一版再也判断不出
+ * 真实版本。</p>
  */
 public final class Schema {
 
-    /** 当前实现对应的 schema 版本。结构变更即递增，旧库会被拒绝启动。 */
-    public static final int VERSION = 3;
+    /**
+     * 当前实现对应的 schema 版本。
+     *
+     * <p>结构变更即递增，并且必须同时补一条 {@code from=VERSION-1} 的
+     * {@link Migration}：只加版本号不加迁移，旧库启动时会因「缺少迁移路径」
+     * 被拒绝（带 {@code --allow-schema-reset} 时会被重建，数据丢失）。</p>
+     */
+    public static final int VERSION = 4;
 
     /**
      * 版本不匹配时的重置策略。
@@ -61,6 +71,82 @@ public final class Schema {
     }
 
     private static final ResetStrategy RESET = new DropAndRecreate();
+
+    /**
+     * 一次结构升级：把库从 {@link #from()} 升到 {@code from + 1}。
+     *
+     * <p>只升一级：缺任何一级都能立刻发现「迁移链断了」，而不是靠一条大迁移
+     * 跨多个版本蒙混过去。语句在 {@code BEGIN IMMEDIATE} 里按顺序执行，版本号
+     * 与结构在同一个事务里提交——任一条语句失败就整体回滚，库仍是原版本、
+     * 原有结构，修好语句后下次启动从同一版本重来（可重入）。</p>
+     *
+     * <p>语句只写「变化」，不必重复整份 DDL；同时要能重复执行而不报错
+     * （{@code IF NOT EXISTS}、先查后加列）。事务已经保证了回滚，这条约束是
+     * 给「将来某条语句被放到事务外执行」留的安全边界。</p>
+     *
+     * @param from       起点版本（1..{@code VERSION-1}）
+     * @param statements 升级语句，按顺序执行
+     */
+    public record Migration(int from, List<String> statements) {
+
+        public Migration {
+            if (from < 1 || from >= VERSION) {
+                throw new IllegalArgumentException(
+                        "迁移起点必须在 1.." + (VERSION - 1) + " 之间: " + from);
+            }
+            statements = List.copyOf(statements);
+            if (statements.isEmpty()) {
+                throw new IllegalArgumentException("迁移 v" + from + " 没有任何语句");
+            }
+        }
+
+        /** 目标版本：固定为起点 +1。 */
+        public int to() {
+            return this.from + 1;
+        }
+
+        private void applyTo(Connection connection) throws SQLException {
+            for (String statement : this.statements) {
+                exec(connection, statement);
+            }
+        }
+    }
+
+    /**
+     * config.db 的增量迁移，按 {@code from} 严格递增。
+     *
+     * <p>v4：新增 {@code ui_preference}（区域分组等界面偏好），与设备/主机配置
+     * 同库保存，换机器打开界面也能看到同一份分组。</p>
+     */
+    private static final List<Migration> CONFIG_MIGRATIONS = List.of(
+            new Migration(3, List.of(
+                    """
+                    CREATE TABLE IF NOT EXISTS ui_preference (
+                      key        TEXT PRIMARY KEY,
+                      value      TEXT NOT NULL,
+                      updated_at INTEGER NOT NULL
+                    )
+                    """)));
+
+    /** runtime.db 的增量迁移；规则同 {@link #CONFIG_MIGRATIONS}。 */
+    private static final List<Migration> RUNTIME_MIGRATIONS = List.of();
+
+    static {
+        checkMigrations(CONFIG_MIGRATIONS, "config.db");
+        checkMigrations(RUNTIME_MIGRATIONS, "runtime.db");
+    }
+
+    /** 迁移清单是内存常量，写错（重复版本、顺序颠倒）时启动即失败，别等到用户升级。 */
+    private static void checkMigrations(List<Migration> migrations, String database) {
+        int previous = 0;
+        for (Migration migration : migrations) {
+            if (migration.from() <= previous) {
+                throw new IllegalStateException(database + " 的迁移定义必须按版本严格递增: v"
+                        + migration.from());
+            }
+            previous = migration.from();
+        }
+    }
 
     private Schema() {
     }
@@ -168,6 +254,13 @@ public final class Schema {
           PRIMARY KEY (host_id, kind, plan_id)
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS ui_preference (
+          key        TEXT PRIMARY KEY,
+          value      TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+        """,
     };
 
     /** runtime.db 的建表语句。 */
@@ -262,56 +355,173 @@ public final class Schema {
     };
 
     /**
-     * 校验版本并按需重建，然后建全部表并写入当前版本。
+     * 校验版本并按需升级或重建，然后建全部表并写入当前版本。
+     *
+     * <p>决策顺序：新库（0）或同版本 → 建表并写版本；旧库（低于当前版本）→
+     * 逐级迁移，迁移链缺失或执行失败时按 {@code allowReset} 决定「备份后重建」
+     * 还是报错；库比程序新 → 无法降级，只能备份后重建或拒绝启动。</p>
      *
      * @param connection     目标库连接
-     * @param configDatabase true = config.db 的 DDL；false = runtime.db 的 DDL
+     * @param configDatabase true = config.db 的 DDL 与迁移；false = runtime.db
      * @param dbPath         库文件路径（报错提示与备份文件名都用它）
-     * @param allowReset     true = 版本不匹配时备份后重建；false = 直接拒绝
+     * @param allowReset     true = 迁移不可行/失败时备份后重建；false = 直接拒绝
      * @return 本次重建产生的备份文件路径；未发生重建时返回 {@code null}
-     * @throws SQLException         建表 / 读写版本失败
-     * @throws IllegalStateException 版本不匹配且未授权重建
+     * @throws SQLException          建表 / 迁移 / 读写版本失败
+     * @throws IllegalStateException 迁移不可行且未授权重建，或库比程序新
      */
     public static Path apply(Connection connection, boolean configDatabase, Path dbPath,
                              boolean allowReset) throws SQLException {
+        return apply(connection, configDatabase, dbPath, allowReset,
+                configDatabase ? CONFIG_MIGRATIONS : RUNTIME_MIGRATIONS);
+    }
+
+    /**
+     * 带迁移清单的版本（包内可见）：测试用它构造「旧库 + 指定迁移」的场景，
+     * 生产路径走 {@link #apply(Connection, boolean, Path, boolean)} 的固定清单。
+     *
+     * @param connection     目标库连接
+     * @param configDatabase true = config.db 的建表语句；false = runtime.db
+     * @param dbPath         库文件路径
+     * @param allowReset     迁移不可行/失败时是否备份后重建
+     * @param migrations     迁移清单（按 {@code from} 查找，不要求有序）
+     * @return 本次重建产生的备份文件路径；未发生重建时返回 {@code null}
+     * @throws SQLException          建表 / 迁移 / 读写版本失败
+     * @throws IllegalStateException 迁移不可行且未授权重建，或库比程序新
+     */
+    static Path apply(Connection connection, boolean configDatabase, Path dbPath,
+                      boolean allowReset, List<Migration> migrations) throws SQLException {
         int found = readVersion(connection);
-        Path backupPath = null;
-        if (found != 0 && found != VERSION) {
+        if (found == 0 || found == VERSION) {
+            init(connection, configDatabase);
+            return null;
+        }
+        if (found < VERSION) {
+            SQLException failure = migrate(connection, configDatabase, found, migrations);
+            if (failure == null) {
+                return null;
+            }
             if (!allowReset) {
                 throw new IllegalStateException(
-                        "数据库版本不匹配：库为 v" + found + "，程序要求 v" + VERSION
-                        + "。本版本不提供迁移。请备份后删除 " + dbPath
-                        + " 再重启（运行态库可直接删；配置库删除后需重新导入设备配置）。"
-                        + " 确认要自动重建请加 --allow-schema-reset。");
+                        "数据库版本偏低：库为 v" + found + "，程序要求 v" + VERSION
+                        + "，但没有可用的迁移路径或迁移失败（" + failure.getMessage() + "）。"
+                        + "请先备份 " + dbPath + "，确认要自动重建再加 --allow-schema-reset"
+                        + "（运行态库可直接删；配置库删除后需重新导入设备配置）。",
+                        failure);
             }
-            /* 备份是文件级操作，必须在事务之外完成（VACUUM INTO 自己会开读事务） */
-            backupPath = backup(connection, dbPath);
+        } else if (!allowReset) {
+            throw new IllegalStateException(
+                    "数据库版本不匹配：库为 v" + found + "，程序要求 v" + VERSION
+                    + "。库比程序新，无法降级。请备份后删除 " + dbPath
+                    + " 再重启（运行态库可直接删；配置库删除后需重新导入设备配置）。"
+                    + " 确认要自动重建请加 --allow-schema-reset。");
         }
+        return resetToCurrent(connection, configDatabase, dbPath, found);
+    }
 
-        /* DROP + CREATE + 写版本必须是一个事务。原先四步各自自动提交，
-           在 --allow-schema-reset 升级途中断电会留下一个空库：下次启动
-           readVersion 返回 0，被当成全新库直接建空表，设备配置就这么静默没了。 */
+    /**
+     * 新库或同版本库：建全部表并写版本，一个事务完成。
+     *
+     * <p>同版本也跑建表语句是刻意的：全部 {@code IF NOT EXISTS}，能补齐被外部
+     * 删掉的表与索引；不会改动任何已有列，也就不会把结构改坏。</p>
+     */
+    private static void init(Connection connection, boolean configDatabase) throws SQLException {
         boolean begun = false;
         try {
             exec(connection, "BEGIN IMMEDIATE");
             begun = true;
-            if (backupPath != null) {
-                RESET.reset(connection, dbPath, found, VERSION);
-            }
             createAll(connection, configDatabase);
             writeVersion(connection, VERSION);
             exec(connection, "COMMIT");
             begun = false;
         } finally {
             if (begun) {
+                rollbackQuietly(connection);
+            }
+        }
+    }
+
+    /**
+     * 从 {@code from} 逐级升到 {@link #VERSION}；成功返回 {@code null}，失败返回原始异常。
+     *
+     * <p>整条链在一个事务里：任一级缺失或语句报错都整体回滚，版本号不前进，
+     * 库保持原结构，修好后下次启动从同一版本重来（可重入）。</p>
+     */
+    private static SQLException migrate(Connection connection, boolean configDatabase, int from,
+                                        List<Migration> migrations) {
+        boolean begun = false;
+        try {
+            exec(connection, "BEGIN IMMEDIATE");
+            begun = true;
+            int version = from;
+            while (version < VERSION) {
+                Migration step = stepOf(migrations, version);
+                if (step == null) {
+                    throw new SQLException("缺少 v" + version + " → v" + (version + 1) + " 的迁移步骤");
+                }
+                step.applyTo(connection);
+                writeVersion(connection, step.to());
+                version = step.to();
+            }
+            /* 迁移只写「变化」；建表语句兜底补齐漏写的 IF NOT EXISTS 项 */
+            createAll(connection, configDatabase);
+            exec(connection, "COMMIT");
+            begun = false;
+            return null;
+        } catch (SQLException e) {
+            if (begun) {
                 try {
                     exec(connection, "ROLLBACK");
                 } catch (SQLException suppressed) {
-                    /* 回滚失败不掩盖原始异常 */
+                    e.addSuppressed(suppressed);
                 }
+            }
+            return e;
+        }
+    }
+
+    private static Migration stepOf(List<Migration> migrations, int from) {
+        for (Migration migration : migrations) {
+            if (migration.from() == from) {
+                return migration;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 兜底重建：先备份，再 DROP + CREATE + 写版本。
+     *
+     * <p>备份是文件级操作，必须在事务之外完成（VACUUM INTO 自己会开读事务）；
+     * DROP + CREATE + 写版本必须是一个事务，否则升级途中断电会留下空库，
+     * 下次启动被当成全新库，设备配置静默消失。</p>
+     */
+    private static Path resetToCurrent(Connection connection, boolean configDatabase, Path dbPath,
+                                       int fromVersion) throws SQLException {
+        Path backupPath = backup(connection, dbPath);
+        boolean begun = false;
+        try {
+            exec(connection, "BEGIN IMMEDIATE");
+            begun = true;
+            RESET.reset(connection, dbPath, fromVersion, VERSION);
+            createAll(connection, configDatabase);
+            writeVersion(connection, VERSION);
+            exec(connection, "COMMIT");
+            begun = false;
+        } finally {
+            if (begun) {
+                rollbackQuietly(connection);
             }
         }
         return backupPath;
+    }
+
+    /** 回滚失败不掩盖原始异常：这里只吞掉 ROLLBACK 自身的问题。 */
+    private static void rollbackQuietly(Connection connection) {
+        try {
+            exec(connection, "ROLLBACK");
+        } catch (SQLException ignored) {
+            /* 原始异常更重要 */
+        }
     }
 
     private static void exec(Connection connection, String sql) throws SQLException {

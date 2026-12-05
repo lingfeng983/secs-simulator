@@ -41,6 +41,7 @@ import com.shimizukenta.secssim.store.ParamTemplateRepository;
 import com.shimizukenta.secssim.store.PlanExecutionRepository;
 import com.shimizukenta.secssim.store.RuntimeStateRepository;
 import com.shimizukenta.secssim.store.TemplateRepository;
+import com.shimizukenta.secssim.store.UiPreferencesRepository;
 
 /**
  * 启动装配（不负责进程退出码）。
@@ -151,6 +152,7 @@ public final class Bootstrap {
         ConfigRepository configRepo = new ConfigRepository(db);
         TemplateRepository templateRepo = new TemplateRepository(db);
         PlanExecutionRepository planExecutions = new PlanExecutionRepository(db);
+        UiPreferencesRepository uiPreferences = new UiPreferencesRepository(db);
 
         /*
          * 内置模板正文全部来自 classpath 的 seed/*.json。资源缺失或解析失败必须
@@ -296,7 +298,7 @@ public final class Bootstrap {
         RuntimeContext runtimeContext = new RuntimeContext(options.mode().id(), BuildInfo.version(),
                 extraHealth, stopped::countDown, sessions, launcher, configStore, templates,
                 paramTemplates, messageLog, auditLog, bus, notices, hostRepo, linkState,
-                planExecutions, configRepo);
+                planExecutions, configRepo, uiPreferences);
 
         HttpApiServer api = HttpApiServer.start(
                 new InetSocketAddress(options.bindHost(), options.httpPort()), access, runtimeContext,

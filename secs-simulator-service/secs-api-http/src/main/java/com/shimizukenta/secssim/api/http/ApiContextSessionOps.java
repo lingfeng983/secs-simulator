@@ -127,6 +127,16 @@ public interface ApiContextSessionOps {
         return null;
     }
 
+    /** v2：某一历史版本的原文（版本对比 / 回滚预览）。 */
+    default String configRevisionV2(String name, long revision) {
+        return null;
+    }
+
+    /** v2：回滚到某一历史版本（产生新版本，不删除历史）。 */
+    default ConfigResult revertConfigV2(String name, long revision, Long expectedModifiedMs) {
+        return ConfigResult.notFound("不支持版本回滚");
+    }
+
     /* ---------- 3.0 M4：事件编排执行台账（设计 §2.5 / §2.7） ---------- */
 
     /**
@@ -444,5 +454,35 @@ public interface ApiContextSessionOps {
      */
     default SessionOutcome destroyDeviceV2(String deviceId) {
         return SessionOutcome.UNKNOWN_SESSION;
+    }
+
+    /**
+     * 批量动作的逐项结果。
+     *
+     * @param action    动作名（start / stop / reload / delete / sync-config）
+     * @param succeeded 成功条数
+     * @param failed    失败条数
+     * @param json      响应正文（{@code results} 数组）
+     */
+    record DeviceBatchResult(String action, int succeeded, int failed, String json) {
+    }
+
+    /**
+     * v2：批量设备动作（一次请求、逐项结果、错误聚合）。
+     *
+     * <p>逐项执行、单项失败不中断整批：批量重启十台时，第八台配置坏了不应该让
+     * 后两台停在"没试过"的状态。HTTP 层按返回的计数落一条审计。</p>
+     *
+     * @param action       start / stop / reload / delete / sync-config
+     * @param devices      目标标识：生命周期动作与 sync-config 收会话 id / 设备 id，
+     *                     delete 收配置文件名
+     * @param source       sync-config 的源标识；其它动作忽略
+     * @param portBase     sync-config 的端口起点
+     * @param deviceIdBase sync-config 的 device-id 起点
+     * @return 结果；不支持批量时返回 {@code null}
+     */
+    default DeviceBatchResult batchDevicesV2(String action, java.util.List<String> devices,
+                                             String source, int portBase, int deviceIdBase) {
+        return null;
     }
 }

@@ -61,6 +61,8 @@ export interface MockState {
   deletedConfigs: string[];
   /** 批量新建出来的配置文件名：列表里要能跟着出现。 */
   createdConfigs: string[];
+  /** 区域分组（与后端一样落在服务端，刷新后仍在）。 */
+  regions: { names: string[]; devices: Record<string, string>; hosts: Record<string, string> };
 }
 
 function initialState(): MockState {
@@ -106,6 +108,7 @@ function initialState(): MockState {
     queries: [],
     deletedConfigs: [],
     createdConfigs: [],
+    regions: { names: ['Default'], devices: {}, hosts: {} },
   };
 }
 
@@ -248,6 +251,41 @@ export async function mockApi(page: Page): Promise<MockState> {
     }
     if (path === '/api/v1/sessions/bulk' && method === 'POST') {
       return ok({ created: ['ses_bulk1'], failed: [] }, 201);
+    }
+    /* 工作台批量动作：一次请求、逐项结果（与后端同一套语义） */
+    if (path === '/api/v2/devices/batch' && method === 'POST') {
+      const body = request.postDataJSON() as { action?: string; devices?: string[] } | null;
+      const action = body?.action ?? '';
+      const devices = body?.devices ?? [];
+      const results = devices.map((device) => {
+        if (action === 'delete') {
+          const index = state.sessions.findIndex((item) => item.config === device);
+          if (index < 0) {
+            return { device, ok: false, status: 404, error: 'config-not-found' };
+          }
+          state.sessions.splice(index, 1);
+          state.deletedConfigs.push(device);
+          return { device, ok: true, status: 200, error: '' };
+        }
+        const session = state.sessions.find((item) => item.id === device);
+        if (session === undefined) {
+          return { device, ok: false, status: 404, error: 'device-not-running' };
+        }
+        if (action === 'reload') {
+          return { device, ok: true, status: 200, error: '' };
+        }
+        if (action === 'stop') {
+          session.state = 'CLOSED';
+          session.controlState = 'OFFLINE';
+        }
+        if (action === 'start') {
+          session.state = 'OPEN';
+          session.controlState = 'COMMUNICATING';
+        }
+        return { device, ok: true, status: 200, error: '' };
+      });
+      const succeeded = results.filter((item) => item.ok).length;
+      return ok({ ok: true, action, succeeded, failed: results.length - succeeded, results });
     }
     if (/^\/api\/v1\/sessions\/[^/]+$/.test(path) && method === 'DELETE') {
       /* 3.0：DELETE 的语义是断开链路，设备留在列表里（列表行不能消失） */
@@ -399,6 +437,16 @@ export async function mockApi(page: Page): Promise<MockState> {
     }
 
     /* ---------- 配置 / 模板 ---------- */
+    if (path === '/api/v1/ui/regions' && method === 'GET') {
+      return ok(state.regions);
+    }
+    if (path === '/api/v1/ui/regions' && method === 'PUT') {
+      const body = request.postDataJSON() as MockState['regions'] | null;
+      if (body !== null) {
+        state.regions = body;
+      }
+      return ok({ ok: true });
+    }
     if (path === '/api/v1/configs' && method === 'GET') {
       return ok({ configs: [
         { name: 'line1.json', sizeBytes: CONFIG_TEXT.length, modifiedMs: 1, template: 'etch' },

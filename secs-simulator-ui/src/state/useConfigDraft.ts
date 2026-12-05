@@ -11,6 +11,7 @@ import {
   sectionPayload,
 } from '../shared/lib/configSections';
 import {
+  DRAFT_SAVE_EVENT,
   getDraftSnapshot,
   loadDraft,
   markAllSaved,
@@ -174,8 +175,7 @@ export function useConfigDraft(
   };
 
   /** 保存本页（有 sections 时按段保存，否则整份保存）。 */
-  const save = async ({ confirmOverwrite = false, confirmed = false }: { confirmOverwrite?: boolean; confirmed?: boolean } = {}) => {
-    if (configName === '') {
+  const save = async ({ confirmOverwrite = false, confirmed = false }: { confirmOverwrite?: boolean; confirmed?: boolean } = {}) => {    if (configName === '') {
       return;
     }
     const targetName = configName;
@@ -251,6 +251,22 @@ export function useConfigDraft(
       }
     }
   };
+
+  /* Ctrl+S（全局广播）：只在有未保存改动时真的保存，避免对干净页面发无意义请求。
+     用 ref 拿最新的 save / dirty，监听器只注册一次。 */
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const dirtyHereRef = useRef(dirtyHere);
+  dirtyHereRef.current = dirtyHere;
+  useEffect(() => {
+    const onSaveRequest = () => {
+      if (dirtyHereRef.current) {
+        void saveRef.current();
+      }
+    };
+    window.addEventListener(DRAFT_SAVE_EVENT, onSaveRequest);
+    return () => window.removeEventListener(DRAFT_SAVE_EVENT, onSaveRequest);
+  }, []);
 
   /** 整份保存（配置原文页）：沿用原来的 PUT + 自动重载。 */
   const saveWhole = async (targetName: string, text: string, modifiedMs: number | null) => {

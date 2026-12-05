@@ -53,7 +53,7 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
   const [templateList, setTemplateList] = useState<ConfigTemplateEntry[]>([]);
   /* 连续新建时轮询还没刷新，用本地已分配端口兜底，避免两台设备抢同一端口 */
   const allocatedPorts = useRef<Set<number>>(new Set());
-  const { sessions, overview, configList, readConfig, batchReload, batchClose } = backend;
+  const { sessions, overview, configList, batchReload, batchClose } = backend;
 
   /* 模板目录：工作台新建设备只选模板，不再手填配置名 */
   useEffect(() => {
@@ -94,8 +94,6 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
     sessions,
     overview,
     configList,
-    client: backend.client,
-    readConfig,
     stateFilter,
     regionFilter,
     regions,
@@ -115,106 +113,41 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
   });
 
   /** 以第一个选中的设备为源，把其余选中设备的配置同步成一致；
-      只保留各自的会话 id、端口、设备号与设备名，其余段原样复制。 */
+      只保留各自的会话 id、端口、设备号与设备名，其余段原样复制。
+      复制、端口分配、校验与保存都在后端一次完成（逐项返回结果）。 */
   const syncSelected = async () => {
     const ids = selectedSessionIds;
     if (ids.length < 2) {
       notifier.error('至少选择两台已启动的设备');
       return;
     }
+    if (backend.client === null) {
+      notifier.error('同步配置失败', '后端连接还没有建立');
+      return;
+    }
     const source = sessions.find((item) => item.id === ids[0]);
-    const sourceConfig = source?.config ?? '';
-    if (source === undefined || sourceConfig === '') {
+    if (source === undefined || (source.config ?? '') === '') {
       notifier.error('第一台设备没有配置文件');
       return;
     }
-    const snapshot = await backend.readConfig(sourceConfig);
-    if (snapshot === null) {
-      notifier.error('读取源配置失败');
-      return;
-    }
     setBatchBusy(true);
-    /* 端口从起始值往后找第一个空闲的：硬算「起始端口 + 序号」会撞上没参与
-       同步的设备——它们也在用同一段端口，撞了只有启动时才发现。 */
-    const usedPorts = new Set<number>([
-      ...overview.map((row) => row.port),
-      ...Object.values(configPorts),
-    ]);
-    let cursor = syncPortBase;
-    const takePort = (): number => {
-      while (usedPorts.has(cursor)) {
-        cursor += 1;
-      }
-      const port = cursor;
-      usedPorts.add(port);
-      cursor += 1;
-      return port;
-    };
-    let done = 0;
-    const failed: { name: string; reason: string }[] = [];
+    setBatchProgress(`同步 0/${ids.length - 1}`);
     try {
-      for (let index = 1; index < ids.length; index += 1) {
-        const target = sessions.find((item) => item.id === ids[index]);
-        const targetConfig = target?.config ?? '';
-        const label = target?.device !== undefined && target.device !== '' ? target.device : ids[index];
-        if (target === undefined || targetConfig === '' || targetConfig === sourceConfig) {
-          continue;
-        }
-        setBatchProgress(`同步 ${index}/${ids.length - 1}`);
-        try {
-          const root = JSON.parse(snapshot.text) as Record<string, unknown>;
-          const session = root.session !== null && typeof root.session === 'object'
-            ? root.session as Record<string, unknown>
-            : {};
-          session.id = target.id;
-          session.port = takePort();
-          session.deviceId = syncDeviceBase + index;
-          root.session = session;
-          const equipment = root.equipment !== null && typeof root.equipment === 'object'
-            ? root.equipment as Record<string, unknown>
-            : {};
-          equipment.name = target.device !== '' ? target.device : target.id;
-          root.equipment = equipment;
-          const text = JSON.stringify(root, null, 2);
-          const validation = await backend.validateConfig(targetConfig, text);
-          if (validation === null) {
-            failed.push({ name: label, reason: '校验没有返回结果（后端不可达？）' });
-            continue;
-          }
-          if (!validation.valid) {
-            failed.push({
-              name: label,
-              reason: validation.problems.slice(0, 2).join('；') || '校验未通过',
-            });
-            continue;
-          }
-          /* 并发保护：先读目标配置的修改时间，保存时经 If-Match 带回；
-             期间被别的窗口改过会回 409，计入失败而不是静默整份覆盖 */
-          const targetSnapshot = await backend.readConfig(targetConfig);
-          if (targetSnapshot === null) {
-            failed.push({ name: label, reason: '读取目标配置失败（后端不可达？）' });
-            continue;
-          }
-          const saved = await backend.saveConfig(targetConfig, text, targetSnapshot.modifiedMs);
-          if (saved !== null && saved.status === 200) {
-            done += 1;
-          } else if (saved !== null && saved.status === 409) {
-            failed.push({ name: label, reason: '配置已被他人修改，请重新发起同步' });
-          } else {
-            failed.push({ name: label, reason: `保存失败（HTTP ${saved === null ? '无响应' : saved.status}）` });
-          }
-        } catch (error) {
-          /* 单台失败继续下一台，但原因必须报出来：只报"已同步 N 台"会让人
-             以为其余也成功了 */
-          failed.push({ name: label, reason: (error as Error).message });
-        }
-      }
-      if (done > 0) {
-        notifier.success(`已同步 ${done} 台设备`, `源配置：${source.id}；只改了会话 id/端口/设备号/名称`);
+      const outcome = await backend.client.batchDevices('sync-config', ids.slice(1), {
+        source: source.id,
+        portBase: syncPortBase,
+        deviceIdBase: syncDeviceBase,
+      });
+      setBatchProgress(`同步 ${outcome.succeeded + outcome.failed}/${ids.length - 1}`);
+      if (outcome.succeeded > 0) {
+        notifier.success(`已同步 ${outcome.succeeded} 台设备`, `源配置：${source.id}；只改了会话 id/端口/设备号/名称`);
         await backend.refreshConfigs();
       }
+      const failed = outcome.results.filter((item) => !item.ok);
       if (failed.length > 0) {
-        const shown = failed.slice(0, 3).map((item) => `${item.name}：${item.reason}`).join('；');
+        const shown = failed.slice(0, 3)
+          .map((item) => `${item.device}：${item.message || item.error || `HTTP ${item.status}`}`)
+          .join('；');
         const tail = failed.length > 3 ? `；另有 ${failed.length - 3} 台` : '';
         notifier.warn(
           `${failed.length} 台没有同步成功`,
@@ -223,6 +156,8 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
         return;
       }
       setSyncOpen(false);
+    } catch (error) {
+      notifier.error('同步配置失败', (error as Error).message);
     } finally {
       setBatchBusy(false);
       setBatchProgress('');
@@ -262,7 +197,7 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
   };
 
   /**
-   * 删设备：逐台走 DELETE /configs/{name}。
+   * 删设备：一次请求交给后端批量删除（逐项返回结果）。
    *
    * <p>后端在删之前会先停掉这台设备的会话（配置没了端口还占着，
    * 清单里就查不到是谁占的了）。删完清空勾选——勾着的行已经不在了。</p>
@@ -271,29 +206,43 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
     if (configs.length === 0) {
       return;
     }
+    if (backend.client === null) {
+      notifier.error('删除设备失败', '后端连接还没有建立');
+      return;
+    }
     setBatchBusy(true);
-    let done = 0;
-    let missing = 0;
+    setBatchProgress(`删除 ${configs.length} 台`);
     try {
-      for (let index = 0; index < configs.length; index += 1) {
-        setBatchProgress(`删除 ${index + 1}/${configs.length}`);
-        const status = await backend.deleteConfig(configs[index]);
-        if (status === 200) {
-          done += 1;
+      const outcome = await backend.client.batchDevices('delete', configs);
+      for (const item of outcome.results) {
+        if (item.ok) {
           /* 配置没了，这份草稿也没人再打开：留在仓库里只是白占内存，
              而且同名配置重建后会被旧草稿"认领"。 */
-          dropDraft(configs[index]);
-        } else if (status === 404) {
-          missing += 1;
+          dropDraft(item.device);
         }
       }
+      const missing = outcome.results.filter((item) => item.status === 404).length;
       const tail = missing > 0 ? `${missing} 台本来就不在库里` : '';
-      if (done === 0) {
+      if (outcome.succeeded === 0) {
         notifier.warn('没有删掉任何设备', tail);
       } else {
-        notifier.success(`已删除 ${done} 台设备`, tail);
+        notifier.success(`已删除 ${outcome.succeeded} 台设备`, tail);
       }
+      /* 逐项原因要报出来：只说"删了 N 台"会让人以为其余也成功了 */
+      const failed = outcome.results.filter((item) => !item.ok && item.status !== 404);
+      if (failed.length > 0) {
+        const shown = failed.slice(0, 3)
+          .map((item) => `${item.device}：${item.message || item.error || `HTTP ${item.status}`}`)
+          .join('；');
+        const more = failed.length > 3 ? `；另有 ${failed.length - 3} 台` : '';
+        notifier.warn(`${failed.length} 台没有删掉`, `${shown}${more}`);
+      }
+      /* 批量接口直接删库，不会再经由 deleteConfig 的单台刷新：清单要自己拉一次 */
+      await backend.refreshSessions();
+      await backend.refreshConfigs();
       setSelected(new Set());
+    } catch (error) {
+      notifier.error('删除设备失败', (error as Error).message);
     } finally {
       setBatchBusy(false);
       setBatchProgress('');

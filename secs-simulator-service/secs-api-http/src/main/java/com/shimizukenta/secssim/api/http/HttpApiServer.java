@@ -225,7 +225,7 @@ public final class HttpApiServer {
         this.configs = new ConfigHandler(context, access, audit);
         this.previews = new PreviewHandler(context, access, audit);
         this.hostSims = new HostSimHandler(context, access, audit);
-        this.ops = new OpsHandler(context, access, audit);
+        this.ops = new OpsHandler(context, access, audit, this.streams);
     }
 
     /**
@@ -411,6 +411,7 @@ public final class HttpApiServer {
         http.createContext(ApiPaths.SESSION_PREFIX, withCors(this.sessions::handleSessionPath));
         http.createContext(ApiPaths.CONFIG_PREVIEW, withCors(this.configs::handleConfigPreview));
         http.createContext(ApiPaths.CONFIGS, withCors(this.configs::handleConfigs));
+        http.createContext(ApiPaths.UI_REGIONS, withCors(this.configs::handleUiRegions));
         /* 批量新建设备必须注册在 CONFIG_PREFIX 之前：HttpServer 按最长前缀匹配，
            但 /api/v1/devices/bulk 与 /api/v1/configs 不共享前缀，顺序只为可读 */
         http.createContext(ApiPaths.DEVICES_BULK, withCors(this.configs::createDevicesBulk));
@@ -423,6 +424,7 @@ public final class HttpApiServer {
         http.createContext(ApiPaths.PREVIEW_BINARY, withCors(this.previews::handlePreviewBinary));
         http.createContext(ApiPaths.MESSAGES, withCors(this.ops::handleMessages));
         http.createContext(ApiPaths.AUDIT, withCors(this.ops::handleAudit));
+        http.createContext(ApiPaths.METRICS, withCors(this.ops::handleMetrics));
         http.createContext(ApiPaths.LOG_LEVEL, withCors(this.ops::handleLogLevel));
         /* 集合路径要注册在实例前缀之前：HttpServer 按注册顺序匹配上下文，
            "/api/v1/host-sims"（无尾斜杠）先撞上前缀处理器，

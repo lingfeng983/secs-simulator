@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef } from 'react';
-import type { ApiClient, SessionBulkParams, SessionBulkResult } from '../api';
+import type { ApiClient, DeviceBatchAction, SessionBulkParams, SessionBulkResult } from '../api';
 import type { Notifier } from './useToasts';
 
 /**
@@ -151,16 +151,60 @@ export function useSessionCommands({ client, notifier, refreshSessions, refreshS
     [batchRun, client],
   );
 
+  /**
+   * 批量生命周期动作：一次请求交给后端逐台执行。
+   *
+   * <p>以前是前端 5 路并发逐台发请求：批量重启十台就是十条 HTTP，页面刷新或
+   * 断网会留下"一半重启了"的不明状态。现在后端顺序执行并逐项返回状态，
+   * 失败原因也能落到具体设备上。</p>
+   */
+  const batchLifecycle = useCallback(
+    async (
+      ids: ReadonlySet<string>,
+      action: DeviceBatchAction,
+      verb: string,
+      tone: 'success' | 'info',
+      onProgress?: (done: number, total: number) => void,
+    ) => {
+      const list = [...ids];
+      if (client === null || list.length === 0) {
+        notifierRef.current[tone](`批量${verb}完成：成功 0，失败 ${list.length}`);
+        return { ok: 0, fail: list.length };
+      }
+      onProgress?.(0, list.length);
+      try {
+        const outcome = await client.batchDevices(action, list);
+        onProgress?.(outcome.succeeded + outcome.failed, list.length);
+        notifierRef.current[tone](`批量${verb}完成：成功 ${outcome.succeeded}，失败 ${outcome.failed}`);
+        const failed = outcome.results.filter((item) => !item.ok);
+        if (failed.length > 0) {
+          const shown = failed.slice(0, 3)
+            .map((item) => `${item.device}：${item.message || item.error || `HTTP ${item.status}`}`)
+            .join('；');
+          const tail = failed.length > 3 ? `；另有 ${failed.length - 3} 台` : '';
+          notifierRef.current.warn(`${failed.length} 台没有${verb}成功`, `${shown}${tail}`);
+        }
+        await refreshSessions();
+        return { ok: outcome.succeeded, fail: outcome.failed };
+      } catch (error) {
+        notifierRef.current.error(`批量${verb}失败`, (error as Error).message);
+        await refreshSessions();
+        return { ok: 0, fail: list.length };
+      }
+    },
+    [client, refreshSessions],
+  );
+
   const batchReload = useCallback(
     (ids: ReadonlySet<string>, onProgress?: (done: number, total: number) => void) =>
-      batchRun(ids, '重启', (id) => client === null ? Promise.resolve(0) : client.reloadSession(id), 'info', onProgress),
-    [batchRun, client],
+      batchLifecycle(ids, 'reload', '重启', 'info', onProgress),
+    [batchLifecycle],
   );
 
   const batchClose = useCallback(
     (ids: ReadonlySet<string>, onProgress?: (done: number, total: number) => void) =>
-      batchRun(ids, '断开', (id) => client === null ? Promise.resolve(0) : client.closeSession(id), 'info', onProgress),
-    [batchRun, client],
+      batchLifecycle(ids, 'stop', '断开', 'info', onProgress),
+    [batchLifecycle],
   );
 
   const closeSession = useCallback(

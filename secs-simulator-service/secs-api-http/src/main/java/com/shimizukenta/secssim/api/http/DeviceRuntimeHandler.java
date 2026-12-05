@@ -5,6 +5,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.shimizukenta.jsonhub.JsonHub;
+import com.shimizukenta.secssim.api.http.ApiContextSessionOps.DeviceBatchResult;
 import com.shimizukenta.secssim.app.log.Log;
 import com.sun.net.httpserver.HttpExchange;
 
@@ -72,6 +73,11 @@ final class DeviceRuntimeHandler extends HttpSupport {
             this.handleDeviceRuntimeV2(ex, parts);
             return;
         }
+        if (parts.length == 1 && "batch".equals(parts[0])
+                && "POST".equalsIgnoreCase(ex.getRequestMethod())) {
+            this.handleDeviceBatchV2(ex);
+            return;
+        }
         if (parts.length == 1 && !parts[0].isBlank()
                 && "DELETE".equalsIgnoreCase(ex.getRequestMethod())) {
             /* DELETE /api/v2/devices/{id}：销毁会话（释放端口、清运行态）。
@@ -110,6 +116,90 @@ final class DeviceRuntimeHandler extends HttpSupport {
      */
     void handleConfigRevisionsV2(HttpExchange ex) throws IOException {
         this.links.handleConfigRevisionsV2(ex);
+    }
+
+    /** 批量动作名：与前端工作台的批量按钮一一对应。 */
+    private static final java.util.Set<String> BATCH_ACTIONS =
+            java.util.Set.of("start", "stop", "reload", "delete", "sync-config");
+
+    /** 一次批量请求最多作用多少台：全选也就几十台，500 足够且能挡住脚本刷接口。 */
+    private static final int MAX_BATCH_DEVICES = 500;
+
+    /** 批量请求体上限（只含标识与几个标量）。 */
+    private static final int MAX_BATCH_BYTES = 256 * 1024;
+
+    /**
+     * POST /api/v2/devices/batch：工作台批量动作。
+     *
+     * <p>以前前端逐台发请求：批量重启十台就是十条 HTTP，中途失败只剩零散日志，
+     * 审计里也拼不出"这一批到底成了几台"。这里一次请求、顺序执行、单项失败
+     * 不中断，逐项返回状态与原因，最后按成功/失败条数落一条审计。</p>
+     */
+    private void handleDeviceBatchV2(HttpExchange ex) throws IOException {
+        if (!requireRole(ex, ApiRole.OPERATOR)) {
+            return;
+        }
+        JsonHub root = readJsonObject(ex, MAX_BATCH_BYTES);
+        if (root == null) {
+            return;
+        }
+        String action = root.get("action") == null
+                ? "" : root.get("action").optionalString().orElse("").trim();
+        if (!BATCH_ACTIONS.contains(action)) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-action\"}");
+            return;
+        }
+        JsonHub rawDevices = root.get("devices");
+        if (rawDevices == null || !rawDevices.isArray()
+                || rawDevices.length() == 0 || rawDevices.length() > MAX_BATCH_DEVICES) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-devices\"}");
+            return;
+        }
+        java.util.LinkedHashSet<String> devices = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < rawDevices.length(); i++) {
+            String id = rawDevices.get(i).optionalString().orElse("").trim();
+            if (!id.isEmpty()) {
+                devices.add(id);
+            }
+        }
+        if (devices.isEmpty()) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-devices\"}");
+            return;
+        }
+        String source = root.get("source") == null
+                ? "" : root.get("source").optionalString().orElse("").trim();
+        int portBase = optionalInt(root, "portBase", 5100);
+        int deviceIdBase = optionalInt(root, "deviceIdBase", 0);
+        if ("sync-config".equals(action)) {
+            if (source.isEmpty()) {
+                respond(ex, 400, "{\"ok\":false,\"error\":\"missing-source\"}");
+                return;
+            }
+            if (portBase < 1 || portBase > 65_535) {
+                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-port-base\"}");
+                return;
+            }
+            if (deviceIdBase < 0 || deviceIdBase > 32_767) {
+                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-device-id-base\"}");
+                return;
+            }
+        }
+        DeviceBatchResult result = this.context.batchDevicesV2(action,
+                java.util.List.copyOf(devices), source, portBase, deviceIdBase);
+        if (result == null) {
+            respond(ex, 405, "{\"ok\":false,\"error\":\"batch-not-supported\"}");
+            return;
+        }
+        audit(ex, "device-batch", action,
+                "count=" + devices.size() + " succeeded=" + result.succeeded()
+                        + " failed=" + result.failed());
+        respond(ex, 200, result.json());
+    }
+
+    /** 可选整数字段：缺失/类型不对用兜底值，越界由调用方校验。 */
+    private static int optionalInt(JsonHub root, String key, int fallback) {
+        JsonHub value = root.get(key);
+        return value == null ? fallback : value.optionalInt().orElse(fallback);
     }
 
     /**

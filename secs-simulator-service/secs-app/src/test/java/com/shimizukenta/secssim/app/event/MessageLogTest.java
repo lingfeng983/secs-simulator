@@ -200,4 +200,36 @@ class MessageLogTest {
             assertEquals("ok", root.get("messages").get(0).get("body").optionalString().orElse(""));
         }
     }
+
+    @Test
+    void failedRotationIsNotRetriedForEveryLine() throws Exception {
+        System.setProperty("secssim.messages.maxBytes", "512");
+        MessageLog.failRotateForTest(true);
+        try (MessageLog log = MessageLog.open(this.temp)) {
+            for (int i = 0; i < 60; i++) {
+                log.append(new MessageEvent("s1", "in", 1, 3, false,
+                        "payload-" + i + "-" + "x".repeat(40), 1_000L + i));
+            }
+            assertTrue(log.awaitDrainedForTest(10_000L), "写线程必须把队列写空");
+            long attempts = MessageLog.rotateAttempts();
+            assertTrue(attempts >= 1L, "必须真的尝试过轮转，否则这个用例没有意义");
+
+            /* 再写很多行：每次 write 都超过上限，但不该每行重试一次完整轮转 */
+            for (int i = 60; i < 260; i++) {
+                log.append(new MessageEvent("s1", "in", 1, 3, false,
+                        "payload-" + i + "-" + "x".repeat(40), 1_000L + i));
+            }
+            assertTrue(log.awaitDrainedForTest(10_000L), "写线程必须把队列写空");
+            assertEquals(attempts, MessageLog.rotateAttempts(),
+                    "轮转失败后不得逐行重试：每行一次关句柄 + move 会把写线程（以及停机）拖死");
+        }
+        finally {
+            MessageLog.failRotateForTest(false);
+            System.clearProperty("secssim.messages.maxBytes");
+        }
+
+        String content = Files.readString(this.temp.resolve("logs").resolve("messages.jsonl"),
+                StandardCharsets.UTF_8);
+        assertTrue(content.contains("payload-259-"), "轮转失败后报文必须继续追加到当前文件");
+    }
 }

@@ -38,6 +38,8 @@ public final class SessionsJson {
                     b.pair("controlState", session.controlState().name()),
                     b.pair("device", session.deviceName()),
                     b.pair("config", session.configName()),
+                    /* 运行中的配置版本：与目录里的最新版本比对，就能说清"改了还没生效" */
+                    b.pair("configRevision", session.configRevision()),
                     b.pair("units", session.unitCount()),
                     b.pair("lastError", session.lastError() == null ? "" : session.lastError()),
                     b.pair("counters", countersJson(session.counters(), b))));

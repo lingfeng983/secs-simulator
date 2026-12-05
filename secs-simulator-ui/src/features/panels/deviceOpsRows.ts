@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ConfigEntry, OverviewRow, SessionSummary } from '../../api';
-import type { BackendController } from '../../state/useBackend';
 import { DEFAULT_REGION, type RegionsState } from '../../state/useRegions';
 import { deviceStatus, type DeviceStatus } from '../../shared/lib/deviceStatus';
 
@@ -34,8 +33,6 @@ export interface DeviceRowsInput {
   sessions: SessionSummary[];
   overview: OverviewRow[];
   configList: ConfigEntry[];
-  client: BackendController['client'];
-  readConfig: BackendController['readConfig'];
   stateFilter: DeviceStatus | '';
   regionFilter: string;
   regions?: RegionsState;
@@ -69,63 +66,22 @@ export function useDeviceRows({
   sessions,
   overview,
   configList,
-  client,
-  readConfig,
   stateFilter,
   regionFilter,
   regions,
 }: DeviceRowsInput): DeviceRowsState {
-  /* 端口列的默认来源是设备配置里的 session.port，不是运行态总览：
-     未启动（还没会话）的设备也要能一眼看到"它启动后会占哪个端口"。
-     按 配置文件名 + 修改时间 缓存，配置没变就不重复读原文。 */
-  const [configPorts, setConfigPorts] = useState<Record<string, number>>({});
-  const configPortCache = useRef<Map<string, { modifiedMs: number; port: number }>>(new Map());
-  const configKey = useMemo(
-    () => configList.map((entry) => `${entry.name}:${entry.modifiedMs}`).join('|'),
-    [configList],
-  );
-  useEffect(() => {
-    if (client === null || client === undefined) {
-      return;
+  /* 端口列直接取后端随目录返回的 session.port：
+     以前是前端拿到列表后再逐份读全文解析，100 台设备就是 100 次额外请求。
+     未启动（还没会话）的设备也要能一眼看到"它启动后会占哪个端口"。 */
+  const configPorts = useMemo<Record<string, number>>(() => {
+    const ports: Record<string, number> = {};
+    for (const entry of configList) {
+      if (typeof entry.port === 'number' && entry.port > 0 && entry.port <= 65535) {
+        ports[entry.name] = entry.port;
+      }
     }
-    const pending = configList.filter(
-      (entry) => configPortCache.current.get(entry.name)?.modifiedMs !== entry.modifiedMs,
-    );
-    if (pending.length === 0) {
-      return;
-    }
-    let cancelled = false;
-    void Promise.all(pending.map(async (entry) => {
-      try {
-        const snapshot = await readConfig(entry.name);
-        const parsed = snapshot === null
-          ? null
-          : JSON.parse(snapshot.text) as { session?: { port?: number } };
-        const raw = parsed?.session?.port;
-        return {
-          name: entry.name,
-          modifiedMs: entry.modifiedMs,
-          port: typeof raw === 'number' && raw > 0 && raw <= 65535 ? raw : 0,
-        };
-      } catch {
-        /* 配置原文坏了/读不到：端口退回运行态数据，不拖垮整张表 */
-        return { name: entry.name, modifiedMs: entry.modifiedMs, port: 0 };
-      }
-    })).then((results) => {
-      if (cancelled) {
-        return;
-      }
-      for (const item of results) {
-        configPortCache.current.set(item.name, { modifiedMs: item.modifiedMs, port: item.port });
-      }
-      setConfigPorts(Object.fromEntries(
-        [...configPortCache.current].map(([name, value]) => [name, value.port]),
-      ));
-    });
-    return () => { cancelled = true; };
-    // configKey 覆盖 configList 的内容变化；readConfig 由 useCallback 固定
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [configKey, readConfig, client]);
+    return ports;
+  }, [configList]);
 
   /* /overview 按 id 并进会话行:计数以会话为准,速率/端口/角色以总览为准 */
   const overviewById = useMemo(() => new Map((overview ?? []).map((row) => [row.id, row])), [overview]);

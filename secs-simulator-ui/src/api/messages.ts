@@ -26,8 +26,14 @@ export const messageApi: MessageApi = {
        "?ticket=undefined" 的 SSE 地址，然后一直重连到底。 */
     return requireText(body.ticket, 'SSE 票据');
   },
-  eventsUrl(ticket) {
-    return apiUrl(`/api/v1/events?ticket=${encodeURIComponent(ticket)}`);
+  eventsUrl(ticket, lastEventId) {
+    const query = new URLSearchParams({ ticket });
+    /* 重连时把上次收到的帧序号带回去：服务端从回放窗口里补发断线期间的帧，
+       界面就不必每次都拉一遍最近 5000 条历史。 */
+    if (lastEventId !== undefined && lastEventId !== '') {
+      query.set('lastEventId', lastEventId);
+    }
+    return apiUrl(`/api/v1/events?${query}`);
   },
   async messages(sessionId, direction, limit, opts) {
     const query = new URLSearchParams({ limit: String(limit) });

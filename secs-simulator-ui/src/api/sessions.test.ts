@@ -29,6 +29,62 @@ function hangingFetch(): ReturnType<typeof vi.fn> {
   }));
 }
 
+describe('sessionApi.batchDevices', () => {
+  it('一次请求带上动作、目标与同步参数', async () => {
+    const fakeFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({
+      ok: true,
+      action: 'sync-config',
+      succeeded: 1,
+      failed: 0,
+      results: [{ device: 'b', ok: true, status: 200, error: '' }],
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fakeFetch);
+
+    const outcome = await sessionApi.batchDevices('sync-config', ['b'], {
+      source: 'a',
+      portBase: 5200,
+      deviceIdBase: 3,
+    });
+
+    const url = String(fakeFetch.mock.calls[0]?.[0]);
+    const init = fakeFetch.mock.calls[0]?.[1] as RequestInit;
+    expect(url).toContain('/api/v2/devices/batch');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({
+      action: 'sync-config',
+      devices: ['b'],
+      source: 'a',
+      portBase: 5200,
+      deviceIdBase: 3,
+    });
+    expect(outcome.succeeded).toBe(1);
+    expect(outcome.results[0]).toMatchObject({ device: 'b', ok: true });
+  });
+
+  it('不带可选参数时不塞空字段：生命周期动作的请求体保持最小', async () => {
+    const fakeFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({
+      ok: true, action: 'stop', succeeded: 2, failed: 0, results: [],
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fakeFetch);
+
+    await sessionApi.batchDevices('stop', ['a', 'b']);
+
+    const init = fakeFetch.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(String(init.body))).toEqual({ action: 'stop', devices: ['a', 'b'] });
+  });
+
+  it('失败（400）保留状态码与错误码', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ ok: false, error: 'bad-devices' }),
+      { status: 400 },
+    )));
+
+    const error = await sessionApi.batchDevices('start', []).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ name: 'ApiError', status: 400 });
+  });
+});
+
 describe('sessionApi.burst', () => {
   it('把调用方的 AbortSignal 交给 fetch：取消真的能中断这条请求', async () => {
     const controller = new AbortController();

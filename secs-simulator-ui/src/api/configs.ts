@@ -25,6 +25,8 @@ type ConfigApi = Pick<
   | 'saveConfigSections'
   | 'applyConfigSections'
   | 'configRevisions'
+  | 'configRevision'
+  | 'revertConfig'
   | 'previewConfigDraft'
 >;
 
@@ -307,5 +309,43 @@ export const configApi: ConfigApi = {
       await request(apiUrl(`/api/v2/devices/${encodeURIComponent(name)}/config/revisions?limit=${limit}`)),
     );
     return body.revisions ?? [];
+  },
+
+  /** 某一历史版本的原文（版本页"查看原文/对比草稿"用）。 */
+  async configRevision(name, revision) {
+    const body = await readJson<{ name?: string; revision?: number; body?: string }>(
+      await request(apiUrl(`/api/v2/devices/${encodeURIComponent(name)}/config/revisions/${revision}`)),
+    );
+    if (typeof body.body !== 'string') {
+      throw new Error('这个版本没有返回原文');
+    }
+    return { name: body.name ?? name, revision: body.revision ?? revision, body: body.body };
+  },
+
+  /**
+   * 回滚到某一历史版本。
+   *
+   * <p>回滚是「把那一版当作一次新保存」：产生新版本、不删历史。
+   * 失败时把后端的 problems 原样带回来，让用户知道是版本不存在（404）、
+   * 被别人改过（409）还是历史版本已不符合当前 schema（422）。</p>
+   */
+  async revertConfig(name, revision, expectedModifiedMs) {
+    const headers: Record<string, string> = {};
+    if (expectedModifiedMs != null) {
+      headers['If-Match'] = String(expectedModifiedMs);
+    }
+    const response = await request(
+      apiUrl(`/api/v2/devices/${encodeURIComponent(name)}/config/revert/${revision}`),
+      { method: 'POST', headers },
+      LONG_REQUEST_TIMEOUT_MS,
+    );
+    let problems: string[] = [];
+    try {
+      const body = (await response.json()) as { problems?: string[]; error?: string };
+      problems = body.problems ?? (body.error === undefined ? [] : [body.error]);
+    } catch {
+      /* 非 JSON 响应没有可带回来的问题 */
+    }
+    return { status: response.status, problems };
   },
 };

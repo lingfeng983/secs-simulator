@@ -29,7 +29,7 @@ import java.util.Set;
  * @param auditRecent    审计日志内存保留条数
  * @param exportConfig   导出目录；非空时导出后直接退出（备份通道）
  * @param resetRuntime   启动前删除 runtime.db
- * @param allowSchemaReset 库版本与程序不匹配时，备份后自动重建（默认拒绝启动）
+ * @param allowSchemaReset 库无法增量迁移时，备份后自动重建（默认拒绝启动）
  */
 public record RuntimeOptions(RuntimeMode mode, String bindHost, int httpPort,
                              int hsmsPort, int deviceId,
@@ -173,7 +173,7 @@ public record RuntimeOptions(RuntimeMode mode, String bindHost, int httpPort,
                   --audit-recent <n>                审计历史内存保留条数，默认 1000（重启后也从文件恢复这么多）
                   --export-config <dir>             把库里的全部设备导出为 <dir>/<设备名>.json 后退出（备份通道）
                   --reset-runtime                   启动前删除 runtime.db（运行态可随时丢弃重建）
-                  --allow-schema-reset              库结构版本与程序不一致时，备份后自动重建；默认拒绝启动
+                  --allow-schema-reset              库结构无法增量迁移时，备份后自动重建；默认拒绝启动
                   --help                            打印本帮助
 
                 访问：内部工具，不做鉴权——浏览器/脚本直连地址即可，没有令牌或账号。

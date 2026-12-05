@@ -44,7 +44,13 @@ export interface EventStreamHandlers {
   onNotice?: (text: string) => void;
   /** 暂停期间因为缓冲写满而丢弃的报文条数（累计值）；可选。 */
   onDropped?: (count: number) => void;
-  /** 重连成功后触发：上层用它在补拉断线期间的增量报文。 */
+  /**
+   * 断线期间的帧补不回来时触发：带断点重连却被服务端告知有缺口（回放窗口已滑过），
+   * 或者根本没记住断点。上层可以借此拉一次历史报文兜底。
+   *
+   * <p>正常重连<b>不再</b>触发它——服务端会用 {@code Last-Event-ID} 增量补发，
+   * 每次都全量补拉最近 5000 条既慢又多余。</p>
+   */
   onReconnected?: () => void;
   /** 类型化通知（v6:事件/报警/状态迁移）;工作台与设备页的事件流订阅它。 */
   onNoticeEvent?: (notice: NoticeWire) => void;
@@ -61,8 +67,9 @@ const MAX_PAUSED_BUFFER = 5000;
  *
  * <p>单独抽出来是因为这段逻辑有两个坑：
  * 一是<b>票据只能用一次</b>，自动重连必须换一张新票，
- * 带着旧票重连会被 401 打回；二是<b>断线期间的报文后端不补发</b>，
- * 界面必须明说，否则用户会以为"中间本来就没有报文"。</p>
+ * 带着旧票重连会被 401 打回；二是<b>断线期间的帧</b>——服务端保留了最近一段
+ * 帧并支持 {@code Last-Event-ID} 增量回放，重连时带上断点就能补齐；
+ * 只有窗口滑过去了才需要全量补拉，那时服务端会发 {@code gap} 帧明说。</p>
  *
  * <p>回调通过 ref 传递：面板每次渲染都会造新函数，
  * 如果直接进依赖数组，连接会被反复拆建。</p>
@@ -84,6 +91,13 @@ export function useEventStream(
   const droppedRef = useRef(0);
   /** 这一段暂停里是不是已经提示过"有报文被丢弃"（避免每丢一条弹一次）。 */
   const droppedNoticedRef = useRef(false);
+  /**
+   * 收到的最后一帧序号（SSE 的 {@code id:} 字段）。
+   *
+   * <p>每次重连都新建 {@code EventSource}，浏览器不会替我们带
+   * {@code Last-Event-ID} 头，只能自己记住并在查询参数里带回去。</p>
+   */
+  const lastEventIdRef = useRef('');
 
   /* 暂停 → 恢复：把暂存的报文一次性交给上层 */
   useEffect(() => {
@@ -139,21 +153,53 @@ export function useEventStream(
           return;
         }
 
-        const source = new EventSource(client.eventsUrl(ticket));
+        /* 带断点重连：服务端据此从回放窗口补发断线期间的帧 */
+        const source = new EventSource(client.eventsUrl(ticket, lastEventIdRef.current));
         stream = source;
         handlersRef.current.onState?.(
           openedOnce ? 'reconnecting' : 'connecting',
           openedOnce ? '重连中' : '连接中',
         );
 
+        /** 记下浏览器解析出的帧序号；空串代表这一帧没带 id（心跳、gap）。 */
+        const rememberEventId = (event: Event) => {
+          const id = (event as MessageEvent).lastEventId;
+          if (typeof id === 'string' && id !== '') {
+            lastEventIdRef.current = id;
+          }
+        };
+
         source.addEventListener('open', () => {
           handlersRef.current.onState?.('connected', '已连接');
           if (openedOnce) {
-            /* 断线期间 SSE 不补发，但上层会按时间戳补拉一次增量 */
-            handlersRef.current.onNotice?.('事件流已重连：正在补拉断线期间的报文');
-            handlersRef.current.onReconnected?.();
+            /* 有断点就靠服务端增量回放；没断点（断线前一条都没收到）只能拉历史兜底 */
+            if (lastEventIdRef.current === '') {
+              handlersRef.current.onNotice?.('事件流已重连：没有断点可用，正在补拉历史报文');
+              handlersRef.current.onReconnected?.();
+            } else {
+              handlersRef.current.onNotice?.('事件流已重连：正在补齐断线期间的报文');
+            }
           }
           openedOnce = true;
+        });
+
+        /* 服务端说回放窗口够不到断点：补不回来的部分只能走历史接口 */
+        source.addEventListener('gap', (event) => {
+          let lost = 0;
+          try {
+            const payload = JSON.parse((event as MessageEvent).data) as { lostFrom?: unknown; lostTo?: unknown };
+            if (typeof payload.lostFrom === 'number' && typeof payload.lostTo === 'number') {
+              lost = Math.max(0, payload.lostTo - payload.lostFrom + 1);
+            }
+          } catch {
+            /* 解析不了就按"有缺口"处理，条数只是提示文案 */
+          }
+          handlersRef.current.onNotice?.(
+            lost > 0
+              ? `事件流有 ${lost} 帧已超出回放窗口，正在补拉历史报文`
+              : '事件流的回放窗口未覆盖断点，正在补拉历史报文',
+          );
+          handlersRef.current.onReconnected?.();
         });
 
         source.addEventListener('heartbeat', (event) => {
@@ -165,6 +211,7 @@ export function useEventStream(
         });
 
         source.addEventListener('message', (event) => {
+          rememberEventId(event);
           let parsed: WireMessage;
           try {
             parsed = JSON.parse(event.data) as WireMessage;
@@ -206,6 +253,7 @@ export function useEventStream(
           'device-link', 'host-link', 'config-changed',
         ] as const) {
           source.addEventListener(type, (event) => {
+            rememberEventId(event);
             let data: Record<string, unknown>;
             try {
               data = JSON.parse((event as MessageEvent).data) as Record<string, unknown>;

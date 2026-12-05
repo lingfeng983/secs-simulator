@@ -158,6 +158,19 @@ public interface ApiContextObservationOps {
     }
 
     /**
+     * 运行指标里的运行时片段（{@code GET /api/v1/metrics}）。
+     *
+     * <p>SSE 连接/队列/丢帧这三项由 HTTP 层自己补——运行时并不持有连接，
+     * 这里只回它能算的那些（线程、会话、持久化失败）。片段以逗号开头，
+     * 与 {@link ApiContext#extraHealthJson()} 同一约定；实现写坏时 HTTP 层会丢掉它。</p>
+     *
+     * @return 形如 {@code ,"threads":42,"sessions":3} 的 JSON 片段；无则空串
+     */
+    default String metricsFragment() {
+        return "";
+    }
+
+    /**
      * 工作台聚合（schema v6）：全部会话的状态/速率/计数片段。
      *
      * @return {@code {"sessions":[...]}}

@@ -75,6 +75,101 @@ const entries = new Map<string, Entry>();
 /** 共享的空快照：同名请求拿到同一个对象，React 才不会无限重渲染。 */
 const EMPTY_SNAPSHOT = emptySnapshot();
 
+/**
+ * 草稿的会话级持久化。
+ *
+ * <p>草稿此前只活在模块级 Map 里：刷新一次、或在桌面壳里换一次后端地址，
+ * 改了半天的配置就没了，而界面上连一句"你还有未保存改动"都没有。
+ * 存进 sessionStorage 既能跨刷新保住草稿，又不会像 localStorage 那样
+ * 在关掉标签后留下"幽灵草稿"。</p>
+ *
+ * <p>只存<b>正文与 modifiedMs</b>，基线仍然每次从磁盘重读：这样判断"脏"
+ * 始终拿真实磁盘内容做基准，服务器上被别人改过也能立刻看出来。</p>
+ */
+const DRAFT_STORAGE_PREFIX = 'secs.draft.';
+
+/**
+ * 「保存当前配置页」的全局广播。
+ *
+ * <p>保存按钮住在各自的面板里，而快捷键注册在外壳上：外壳发一次事件，
+ * 当前挂载的那一页（唯一持有草稿的 useConfigDraft）接住即可。
+ * 没有页面在用草稿时事件无人处理，不会产生任何请求。</p>
+ */
+export const DRAFT_SAVE_EVENT = 'secs:save-draft';
+
+interface StoredDraft {
+  text: string;
+  modifiedMs: number | null;
+}
+
+function storageOf(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    /* 隐私模式 / 被策略禁用：草稿持久化降级为不生效，但不影响编辑本身 */
+    return null;
+  }
+}
+
+function readStored(name: string): StoredDraft | null {
+  const storage = storageOf();
+  if (storage === null) {
+    return null;
+  }
+  try {
+    const raw = storage.getItem(DRAFT_STORAGE_PREFIX + name);
+    if (raw === null) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<StoredDraft>;
+    if (typeof parsed.text !== 'string') {
+      return null;
+    }
+    return {
+      text: parsed.text,
+      modifiedMs: typeof parsed.modifiedMs === 'number' ? parsed.modifiedMs : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(name: string, text: string, modifiedMs: number | null): void {
+  const storage = storageOf();
+  if (storage === null) {
+    return;
+  }
+  try {
+    storage.setItem(DRAFT_STORAGE_PREFIX + name, JSON.stringify({ text, modifiedMs }));
+  } catch {
+    /* 配额满（一份配置正文可能很大）：不持久化，但不打断编辑 */
+  }
+}
+
+function removeStored(name: string): void {
+  const storage = storageOf();
+  if (storage === null) {
+    return;
+  }
+  try {
+    storage.removeItem(DRAFT_STORAGE_PREFIX + name);
+  } catch {
+    /* 忽略：读不到就当作没有草稿 */
+  }
+}
+
+/** 快照是否还有未保存改动（解析不了时退回全文比较）。 */
+export function isDirtySnapshot(snapshot: DraftSnapshot): boolean {
+  if (snapshot.status !== 'ready') {
+    return false;
+  }
+  if (!snapshot.parseable) {
+    return snapshot.text !== snapshot.baselineText;
+  }
+  return (Object.keys(snapshot.current) as ConfigSectionName[])
+    .some((section) => snapshot.current[section] !== snapshot.baseline[section]);
+}
+
 function entryOf(name: string): Entry {
   let entry = entries.get(name);
   if (entry === undefined) {
@@ -111,6 +206,8 @@ function evictOldEntries(): void {
 /** 丢掉某份草稿（配置被删掉时用：留着也没人再打开它）。 */
 export function dropDraft(name: string): void {
   entries.delete(name);
+  removeStored(name);
+  notifyGlobal();
 }
 
 /** 当前仓库里有多少份草稿（测试与排查用）。 */
@@ -118,12 +215,38 @@ export function draftEntryCount(): number {
   return entries.size;
 }
 
+/* 全局订阅：标签页与侧栏要按配置名列出"哪些还有未保存改动"，
+   它们不是某一页的视图，不能只订阅自己那一个条目。 */
+const globalListeners = new Set<() => void>();
+let globalVersion = 0;
+
+function notifyGlobal(): void {
+  globalVersion += 1;
+  for (const listener of globalListeners) {
+    listener();
+  }
+}
+
 function commit(name: string, patch: Partial<DraftSnapshot>): void {
   const entry = entryOf(name);
   entry.snapshot = { ...entry.snapshot, ...patch };
+  /* 持久化与脏状态同步：脏就存，回到干净就删，避免关标签后留幽灵草稿。
+     只在 ready 时动存储——读盘中的 loading 不是"用户已经清空了草稿"，
+     真把它删掉，刷新前的改动就在读盘那一瞬间丢了。 */
+  if (entry.snapshot.status === 'ready') {
+    if (isDirtySnapshot(entry.snapshot)) {
+      writeStored(name, entry.snapshot.text, entry.snapshot.modifiedMs);
+    } else {
+      removeStored(name);
+    }
+  } else if (entry.snapshot.status === 'missing') {
+    /* 配置已经不存在了：留着草稿只会在同名的下一份配置上"诈尸" */
+    removeStored(name);
+  }
   for (const listener of entry.listeners) {
     listener();
   }
+  notifyGlobal();
 }
 
 /** 订阅某份配置的草稿变化。 */
@@ -182,14 +305,21 @@ export async function loadDraft(
         return;
       }
       const parsed = sectionsFromText(snapshot.text);
+      /* 上次会话留下的草稿：正文用草稿，基线仍用刚读到的磁盘内容。
+         刷新后"我有未保存改动"这件事必须还在，否则用户会以为改丢了 */
+      const stored = options.force === true ? null : readStored(name);
+      const restored = stored !== null && stored.text !== snapshot.text
+        ? sectionsFromText(stored.text)
+        : null;
+      const draftText = restored === null || stored === null ? snapshot.text : stored.text;
       commit(name, {
         status: 'ready',
-        text: snapshot.text,
+        text: draftText,
         baselineText: snapshot.text,
         modifiedMs: snapshot.modifiedMs,
-        current: parsed.canonicals,
+        current: restored === null ? parsed.canonicals : restored.canonicals,
         baseline: parsed.canonicals,
-        parseable: parsed.ok,
+        parseable: restored === null ? parsed.ok : restored.ok,
         message: '',
       });
     } finally {
@@ -283,3 +413,33 @@ export function useDirtyPages(configName: string): ReadonlySet<string> {
     return dirty;
   }, [configName, snapshot]);
 }
+
+function subscribeAnyDraft(listener: () => void): () => void {
+  globalListeners.add(listener);
+  return () => {
+    globalListeners.delete(listener);
+  };
+}
+
+/** 当前所有还有未保存改动的配置名（标签页、侧栏、清单要标出来）。 */
+export function dirtyDraftNames(): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const [name, entry] of entries) {
+    if (isDirtySnapshot(entry.snapshot)) {
+      names.add(name);
+    }
+  }
+  return names;
+}
+
+/**
+ * 订阅「哪些配置还有未保存改动」。
+ *
+ * <p>用版本号做快照：commit 时 +1，React 只在真有变化时重渲染；
+ * 直接把 Set 当快照会在每次渲染都算出一个新对象，触发无限重渲染。</p>
+ */
+export function useDirtyDraftNames(): ReadonlySet<string> {
+  const version = useSyncExternalStore(subscribeAnyDraft, () => globalVersion, () => globalVersion);
+  return useMemo(() => dirtyDraftNames(), [version]);
+}
+

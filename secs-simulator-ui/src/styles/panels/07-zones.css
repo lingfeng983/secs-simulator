@@ -42,6 +42,25 @@
   opacity: 0.65;
 }
 
+/* 运行配置版本：磁盘上的配置比正在跑的新时，用警示色提醒"保存了但还没生效" */
+.revision-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: calc(11.5px * var(--font-scale));
+  white-space: nowrap;
+}
+
+.revision-tag.stale {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
 /* ---------- 操作栏里的紧凑区域切换（不再单独占一行） ---------- */
 .zone-switch {
   display: inline-flex;

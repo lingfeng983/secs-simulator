@@ -243,7 +243,9 @@ test('批量工具条：表头全选 / 重启 / 停止确认', async ({ page }) 
 
   await batch.getByRole('button', { name: '批量重启' }).click();
   await expect(page.locator('.toast').first()).toBeVisible();
-  await expect.poll(() => state.calls.filter((call) => call.endsWith('/reload')).length).toBe(2);
+  /* 批量动作一次请求打后端（逐项结果由后端返回），不再逐台 reload */
+  await expect.poll(() => state.calls.filter((call) => call === 'POST /api/v2/devices/batch').length).toBe(1);
+  expect(state.calls.filter((call) => call.endsWith('/reload'))).toHaveLength(0);
 
   /* 批量停止要弹确认；停止的是端口监听不是删除：行还在，可再启动 */
   await batch.getByRole('button', { name: '批量停止' }).click();
@@ -271,7 +273,8 @@ test('单行「删除」先确认，再把设备从清单里删掉', async ({ pa
   await expect(page.getByRole('dialog')).toContainText('确定删除设备 LINE2');
   await page.getByRole('dialog').locator('.modal-foot').getByRole('button', { name: '删除' }).click();
 
-  await expect.poll(() => state.calls.filter((call) => call === 'DELETE /api/v1/configs/line2.json').length).toBe(1);
+  await expect.poll(() => state.calls.filter((call) => call === 'POST /api/v2/devices/batch').length).toBe(1);
+  expect(state.calls.filter((call) => call === 'DELETE /api/v1/configs/line2.json')).toHaveLength(0);
   /* 删完这一行就从清单里消失 */
   await expect(page.locator('#panel-sessions tbody tr')).toHaveCount(1);
   await expect(page.locator('#panel-sessions')).not.toContainText('LINE2');

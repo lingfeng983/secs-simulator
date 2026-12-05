@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   draftEntryCount,
@@ -163,6 +164,43 @@ describe('configDraftStore', () => {
   it('空配置名返回同一份空快照（不建条目）', () => {
     expect(getDraftSnapshot('')).toBe(getDraftSnapshot(''));
     expect(getDraftSnapshot('').status).toBe('idle');
+  });
+
+  it('刷新后未保存的草稿还在，脏状态也还在', async () => {
+    const name = nameOf();
+    /* 模拟"上一次会话留下的草稿"：直接写会话存储，再走首次载入 */
+    const dirtyText = BASE.replace('180000', '300000');
+    sessionStorage.setItem(`secs.draft.${name}`, JSON.stringify({ text: dirtyText, modifiedMs: 1 }));
+
+    await loadDraft(name, async () => ({ text: BASE, modifiedMs: 1 }));
+
+    const snap = getDraftSnapshot(name);
+    /* 正文用草稿，基线用磁盘：用户看到的是自己改的内容，且知道"还没保存" */
+    expect(snap.text).toBe(dirtyText);
+    expect(snap.baselineText).toBe(BASE);
+    expect(changedSections(snap.current, snap.baseline)).toEqual(['cycle']);
+  });
+
+  it('回到干净就清掉会话存储，不留幽灵草稿', async () => {
+    const name = nameOf();
+    await loadDraft(name, async () => ({ text: BASE, modifiedMs: 1 }));
+    expect(sessionStorage.getItem(`secs.draft.${name}`)).toBeNull();
+
+    setDraftText(name, BASE.replace('180000', '240000'));
+    expect(sessionStorage.getItem(`secs.draft.${name}`)).toContain('240000');
+
+    /* 改回原值：不该继续占着存储，也不该在标签上留脏标 */
+    setDraftText(name, BASE);
+    expect(sessionStorage.getItem(`secs.draft.${name}`)).toBeNull();
+  });
+
+  it('强制重新载入不会把会话存储里的旧草稿再捞回来', async () => {
+    const name = nameOf();
+    sessionStorage.setItem(`secs.draft.${name}`, JSON.stringify({ text: BASE.replace('180000', '300000'), modifiedMs: 1 }));
+    await loadDraft(name, async () => ({ text: BASE, modifiedMs: 5 }), { force: true });
+    expect(getDraftSnapshot(name).text).toBe(BASE);
+    /* 强制载入等于"以磁盘为准"，存储里的草稿也要一起清掉 */
+    expect(sessionStorage.getItem(`secs.draft.${name}`)).toBeNull();
   });
 });
 

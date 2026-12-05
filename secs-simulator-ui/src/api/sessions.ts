@@ -11,6 +11,7 @@ import type {
   BurstStatus,
   Catalog,
   CycleRuntimeView,
+  DeviceBatchActionOutcome,
   EventPlanView,
   Health,
   OverviewRow,
@@ -27,6 +28,7 @@ type SessionApi = Pick<
   | 'sessions'
   | 'createSession'
   | 'bulkSessions'
+  | 'batchDevices'
   | 'closeSession'
   | 'connectDevice'
   | 'setDeviceOnline'
@@ -84,6 +86,26 @@ export const sessionApi: SessionApi = {
     }, LONG_REQUEST_TIMEOUT_MS);
     /* 207 = 多状态（一部分建成一部分没建成），那也是结果不是失败 */
     return readJsonAllow<SessionBulkResult>(response, [207]);
+  },
+  async batchDevices(action, devices, options) {
+    /* 后端顺序执行整批：十台重启很容易超过 8 秒，用长超时 */
+    const body: Record<string, unknown> = { action, devices };
+    if (options?.source !== undefined) {
+      body.source = options.source;
+    }
+    if (options?.portBase !== undefined) {
+      body.portBase = options.portBase;
+    }
+    if (options?.deviceIdBase !== undefined) {
+      body.deviceIdBase = options.deviceIdBase;
+    }
+    return readJson<DeviceBatchActionOutcome>(
+      await request(apiUrl('/api/v2/devices/batch'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify(body),
+      }, LONG_REQUEST_TIMEOUT_MS),
+    );
   },
   async closeSession(sessionId) {
     /* 3.0 起这条 v1 端点的语义是「断开链路」：设备不消失，可再连。

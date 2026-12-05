@@ -38,11 +38,17 @@ final class ApiPaths {
     /** 审计历史。 */
     static final String AUDIT = "/api/v1/audit";
 
+    /** 运行指标（线程/会话/SSE 连接/队列与丢弃/持久化失败）。 */
+    static final String METRICS = "/api/v1/metrics";
+
     /** 日志级别。 */
     static final String LOG_LEVEL = "/api/v1/log-level";
 
     /** 配置目录。 */
     static final String CONFIGS = "/api/v1/configs";
+
+    /** 界面偏好：设备/主机的区域分组。 */
+    static final String UI_REGIONS = "/api/v1/ui/regions";
 
     /**
      * 批量新建设备（一台一份配置，名字 = 前缀 + 序号）。

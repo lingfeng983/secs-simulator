@@ -206,6 +206,11 @@ class HttpApiServerTest {
             }
 
             @Override
+            public String metricsFragment() {
+                return ",\"threads\":7,\"sessions\":2,\"persistFailures\":0";
+            }
+
+            @Override
             public String eventsJson(String sessionId) {
                 if ("missing".equals(sessionId)) {
                     return null;
@@ -310,6 +315,19 @@ class HttpApiServerTest {
     @Test
     void sessionsAreDirectlyReachable() throws Exception {
         assertEquals(200, get("/api/v1/sessions", null).statusCode());
+    }
+
+    @Test
+    void metricsMergeRuntimeFragmentWithStreamCounts() throws Exception {
+        HttpResponse<String> response = get("/api/v1/metrics", null);
+        assertEquals(200, response.statusCode(), response.body());
+        /* 运行时片段原样拼进来，SSE 统计由 HTTP 层补 */
+        assertTrue(response.body().contains("\"threads\":7"), response.body());
+        assertTrue(response.body().contains("\"sessions\":2"), response.body());
+        assertTrue(response.body().contains("\"sse\":{\"connections\":0,\"queuedFrames\":0,\"droppedFrames\":0}"),
+                response.body());
+        /* 只读端点：POST 必须是 405，而不是当成未知路径 */
+        assertEquals(405, post("/api/v1/metrics", null).statusCode());
     }
 
     @Test

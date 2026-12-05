@@ -116,6 +116,18 @@ public interface SessionRuntime {
     }
 
     /**
+     * 本会话"正在跑"的配置版本号。
+     *
+     * <p>保存配置会产生新版本，但已启动的会话不会自动换——界面要据此
+     * 说清"运行中是 v3，磁盘上已是 v5，需要重载才生效"。</p>
+     *
+     * @return 版本号；未知（演示会话 / 无配置来源）为 0
+     */
+    default long configRevision() {
+        return 0L;
+    }
+
+    /**
      * 单元数量。
      *
      * @return 数量，未知时为 0

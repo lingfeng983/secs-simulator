@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.List;
 
 import com.shimizukenta.secssim.api.http.ApiContext;
+import com.shimizukenta.secssim.api.http.ApiContextSessionOps.DeviceBatchResult;
 import com.shimizukenta.secssim.api.http.ConfigOutcome;
 import com.shimizukenta.secssim.api.http.ConfigResult;
 import com.shimizukenta.secssim.api.http.DeviceBatch;
@@ -20,6 +21,7 @@ import com.shimizukenta.secssim.store.ConfigRepository;
 
 import com.shimizukenta.secssim.store.PlanExecutionRepository;
 import com.shimizukenta.secssim.store.RuntimeStateRepository;
+import com.shimizukenta.secssim.store.UiPreferencesRepository;
 
 /**
  * 运行时上下文：{@code ApiContext} 的门面，也是停机时统一关闭后台资源的入口。
@@ -65,8 +67,12 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
     private final DeviceSessions devices;
     /** v2 设备域（运行时编辑/台账/链路）的委托。 */
     private final DeviceV2Delegates deviceV2;
+    /** 工作台批量动作（启停/重启/删除/同步配置）。 */
+    private final DeviceBatchActions batches;
     /** v2 主机命名空间的委托。 */
     private final HostV2Delegates hostV2;
+    /** 界面偏好（区域分组）仓储：与设备配置同库，换机器打开界面也一致。 */
+    private final UiPreferencesRepository uiPreferences;
 
     RuntimeContext(String mode, String version, java.util.function.Supplier<String> extraHealthJson, Runnable shutdown,
             SessionManager sessions, SessionLauncher launcher, ConfigStore configs,
@@ -76,12 +82,14 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
             com.shimizukenta.secssim.app.event.NoticeBus notices,
             com.shimizukenta.secssim.store.HostRepository hostRepository,
             RuntimeStateRepository linkState,
-            PlanExecutionRepository planExecutions, ConfigRepository configRepository) {
+            PlanExecutionRepository planExecutions, ConfigRepository configRepository,
+            UiPreferencesRepository uiPreferences) {
         this.mode = mode;
         this.version = version;
         this.extraHealthJson = extraHealthJson;
         this.shutdown = shutdown;
         this.sessions = sessions;
+        this.uiPreferences = uiPreferences;
 
         this.notices = notices;
         this.hosts = new HostSimRegistry(sessions, eventBus, hostRepository, linkState, notices);
@@ -98,6 +106,7 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
                 this.hosts, this.bursts, this.persister, this.devices);
         this.deviceV2 = new DeviceV2Delegates(this.api, this.devices, linkState, planExecutions,
                 this.persister, configRepository);
+        this.batches = new DeviceBatchActions(this.deviceV2, this.devices, this.api, configs);
         this.hostV2 = new HostV2Delegates(this.hosts, hostRepository, this.bursts, messages);
     }
 
@@ -356,6 +365,16 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
         return this.configs.revisionsJson(name, limit);
     }
 
+    @Override
+    public String configRevisionV2(String name, long revision) {
+        return this.configs.revisionJson(name, revision);
+    }
+
+    @Override
+    public ConfigResult revertConfigV2(String name, long revision, Long expectedModifiedMs) {
+        return this.api.revertConfigV2(name, revision, expectedModifiedMs);
+    }
+
     /* ---------- 3.0 M4：事件编排执行台账 ---------- */
 
     @Override
@@ -505,6 +524,12 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
                 .orElse(SessionOutcome.UNKNOWN_SESSION);
     }
 
+    @Override
+    public DeviceBatchResult batchDevicesV2(String action, java.util.List<String> devices,
+                                            String source, int portBase, int deviceIdBase) {
+        return this.batches.run(action, devices, source, portBase, deviceIdBase);
+    }
+
     /* ---------- 3.0 v2：主机独立命名空间（设计 §2.5） ---------- */
 
     @Override
@@ -642,6 +667,21 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
         return this.api.overviewJson();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>SSE 连接/队列/丢帧由 HTTP 层补——运行时只回它能算的：平台线程数、
+     * 会话数、运行态落库失败累计。线程数取全量堆栈的键数而不是
+     * {@code Thread.activeCount()}（后者只是估算，且只数当前线程组）；
+     * 虚拟线程不在其中，这里报的是平台线程。</p>
+     */
+    @Override
+    public String metricsFragment() {
+        return ",\"threads\":" + Thread.getAllStackTraces().size()
+                + ",\"sessions\":" + this.sessions.list().size()
+                + ",\"persistFailures\":" + RuntimePersister.persistFailures();
+    }
+
     @Override
     public String burst(String sessionId, String requestJson) {
         return this.bursts.burst(sessionId, requestJson);
@@ -668,6 +708,17 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
     @Override
     public String configsJson() {
         return this.api.configsJson();
+    }
+
+    @Override
+    public String regionsJson() {
+        return this.uiPreferences.regionsJson();
+    }
+
+    @Override
+    public boolean saveRegions(String json) {
+        this.uiPreferences.saveRegionsJson(json);
+        return true;
     }
 
     @Override

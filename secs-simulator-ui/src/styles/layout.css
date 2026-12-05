@@ -217,6 +217,16 @@ body.sidenav-resizing .app-body {
   white-space: nowrap;
 }
 
+/* 侧栏设备项上的"未保存改动"标记：与状态色区分开，用警示色小圆点 */
+.nav-dirty {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-right: 0.1rem;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
 .nav-empty {
   margin: 0;
   padding: 0.15rem 0.6rem;

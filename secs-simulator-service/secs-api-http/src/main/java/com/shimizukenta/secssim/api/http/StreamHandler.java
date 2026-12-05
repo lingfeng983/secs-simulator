@@ -6,8 +6,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -82,17 +84,50 @@ final class StreamHandler extends HttpSupport {
     /** 每个 SSE 订阅者的待发帧上限；满了丢最旧的一帧。 */
     private static final int SSE_QUEUE_FRAMES = 256;
 
+    /**
+     * 增量回放窗口：最多记住最近这么多帧。
+     *
+     * <p>必须小于 {@link #SSE_QUEUE_FRAMES}——回放是"先把积压帧压进订阅者队列，
+     * 再开始写"，窗口比队列大就意味着一开始就丢最旧的那些，重连拿到的仍然有洞。</p>
+     */
+    private static final int SSE_REPLAY_FRAMES = 200;
+
+    /** 回放窗口的字节上限：报文体可能很大（SML 原文），只按条数算会把内存撑爆。 */
+    private static final long SSE_REPLAY_BYTES = 1024L * 1024L;
+
     /** SSE 线程数上限：每个连接一根线程，超出直接 503，而不是无限堆积。 */
     private static final int SSE_THREADS_MAX = 64;
 
     /** 票据随机源。 */
     private static final SecureRandom TICKET_RANDOM = new SecureRandom();
 
+    /**
+     * 帧序号 + 回放缓冲的互斥锁。
+     *
+     * <p>签发 id、写缓冲、投递给现有订阅者必须是一个原子动作；新连接要做的
+     * "读缓冲补发、再登记进订阅者列表"也必须和它互斥。否则新连接会漏掉
+     * 登记前一瞬发出的帧，或者同一帧既补发又实时投递两遍。</p>
+     */
+    private final Object frameLock = new Object();
+
+    /** 最近一帧的序号（从 1 开始，0 表示还没有任何帧）。 */
+    private long frameSeq;
+
+    /** 最近帧的环形缓冲：给 {@code Last-Event-ID} 增量回放用。 */
+    private final Deque<BufferedFrame> replayBuffer = new ArrayDeque<>(SSE_REPLAY_FRAMES + 1);
+
+    /** 缓冲里当前占用的字符数（按帧文本长度估算）。 */
+    private long replayBytes;
+
     /** 一次性票据：ticket -> 票据。 */
     private final ConcurrentHashMap<String, Ticket> tickets = new ConcurrentHashMap<>();
 
     /** 活跃订阅者。 */
     private final CopyOnWriteArrayList<Subscriber> subscribers = new CopyOnWriteArrayList<>();
+
+    /** 订阅者队列满而丢帧的累计条数（运维指标用；队列里丢的总是最旧的一帧）。 */
+    private final java.util.concurrent.atomic.AtomicLong droppedFrames =
+            new java.util.concurrent.atomic.AtomicLong();
 
     /** SSE 专用线程池。 */
     private final ExecutorService sseExecutor;
@@ -245,17 +280,58 @@ final class StreamHandler extends HttpSupport {
     }
 
     /**
-     * 把一条报文事件推给所有 SSE 订阅者。
+     * 拼一帧带序号的 SSE。
+     *
+     * <p>{@code id:} 是 SSE 的原生字段：浏览器把它记在 {@code EventSource.lastEventId} 上，
+     * 重连时可以带回来。我们的前端每次重连都新建 {@code EventSource}（票据只能换新的），
+     * 拿不到浏览器自动补的 {@code Last-Event-ID} 头，所以它自己把上次见到的 id 放进查询参数，
+     * 服务端两种来源都认。</p>
+     *
+     * @param id    帧序号（从 1 开始）
+     * @param event 事件名
+     * @param data  数据
+     * @return 完整帧，以 id 行开头、空行结尾
+     */
+    static String sseFrame(long id, String event, String data) {
+        return "id: " + id + "\n" + sseFrame(event, data);
+    }
+
+    /**
+     * 发布一帧给所有订阅者，并留在回放窗口里。
+     *
+     * <p>没有人订阅时也要入缓冲——重连的正是在"没有订阅者"的这段时间里发生的，
+     * 不入缓冲就没有可回放的东西。代价是每帧多拼一次字符串，与持久化/上报相比可以忽略。</p>
+     *
+     * @param event 事件名
+     * @param data  数据
+     */
+    private void publish(String event, String data) {
+        String body = sseFrame(event, data);
+        synchronized (this.frameLock) {
+            long id = ++this.frameSeq;
+            String frame = "id: " + id + "\n" + body;
+
+            this.replayBuffer.addLast(new BufferedFrame(id, frame));
+            this.replayBytes += frame.length();
+            while (this.replayBuffer.size() > SSE_REPLAY_FRAMES || this.replayBytes > SSE_REPLAY_BYTES) {
+                BufferedFrame dropped = this.replayBuffer.removeFirst();
+                this.replayBytes -= dropped.frame().length();
+            }
+
+            for (Subscriber subscriber : this.subscribers) {
+                subscriber.enqueue(frame);
+            }
+        }
+    }
+
+    /**
+     * 把一条报文事件推给所有 SSE 订阅者，并留在回放窗口里。
      *
      * <p>订阅者队列满了就丢最旧的一帧：界面宁可缺几条，也不能把内存拖爆或阻塞会话。
      * </p>
      */
     void broadcast(MessageEvent event) {
-        if (this.subscribers.isEmpty()) {
-            return;
-        }
-
-        String frame = sseFrame("message",
+        publish("message",
                 "{\"seq\":" + event.seq() + ",\"sessionId\":\"" + json(event.sessionId()) + "\""
                 + ",\"hostId\":\"" + json(event.hostId()) + "\""
                 + ",\"perspective\":\"" + json(event.perspective()) + "\""
@@ -266,19 +342,11 @@ final class StreamHandler extends HttpSupport {
                 + ",\"body\":\"" + json(event.body()) + "\""
                 + ",\"at\":" + event.atMillis()
                 + "}");
-
-        for (Subscriber subscriber : this.subscribers) {
-            subscriber.enqueue(frame);
-        }
     }
 
 
     /** 把一条状态通知推给所有订阅者;队列满同样丢最旧。 */
     void broadcastNotice(com.shimizukenta.secssim.app.event.NoticeEvent event) {
-        if (this.subscribers.isEmpty()) {
-            return;
-        }
-
         /* payload 是 JSON 文本：只有合法对象才拆外层花括号与身份/at 合并；
            非对象（数组/字符串/数字等）整体放进 payload 字段，避免 substring 产出非法帧。 */
         String payload = event.payload() == null ? "" : event.payload().trim();
@@ -301,10 +369,7 @@ final class StreamHandler extends HttpSupport {
             merged = head + ",\"payload\":" + payload + "}";
         }
 
-        String frame = sseFrame(event.type(), merged);
-        for (Subscriber subscriber : this.subscribers) {
-            subscriber.enqueue(frame);
-        }
+        publish(event.type(), merged);
     }
 
     /**
@@ -369,6 +434,68 @@ final class StreamHandler extends HttpSupport {
     }
 
 
+    /**
+     * 读客户端带回来的"最后收到的一帧序号"。
+     *
+     * <p>两种来源：浏览器原生重连会带 {@code Last-Event-ID} 头；我们前端每次换票新建
+     * {@code EventSource}，不会自动带这个头，所以把序号放进查询参数 {@code lastEventId}。</p>
+     *
+     * @param ex 请求
+     * @return 原始字符串；没有则 null
+     */
+    private static String lastEventIdOf(HttpExchange ex) {
+        String header = ex.getRequestHeaders().getFirst("Last-Event-ID");
+        if (header != null && !header.isBlank()) {
+            return header.trim();
+        }
+        Map<String, String> query = parseQuery(ex.getRequestURI().getQuery());
+        String value = query.get("lastEventId");
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    /**
+     * 把 {@code since} 之后的帧补进订阅者队列。
+     *
+     * <p>调用方必须持有 {@link #frameLock}：补发与登记订阅者要在同一个临界区里，
+     * 否则登记前一瞬发出的帧会被漏掉。窗口覆盖不到时先发一帧 {@code gap}，
+     * 让界面知道该走历史接口全量补拉，而不是以为"中间本来就没有报文"。</p>
+     *
+     * @param subscriber 新订阅者
+     * @param lastEventId 客户端最后收到的帧序号（原样字符串）
+     */
+    private void replay(Subscriber subscriber, String lastEventId) {
+        Long since = parseFrameId(lastEventId);
+        if (since == null) {
+            /* 首次连接：没有断档可补 */
+            return;
+        }
+
+        long oldest = this.replayBuffer.isEmpty() ? this.frameSeq + 1L : this.replayBuffer.peekFirst().id();
+        if (since < oldest - 1L) {
+            subscriber.enqueue(sseFrame("gap", "{\"lostFrom\":" + (since + 1L)
+                    + ",\"lostTo\":" + (oldest - 1L) + "}"));
+        }
+        for (BufferedFrame buffered : this.replayBuffer) {
+            if (buffered.id() > since) {
+                subscriber.enqueue(buffered.frame());
+            }
+        }
+    }
+
+    /** 解析帧序号：非法值当作"没带"（不能因为客户端塞了脏参数就 500）。 */
+    private static Long parseFrameId(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        try {
+            long value = Long.parseLong(raw);
+            return value >= 0L ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+
     private void streamEvents(HttpExchange ex) {
         OutputStream out;
         try {
@@ -391,8 +518,12 @@ final class StreamHandler extends HttpSupport {
         }
 
         Instant deadline = Instant.now().plus(SSE_MAX_LIFETIME);
-        Subscriber subscriber = new Subscriber(ex);
-        this.subscribers.add(subscriber);
+        Subscriber subscriber = new Subscriber(ex, this.droppedFrames);
+        String lastEventId = lastEventIdOf(ex);
+        synchronized (this.frameLock) {
+            replay(subscriber, lastEventId);
+            this.subscribers.add(subscriber);
+        }
 
         try (out) {
             while (Instant.now().isBefore(deadline) && !subscriber.isClosed()) {
@@ -424,11 +555,14 @@ final class StreamHandler extends HttpSupport {
 
         private final BlockingQueue<String> queue = new LinkedBlockingQueue<>(SSE_QUEUE_FRAMES);
         private final HttpExchange exchange;
+        /** 共享的丢帧计数：订阅者被移除后它的贡献仍要留在指标里。 */
+        private final java.util.concurrent.atomic.AtomicLong droppedFrames;
         private volatile long lastProgressAt = System.currentTimeMillis();
         private volatile boolean closed;
 
-        Subscriber(HttpExchange exchange) {
+        Subscriber(HttpExchange exchange, java.util.concurrent.atomic.AtomicLong droppedFrames) {
             this.exchange = exchange;
+            this.droppedFrames = droppedFrames;
         }
 
         synchronized void enqueue(String frame) {
@@ -438,7 +572,13 @@ final class StreamHandler extends HttpSupport {
             if (!this.queue.offer(frame)) {
                 this.queue.poll();
                 this.queue.offer(frame);
+                this.droppedFrames.incrementAndGet();
             }
+        }
+
+        /** 待发帧数（运维指标用；只是快照，不保证立刻写出去）。 */
+        int queuedFrames() {
+            return this.queue.size();
         }
 
         String poll(long timeoutMs) throws InterruptedException {
@@ -496,6 +636,15 @@ final class StreamHandler extends HttpSupport {
     private record Ticket(long expiresAtMs, AccessControl.Principal principal) {
     }
 
+    /**
+     * 回放缓冲里的一帧。
+     *
+     * @param id    帧序号
+     * @param frame 完整帧文本（含 {@code id:} 行与结尾空行）
+     */
+    private record BufferedFrame(long id, String frame) {
+    }
+
     /** 启动看门狗：巡检写停滞的连接。 */
     void startWatchdog(long tickMs) {
         this.watchdog.scheduleWithFixedDelay(this::sweepStalledStreams, tickMs, tickMs, TimeUnit.MILLISECONDS);
@@ -504,6 +653,20 @@ final class StreamHandler extends HttpSupport {
     /** 当前活跃的 SSE 连接数（测试与诊断用）。 */
     int activeStreams() {
         return this.subscribers.size();
+    }
+
+    /** 所有订阅者待发帧的总数（运维指标用）。 */
+    int queuedFrames() {
+        int total = 0;
+        for (Subscriber subscriber : this.subscribers) {
+            total += subscriber.queuedFrames();
+        }
+        return total;
+    }
+
+    /** 因队列满被丢掉的帧累计数（运维指标用）。 */
+    long droppedFrames() {
+        return this.droppedFrames.get();
     }
 
     /** 关闭 SSE 相关资源。 */

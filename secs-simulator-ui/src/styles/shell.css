@@ -103,6 +103,16 @@
   opacity: 1;
 }
 
+/* 未保存改动的小圆点：放在标签名与关闭按钮之间，不挤动布局 */
+.app-tab-dirty {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 1px var(--chrome-badge);
+}
+
 /* ===== 通用设置 ===== */
 .settings-btn {
   gap: 0.35rem;

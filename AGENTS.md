@@ -76,10 +76,12 @@ npm --prefix secs-simulator-ui run test:e2e -- scripts/e2e/device.spec.ts
 
 ## 6. 数据与运行态
 
-- `config.db` 是设备/主机/模板/配置版本的**真相**；`runtime.db` 是可丢弃的运行态
+- `config.db` 是设备/主机/模板/配置版本与界面偏好（区域分组）的**真相**；`runtime.db` 是可丢弃的运行态
   （钉值、计划启用态、目录编辑、链路相位、执行台账、周期运行态），`--reset-runtime` 能重建。
-- 改库结构必须走 schema 版本 + `--allow-schema-reset`（备份后重建）的既有路径，
-  不要静默就地 ALTER；版本不一致时程序默认拒绝启动，这是有意为之。
+- 改库结构必须递增 schema 版本，并在 `Schema` 的 `CONFIG_MIGRATIONS` /
+  `RUNTIME_MIGRATIONS` 补一条对应 `Migration`（只写变化、语句幂等、整链单事务）；
+  不要静默就地 ALTER。`--allow-schema-reset` 只是「没有迁移路径或迁移失败」时的
+  兜底（备份后重建），旧程序打开新库仍直接拒绝启动。
 - 设备**不自动启动**（ADR-0019）：进程起来后界面里都是「停止」，点「启动」才监听 HSMS。
   `--config` 是"导入并立即启动"的显式动作，别把它改成默认行为。
 - 内置模板的播种数据在 `secs-runtime/src/main/resources/seed/*.json`，只补缺失项；

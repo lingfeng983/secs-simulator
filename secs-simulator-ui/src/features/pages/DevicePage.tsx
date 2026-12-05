@@ -4,11 +4,12 @@ import type { BackendController } from '../../state/useBackend';
 import { deviceStatus, DEVICE_STATUS_LABEL } from '../../shared/lib/deviceStatus';
 import { diffLines, foldUnchanged } from '../../shared/lib/textDiff';
 import { isJsonObject, numberField, parseConfigDocument, type JsonObject } from '../editors/templateConfig';
-import { useDraftSnapshot } from '../../state/configDraftStore';
+import { useDraftSnapshot, getDraftSnapshot, loadDraft } from '../../state/configDraftStore';
 import { useVisibilityInterval } from '../../state/useVisibilityInterval';
 import { EventsPanel } from '../panels/EventsPanel';
 import { CycleRuntimePanel } from '../panels/CycleRuntimePanel';
 import { AlarmsPanel } from '../panels/AlarmsPanel';
+import { RuntimeEditPanel } from '../panels/RuntimeEditPanel';
 import { ConfigPanel } from '../panels/ConfigPanel';
 import { ConnectionPanel } from '../panels/ConnectionPanel';
 import { StructurePanel } from '../panels/StructurePanel';
@@ -21,6 +22,7 @@ import { PlanConfigPanel } from '../panels/PlanConfigPanel';
 import { CyclePanel } from '../panels/CyclePanel';
 import { EndpointTag, SubTabs, ZoneSwitch, subTabId } from '../../shared/ui/zone';
 import { Panel } from '../../shared/ui/Panel';
+import { ConfirmModal } from '../../shared/ui/ConfirmModal';
 import { useDeviceEndpoint } from '../../state/deviceEndpoint';
 import { useDirtyPages } from '../../state/configDraftStore';
 import {
@@ -191,6 +193,15 @@ export function DevicePage({
      面板自己用 aria-labelledby 指回当前子页签（ARIA 的 tabs 模式）。 */
   const panelId = `device-panel-${sessionId.replace(/[^A-Za-z0-9_-]/g, '_')}`;
 
+  /* 运行中的配置版本 vs 磁盘上的最新版本。
+     保存只产生新版本，会话不会自己跟着换：这一格就是"改了但还没生效"的证据。
+     未启动的设备没有会话版本，不显示。 */
+  const runningRevision = session?.configRevision ?? 0;
+  const latestRevision = configName === ''
+    ? 0
+    : (backend.configList.find((entry) => entry.name === configName)?.revision ?? 0);
+  const revisionStale = runningRevision > 0 && latestRevision > runningRevision;
+
   return (
     <div className="panel-stack device-page" role="region" aria-label={`设备 ${deviceLabel}`} data-device={deviceLabel}>
       {/* 标题行已删：设备名在页签与侧栏里都有，状态在设备清单里看。
@@ -203,6 +214,18 @@ export function DevicePage({
           configNote="▣ 修改的是设备定义;保存后需重启设备才会进入运行。"
           runtimeNote="◉ 这里的操作只对本次运行有效;重启后按配置恢复。"
         />
+        {runningRevision > 0 && (
+          <span
+            className={revisionStale ? 'revision-tag stale' : 'revision-tag'}
+            title={revisionStale
+              ? `正在运行的是配置 v${runningRevision}，磁盘上已经是 v${latestRevision}。重新载入这台设备后新配置才会生效。`
+              : `正在运行的配置版本：v${runningRevision}`}
+          >
+            {revisionStale
+              ? `配置 v${runningRevision} → v${latestRevision} 未生效`
+              : `配置 v${runningRevision}`}
+          </span>
+        )}
         {endpoint !== null && (
           <EndpointTag
             label="监听"
@@ -334,6 +357,9 @@ export function DevicePage({
         )}
         {zone === 'runtime' && !isConfigOnly && page === 'alarms' && (
           <AlarmsPanel key={sessionId} {...baseProps} />
+        )}
+        {zone === 'runtime' && !isConfigOnly && page === 'edits' && (
+          <RuntimeEditPanel key={sessionId} {...baseProps} sessionId={deviceSessionId} />
         )}
       </div>
     </div>
@@ -538,11 +564,11 @@ interface ConfigRevision {
 }
 
 /**
- * 配置区·版本历史：元数据新→旧，点版本展开变更摘要，可对比当前草稿。
+ * 配置区·版本历史：元数据新→旧，点版本展开，可查看该版原文、与当前草稿对比、回滚。
  *
- * <p>后端只返回 revision / sha256 / 时间 / 操作者 / 备注，<b>不返回历史原文、
- * 也没有回滚端点</b>。所以这里不假装有逐版本 diff 或一键回滚：相邻版本用校验值
- * 判断是否逐字节一致，真正能逐行比对的是「草稿 vs 当前已保存版本」。</p>
+ * <p>回滚的语义是「把那一版的正文当作一次新保存」：产生新版本、保留全部历史，
+ * 所以回滚本身也能被再回滚。历史版本仍要过编译校验，不符合当前 schema 时
+ * 后端回 422，不会把一份坏配置写进去。</p>
  */
 function DeviceRevisionsPanel({
   sessionId,
@@ -556,13 +582,31 @@ function DeviceRevisionsPanel({
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState<number | null>(null);
   const [showDraftDiff, setShowDraftDiff] = useState(false);
+  /** 正在查看原文的版本；null 表示没打开。 */
+  const [bodyView, setBodyView] = useState<{ revision: number; body: string } | null>(null);
+  /** 待确认回滚的版本号。 */
+  const [pendingRevert, setPendingRevert] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
   const draft = useDraftSnapshot(name);
 
-  useEffect(() => {
+  const refreshRevisions = async () => {
     if (name === '' || backend.client === null) {
       return;
     }
+    try {
+      setRevisions(await backend.client.configRevisions(name, 50));
+      setError('');
+    } catch (e) {
+      setError((e as Error).message);
+      setRevisions([]);
+    }
+  };
+
+  useEffect(() => {
     let cancelled = false;
+    if (name === '' || backend.client === null) {
+      return;
+    }
     backend.client.configRevisions(name, 50)
       .then((body) => {
         if (!cancelled) {
@@ -580,6 +624,51 @@ function DeviceRevisionsPanel({
       cancelled = true;
     };
   }, [name, backend.client, notifier]);
+
+  const viewRevision = (revision: number) => {
+    if (bodyView?.revision === revision) {
+      setBodyView(null);
+      return;
+    }
+    if (backend.client === null) {
+      return;
+    }
+    setBusy(true);
+    void backend.client.configRevision(name, revision)
+      .then((snapshot) => setBodyView({ revision: snapshot.revision, body: snapshot.body }))
+      .catch((e: Error) => notifier.error('读取版本原文失败', e.message))
+      .finally(() => setBusy(false));
+  };
+
+  const revertTo = (revision: number) => {
+    if (backend.client === null) {
+      return;
+    }
+    setBusy(true);
+    /* 带上编辑器当前的磁盘基准：期间别人保存过就让后端回 409，不静默覆盖 */
+    const baseline = getDraftSnapshot(name).modifiedMs;
+    void backend.client.revertConfig(name, revision, baseline)
+      .then(async (result) => {
+        if (result.status !== 200) {
+          const detail = result.problems.length > 0 ? result.problems.join('；') : `HTTP ${result.status}`;
+          notifier.error('回滚失败', detail);
+          return;
+        }
+        notifier.success(`已回滚到 v${revision}`, '产生了一个新版本；历史版本仍然保留。');
+        /* 磁盘内容变了：草稿要以新内容重新载入，否则页面还停在回滚前的文本 */
+        try {
+          await loadDraft(name, () => backend.readConfig(name), { force: true });
+        } catch {
+          /* 读不回来也不影响回滚结果，下次进配置页会重读 */
+        }
+        await refreshRevisions();
+      })
+      .catch((e: Error) => notifier.error('回滚失败', e.message))
+      .finally(() => {
+        setBusy(false);
+        setPendingRevert(null);
+      });
+  };
 
   /* 草稿 vs 磁盘基线：唯一拿得到双方原文的逐行 diff（草稿编译不过时为空）。 */
   const draftDiff = useMemo(() => {
@@ -675,12 +764,32 @@ function DeviceRevisionsPanel({
                               ? '最早版本，没有更早记录可比。'
                               : older.sha256 === revision.sha256
                                 ? `与 v${older.revision} 校验值相同：内容逐字节一致（可能只改了备注）。`
-                                : `与 v${older.revision} 校验值不同：内容有变化。后端只返回版本元数据，不返回历史原文，因此无法逐行 diff。`}
+                                : `与 v${older.revision} 校验值不同：内容有变化。`}
                           </p>
-                          <p>
-                            <b>回滚限制：</b>后端没有提供版本回滚或历史原文端点。要恢复旧内容，
-                            需从部署侧导出该版本原文，在「全量配置」页粘贴后保存。
-                          </p>
+                          <div className="preview-controls">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => viewRevision(revision.revision)}
+                              title="读取这一版的完整配置原文"
+                            >
+                              {bodyView?.revision === revision.revision ? '收起原文' : '查看原文'}
+                            </button>
+                            <button
+                              type="button"
+                              className="danger"
+                              disabled={busy}
+                              onClick={() => setPendingRevert(revision.revision)}
+                              title="把这一版的正文当作一次新的保存：产生新版本，历史全部保留"
+                            >
+                              回滚到此版本
+                            </button>
+                          </div>
+                          {bodyView?.revision === revision.revision && (
+                            <pre className="mono" style={{ maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+                              {bodyView.body}
+                            </pre>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -691,7 +800,25 @@ function DeviceRevisionsPanel({
           </tbody>
         </table>
       )}
-      <p className="hint">版本按时间从新到旧排列；点版本号看这次改了什么，用「对比当前草稿」看逐行差异。</p>
+      <p className="hint">版本按时间从新到旧排列；点版本号看这次改了什么，可查看原文或回滚到这一版。</p>
+
+      {/* 回滚会改写磁盘上的当前配置：必须让用户明确点头，并说清"历史不会被删" */}
+      <ConfirmModal
+        open={pendingRevert !== null}
+        title={pendingRevert === null ? '' : `回滚到 v${pendingRevert}？`}
+        danger
+        confirmLabel="回滚"
+        message={pendingRevert === null
+          ? ''
+          : `当前配置会被 v${pendingRevert} 的正文替换，并产生一个新版本；所有历史版本都会保留，回滚本身也可以再回滚。`
+            + '正在运行的设备不会自动切换，需要重载这台设备后新配置才会生效。'}
+        onClose={() => setPendingRevert(null)}
+        onConfirm={() => {
+          if (pendingRevert !== null) {
+            revertTo(pendingRevert);
+          }
+        }}
+      />
     </section>
   );
 }

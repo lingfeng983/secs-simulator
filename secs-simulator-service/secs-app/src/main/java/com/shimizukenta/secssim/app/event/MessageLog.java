@@ -47,6 +47,13 @@ public final class MessageLog implements AutoCloseable {
 
     private static final Log.Facade LOG = Log.of(MessageLog.class);
 
+    /** 测试用：让轮转必然失败，观察"失败后不逐行重试"的行为。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean ROTATE_FAILS =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** 轮转尝试次数（测试用）。 */
+    private static final AtomicLong ROTATE_ATTEMPTS = new AtomicLong();
+
     /** 内存里保留的最近条数，也是 HTTP 历史接口的默认上限。 */
     public static final int DEFAULT_RECENT = 5_000;
 
@@ -161,6 +168,43 @@ public final class MessageLog implements AutoCloseable {
         this.writerThread = new Thread(this::writeLoop, "message-log-writer");
         this.writerThread.setDaemon(true);
         this.writerThread.start();
+    }
+
+    /**
+     * 测试钩子：让轮转失败。
+     *
+     * @param value {@code true} 表示强制失败
+     */
+    static void failRotateForTest(boolean value) {
+        ROTATE_FAILS.set(value);
+    }
+
+    /** 轮转尝试次数（测试用）。 */
+    static long rotateAttempts() {
+        return ROTATE_ATTEMPTS.get();
+    }
+
+    /**
+     * 测试用：等写线程把队列消费完。
+     *
+     * @param timeoutMs 最长等待毫秒
+     * @return 队列是否已空
+     */
+    boolean awaitDrainedForTest(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while ( System.currentTimeMillis() < deadline ) {
+            if ( this.queue.isEmpty() ) {
+                return true;
+            }
+            try {
+                Thread.sleep(10L);
+            }
+            catch ( InterruptedException e ) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return this.queue.isEmpty();
     }
 
     /**
@@ -626,11 +670,23 @@ public final class MessageLog implements AutoCloseable {
      */
     private static final class RotatingWriter {
 
+        /** 轮转失败后，文件再涨这么多字节才重试一次（同 P0-4 的教训）。 */
+        private static final long ROTATE_RETRY_GROWTH = 1024L * 1024L;
+
         private final Path file;
         private final long maxBytes;
         private final int keepRotated;
         private BufferedWriter out;
         private long bytes;
+        /**
+         * 下一次允许尝试轮转的字节数。
+         *
+         * <p>轮转失败时原文件还在、大小照旧，"超过上限"每写一行都成立；
+         * 不设闸门就会每行做一次「关句柄 + 2×N 次 move + 重开句柄」——
+         * 正是 P0-4 里把事件线程一起拖死的形态。失败后先继续追加，
+         * 等文件再涨一段才值得重试。</p>
+         */
+        private long rotateRetryAt;
 
         RotatingWriter(Path file, long maxBytes, int keepRotated) throws IOException {
             this.file = file;
@@ -649,7 +705,7 @@ public final class MessageLog implements AutoCloseable {
             /* 先判断再写：轮转发生在两条日志之间，当前文件永远保有最新的一行。
                反过来（写完再轮转）会让正常停机时最后一批日志全落进 .1、
                当前文件变空，重启后"最近历史"反而读不到。 */
-            if ( this.bytes >= this.maxBytes ) {
+            if ( this.bytes >= this.maxBytes && this.bytes >= this.rotateRetryAt ) {
                 rotate();
             }
             try {
@@ -674,6 +730,7 @@ public final class MessageLog implements AutoCloseable {
 
         /** 关闭当前文件并轮转；最旧的 .N 被覆盖。 */
         private void rotate() {
+            ROTATE_ATTEMPTS.incrementAndGet();
             try {
                 this.out.close();
             }
@@ -681,6 +738,9 @@ public final class MessageLog implements AutoCloseable {
             }
 
             try {
+                if ( ROTATE_FAILS.get() ) {
+                    throw new IOException("rotate disabled for test");
+                }
                 for (int i = this.keepRotated - 1; i >= 1; --i) {
                     Path from = this.file.resolveSibling(this.file.getFileName() + "." + i);
                     Path to = this.file.resolveSibling(this.file.getFileName() + "." + (i + 1));
@@ -692,14 +752,17 @@ public final class MessageLog implements AutoCloseable {
                         StandardCopyOption.REPLACE_EXISTING);
                 this.out = open(this.file);
                 this.bytes = 0L;
+                this.rotateRetryAt = 0L;
             }
             catch ( IOException e ) {
-                LOG.warn("报文日志轮转失败（重新打开当前文件继续写）: {}", this.file, e);
+                LOG.warn("报文日志轮转失败（继续追加，文件再涨一段后重试）: {}", this.file, e);
                 try {
                     /* 失败路径必须把 writer 重新打开：rotate() 已经关掉了它，
                        不重开的话后续每次 write 都抛异常，报文日志会静默停写。 */
                     this.out = open(this.file);
                     this.bytes = Files.exists(this.file) ? Files.size(this.file) : 0L;
+                    /* 失败后先继续追加：等文件再涨一段才值得重试整个轮转 */
+                    this.rotateRetryAt = this.bytes + ROTATE_RETRY_GROWTH;
                 }
                 catch ( IOException reopen ) {
                     LOG.error("报文日志重新打开失败（后续写入将失败）: {}", this.file, reopen);

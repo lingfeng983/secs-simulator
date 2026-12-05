@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 import com.shimizukenta.secssim.app.config.ConfigException;
 import com.shimizukenta.secssim.app.config.SessionConfig;
@@ -62,15 +63,39 @@ public final class SessionLauncher {
     java.util.function.Consumer<com.shimizukenta.secssim.app.session.SessionRuntime> registerFailureHook;
 
     /**
-     * 创建/重载/关闭的串行锁。
+     * 创建/重载/关闭的生命周期锁，按会话 id 分 64 段。
      *
-     * <p>{@code find → 端口检查 → open → register} 必须是原子的：
-     * 两个并发创建会同时通过端口检查，在 Windows 上真的能重复绑定，
-     * 然后后注册的那个把先注册的挤掉。锁是全局的，创建是低频操作，
-     * 换来的是不会有半初始化的会话漏在注册表外。</p>
+     * <p>{@code find → 端口占位 → open → register} 必须是原子的：两个并发创建
+     * 会同时通过端口检查，在 Windows 上真的能重复绑定，然后后注册的那个把
+     * 先注册的挤掉。原先用一把全局锁，代价是"改 A 设备"要等"启 B 设备"
+     * 编译完模板、起完线程——创建虽低频，重载与分段生效却会被一起串住。
+     * 按 id 取模分段后，同一会话的创建/重载/关闭/分段生效仍然互斥（同 id
+     * 必同段），不同会话可并行；真正的端口互斥由 {@link #reservedPorts}
+     * 的原子占位保证，不依赖分段是否撞在一起。</p>
      */
-    private final java.util.concurrent.locks.ReentrantLock lifecycleLock =
-            new java.util.concurrent.locks.ReentrantLock();
+    private final ReentrantLock[] lifecycleLocks = stripedLocks();
+
+    private static ReentrantLock[] stripedLocks() {
+        ReentrantLock[] locks = new ReentrantLock[64];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new ReentrantLock();
+        }
+        return locks;
+    }
+
+    private ReentrantLock lifecycleLockOf(String id) {
+        return this.lifecycleLocks[(id.hashCode() & 0x7fffffff) % this.lifecycleLocks.length];
+    }
+
+    /**
+     * 进程内端口占位表：port → 占着它的会话 id。
+     *
+     * <p>"先判空、再 open"两步之间没有任何东西挡着另一个会话去绑同一个端口。
+     * 这里用 {@code putIfAbsent} 把"决定用这个端口"变成一个原子动作，在 open
+     * 之前就占住；创建失败、关闭、重载换端口后释放。同端口重载时占位者仍是
+     * 自己，占位不断——旧 socket 关闭到新 socket 打开之间不会出现缝。</p>
+     */
+    private final ConcurrentMap<Integer, String> reservedPorts = new ConcurrentHashMap<>();
 
     /**
      * 配置来源文件 + 部署期覆盖 + 结构指纹；重载时三者都要原样带上。
@@ -79,10 +104,11 @@ public final class SessionLauncher {
      * @param overrides   部署期覆盖
      * @param fingerprint session+equipment 的规范 JSON 指纹；null 表示算不了（老来源或解析失败）
      */
-    private record SessionSource(String configName, SessionOverrides overrides, String fingerprint, Prepared lastGood) {
+    private record SessionSource(String configName, SessionOverrides overrides, String fingerprint, Prepared lastGood,
+                                 long revision) {
 
-        SessionSource withLastGood(Prepared prepared, String fp) {
-            return new SessionSource(this.configName, this.overrides, fp, prepared);
+        SessionSource withLastGood(Prepared prepared, String fp, long revision) {
+            return new SessionSource(this.configName, this.overrides, fp, prepared, revision);
         }
     }
 
@@ -146,16 +172,35 @@ public final class SessionLauncher {
      * @return 会话存在并已关闭返回 {@code true}
      */
     public boolean close(String id) {
-        this.lifecycleLock.lock();
+        ReentrantLock lock = lifecycleLockOf(id);
+        lock.lock();
         try {
-            if (this.sessions.remove(id)) {
-                this.sources.remove(id);
-                return true;
+            SessionRuntime removed = this.sessions.find(id).orElse(null);
+            if (!this.sessions.remove(id)) {
+                return false;
             }
-            return false;
+            this.sources.remove(id);
+            /* 会话没了，端口占位也要还回去，否则这个端口在本进程里再也用不了 */
+            releasePort(id, removed);
+            return true;
         } finally {
-            this.lifecycleLock.unlock();
+            lock.unlock();
         }
+    }
+
+    /**
+     * 摘出并关闭一个会话，但<b>不释放端口占位</b>——重载期间要沿用，见 {@link #reload(String)}。
+     *
+     * @param id 会话标识
+     * @return 被移除的会话；本来就不存在时返回 {@code null}
+     */
+    private SessionRuntime removeSession(String id) {
+        SessionRuntime removed = this.sessions.find(id).orElse(null);
+        if (!this.sessions.remove(id)) {
+            return null;
+        }
+        this.sources.remove(id);
+        return removed;
     }
 
     /**
@@ -171,7 +216,8 @@ public final class SessionLauncher {
      * @throws IOException     端口绑定失败
      */
     public boolean reload(String id) throws ConfigException, IOException {
-        this.lifecycleLock.lock();
+        ReentrantLock lock = lifecycleLockOf(id);
+        lock.lock();
         try {
             SessionSource source = this.sources.get(id);
             if (source == null) {
@@ -184,6 +230,7 @@ public final class SessionLauncher {
             String body = this.configStore.read(source.configName());
             Prepared prepared = prepare(source.configName(), body, source.overrides(), id);
             String fingerprint = structureFingerprint(body);
+            long revision = configRevisionOf(source.configName());
             SessionRuntime current = this.sessions.find(id).orElse(null);
 
             /* 热生效路径：连接标识（session 段）没变——设备模型、编排、模板、
@@ -198,29 +245,36 @@ public final class SessionLauncher {
                         prepared.model, prepared.values,
                         prepared.contextTable, prepared.ecidValues,
                         prepared.cycle, prepared.lifecycleClock);
-                this.sources.put(id, source.withLastGood(prepared, fingerprint));
+                this.sources.put(id, source.withLastGood(prepared, fingerprint, revision));
                 Log.info("会话 " + id + " 已热生效（设备模型/编排/模板原地替换，主机连接未断）");
                 return true;
             }
 
-            /* 重建前先确认端口没被别的会话占着：失败时旧会话还在跑，
-               而不是"先把它关了再发现新端口绑不上"。 */
-            requirePortFree(id, prepared.spec());
+            /* 先占住目标端口再动旧的：占位是原子的，别的会话不会在中间抢走；
+               旧端口占位在注册成功后才释放——中途失败还要靠它把旧会话拉回来。 */
+            reservePort(id, prepared.spec());
 
             /* 同端口/同目标的重建不能"先开新再关旧"：旧监听 socket 还占着这个端口，
                Linux 上 bind 必失败（还叠加首次绑定失败静默的旧问题），Windows 上会出现两个监听器。
                先关旧再开新；开不起来时用上一次成功的快照把旧会话拉回来。 */
             if (current != null && sameEndpoint(current, prepared.spec())) {
-                return rebuildInPlace(id, source, prepared, fingerprint);
+                return rebuildInPlace(id, source, prepared, fingerprint, revision);
             }
 
             /* 目标变了（端口/绑定地址）：先 open 新会话再动旧的——新会话绑的是另一个端口，
                失败时旧会话原样跑着。 */
-            HsmsSessionRuntime opened = prepared.open(this.bus, this.noticeBus, source.configName());
+            HsmsSessionRuntime opened;
             try {
-                this.close(id);
+                opened = prepared.open(this.bus, this.noticeBus, source.configName());
+            } catch (IOException | RuntimeException openFailure) {
+                /* 新端口没起来：旧会话与旧端口占位都原样保留 */
+                releasePort(id, prepared.spec().port());
+                throw openFailure;
+            }
+            SessionRuntime previous = removeSession(id);
+            try {
                 /* 来源先于注册写入：注册观察者要靠它把会话 id 换算成设备 id */
-                this.sources.put(id, source.withLastGood(prepared, fingerprint));
+                this.sources.put(id, source.withLastGood(prepared, fingerprint, revision));
                 if (this.registerFailureHook != null) {
                     this.registerFailureHook.accept(opened);
                 }
@@ -228,17 +282,20 @@ public final class SessionLauncher {
             } catch (RuntimeException e) {
                 this.sources.remove(id);
                 opened.close();
-                /* 旧会话在上面 close(id) 时已经关了：注册失败不能只关新会话就走，
+                releasePort(id, prepared.spec().port());
+                /* 旧会话在上面 removeSession 时已经关了：注册失败不能只关新会话就走，
                    否则设备凭空消失（评审 2026-11-24 R1）。用上一次成功的快照拉回，
                    与 rebuildInPlace 的补偿路径一致。 */
                 restore(id, source, source.lastGood(), e);
                 Log.error("重载会话 " + id + " 失败（新会话已关闭，尝试恢复旧会话）: " + source.configName(), e);
                 throw e;
             }
+            /* 新会话已经接住，旧端口占位可以退休了 */
+            releasePort(id, previous);
             Log.info("会话 " + id + " 已重建（连接标识变化，主机需重连）");
             return true;
         } finally {
-            this.lifecycleLock.unlock();
+            lock.unlock();
         }
     }
 
@@ -258,7 +315,8 @@ public final class SessionLauncher {
      */
     public com.shimizukenta.secssim.runtime.session.SectionApplyOutcome applySections(
             String id, java.util.Collection<ConfigSection> changed) throws ConfigException, IOException {
-        this.lifecycleLock.lock();
+        ReentrantLock lock = lifecycleLockOf(id);
+        lock.lock();
         try {
             SessionSource source = this.sources.get(id);
             if (source == null) {
@@ -269,6 +327,7 @@ public final class SessionLauncher {
             String body = this.configStore.read(source.configName());
             Prepared prepared = prepare(source.configName(), body, source.overrides(), id);
             String fingerprint = structureFingerprint(body);
+            long revision = configRevisionOf(source.configName());
             SessionRuntime current = this.sessions.find(id).orElse(null);
             if (!(current instanceof HsmsSessionRuntime running)) {
                 return null;
@@ -279,11 +338,11 @@ public final class SessionLauncher {
                     prepared.contextTable, prepared.ecidValues,
                     prepared.cycle, prepared.lifecycleClock,
                     java.util.Set.copyOf(changed));
-            this.sources.put(id, source.withLastGood(prepared, fingerprint));
+            this.sources.put(id, source.withLastGood(prepared, fingerprint, revision));
             Log.info("会话 " + id + " 已分段生效：" + changed);
             return outcome;
         } finally {
-            this.lifecycleLock.unlock();
+            lock.unlock();
         }
     }
 
@@ -297,14 +356,14 @@ public final class SessionLauncher {
      * @return 恒为 {@code true}（失败会抛异常）
      * @throws IOException 新会话起不来（旧会话已尝试恢复）
      */
-    private boolean rebuildInPlace(String id, SessionSource source, Prepared prepared, String fingerprint)
+    private boolean rebuildInPlace(String id, SessionSource source, Prepared prepared, String fingerprint, long revision)
             throws IOException {
         final Prepared previous = source.lastGood();
-        this.close(id);
+        removeSession(id);
 
         try {
             HsmsSessionRuntime opened = prepared.open(this.bus, this.noticeBus, source.configName());
-            this.sources.put(id, source.withLastGood(prepared, fingerprint));
+            this.sources.put(id, source.withLastGood(prepared, fingerprint, revision));
             this.sessions.register(opened);
             Log.info("会话 " + id + " 已重建（同端口：先关旧再开新）");
             return true;
@@ -340,6 +399,10 @@ public final class SessionLauncher {
                 } catch (RuntimeException closeError) {
                     rollback.addSuppressed(closeError);
                 }
+            }
+            /* 会话已经彻底没了：端口占位也要还回去，否则这个端口在本进程里再也用不了 */
+            if (previous != null) {
+                releasePort(id, previous.spec().port());
             }
         }
     }
@@ -405,30 +468,40 @@ public final class SessionLauncher {
             throws ConfigException, IOException {
         String sessionId = Ids.nextSession();
         Prepared prepared = prepare(configName, body, overrides, sessionId);
-        this.lifecycleLock.lock();
+        ReentrantLock lock = lifecycleLockOf(sessionId);
+        lock.lock();
         try {
             /* 先把"会话 id 已存在"判掉：否则同一端口的既有会话会让端口检查先命中，
                把"标识冲突"报成"端口被占"，用户会去改一个没问题的端口。 */
             if (this.sessions.find(prepared.spec().id()).isPresent()) {
                 throw new IllegalArgumentException("session already registered: " + prepared.spec().id());
             }
-            requirePortFree(prepared.spec().id(), prepared.spec());
-            HsmsSessionRuntime runtime = prepared.open(this.bus, this.noticeBus, configName);
-            /* 来源必须在注册<b>之前</b>记下：注册观察者（Bootstrap 的编排执行器 /
-               device_link 落库）要靠它把会话 id 换算成设备 id。 */
-            this.sources.put(runtime.id(), new SessionSource(configName, overrides,
-                    structureFingerprint(body), prepared));
+            /* 端口占位先于 open：并发创建里只有一个能拿到这个端口 */
+            reservePort(sessionId, prepared.spec());
+            boolean registered = false;
             try {
-                this.sessions.register(runtime);
-            } catch (RuntimeException e) {
-                /* 已经 open 的会话在注册失败时必须 close：否则端口与线程都泄漏 */
-                this.sources.remove(runtime.id());
-                runtime.close();
-                throw e;
+                HsmsSessionRuntime runtime = prepared.open(this.bus, this.noticeBus, configName);
+                /* 来源必须在注册<b>之前</b>记下：注册观察者（Bootstrap 的编排执行器 /
+                   device_link 落库）要靠它把会话 id 换算成设备 id。 */
+                this.sources.put(runtime.id(), new SessionSource(configName, overrides,
+                        structureFingerprint(body), prepared, configRevisionOf(configName)));
+                try {
+                    this.sessions.register(runtime);
+                } catch (RuntimeException e) {
+                    /* 已经 open 的会话在注册失败时必须 close：否则端口与线程都泄漏 */
+                    this.sources.remove(runtime.id());
+                    runtime.close();
+                    throw e;
+                }
+                registered = true;
+                return runtime;
+            } finally {
+                if (!registered) {
+                    releasePort(sessionId, prepared.spec().port());
+                }
             }
-            return runtime;
         } finally {
-            this.lifecycleLock.unlock();
+            lock.unlock();
         }
     }
 
@@ -515,7 +588,52 @@ public final class SessionLauncher {
     }
 
     /**
-     * 被动会话的端口不能和已有会话重复。
+     * 原子占住一个被动会话要监听的端口。
+     *
+     * <p>先 {@code putIfAbsent} 再查注册表：占位挡住并发创建（两边都"判空通过"），
+     * 注册表检查兜住不经本启动器注册的会话。两处都通过才允许 open。</p>
+     *
+     * @param id   即将占用端口的会话 id
+     * @param spec 目标规格
+     * @throws IOException 端口已被其它会话占用
+     */
+    private void reservePort(String id, SessionSpec spec) throws IOException {
+        if (!spec.passive()) {
+            return;
+        }
+        String owner = this.reservedPorts.putIfAbsent(spec.port(), id);
+        if (owner != null && !owner.equals(id)) {
+            throw new IOException("端口 " + spec.port() + " 已被会话 " + owner + " 占用");
+        }
+        try {
+            requirePortFree(id, spec);
+        } catch (IOException e) {
+            /* 刚占的位要还回去；本来就是自己的（重载同端口）则保持不动 */
+            if (!id.equals(owner)) {
+                this.reservedPorts.remove(spec.port(), id);
+            }
+            throw e;
+        }
+    }
+
+    /** 释放某个会话在指定端口上的占位；不是占位者时什么也不做。 */
+    private void releasePort(String id, int port) {
+        this.reservedPorts.remove(port, id);
+    }
+
+    /** 释放会话当前监听端口的占位（会话为 null 时什么也不做）。 */
+    private void releasePort(String id, SessionRuntime runtime) {
+        if (runtime == null) {
+            return;
+        }
+        com.shimizukenta.secssim.app.session.HsmsConnectionTarget target = runtime.hostTarget();
+        if (target != null) {
+            releasePort(id, target.port());
+        }
+    }
+
+    /**
+     * 被动会话的端口不能和已有会话重复（注册表这一半；原子占位见 {@link #reservePort}）。
      *
      * <p>HSMS 的监听 socket 在 Windows 上可以重复绑定（SO_REUSEADDR），
      * 后建的会话会"看起来启动成功"，但主机连到哪个会话是不确定的。
@@ -670,6 +788,30 @@ public final class SessionLauncher {
     /** 取某会话的配置名（诊断用；演示会话为空）。 */
     public Optional<String> sourceOf(String id) {
         return Optional.ofNullable(this.sources.get(id)).map(SessionSource::configName);
+    }
+
+    /**
+     * 某会话"正在跑"的配置版本号。
+     *
+     * <p>保存一份配置产生新版本，但会话不会自动跟着换——中间这段时间
+     * 界面必须能说出"跑的是 v3，磁盘上已经是 v5"，否则用户只能靠猜。
+     * 0 表示未知（演示会话 / 没有配置来源）。</p>
+     *
+     * @param id 会话标识
+     * @return 版本号
+     */
+    public long revisionOf(String id) {
+        SessionSource source = this.sources.get(id);
+        return source == null ? 0L : source.revision();
+    }
+
+    /** 读配置当前版本号；没有配置库或配置不存在时返回 0。 */
+    private long configRevisionOf(String configName) {
+        if (this.configStore == null) {
+            return 0L;
+        }
+        Long revision = this.configStore.revision(configName);
+        return revision == null ? 0L : revision;
     }
 
     /**

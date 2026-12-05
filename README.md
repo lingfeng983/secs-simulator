@@ -153,7 +153,7 @@ secs-sim --mode=probe --hsms-port 5000
 | `--audit-recent <n>` | 审计历史内存保留条数，默认 1000 |
 | `--export-config <dir>` | 把库里的全部设备导出为 `<dir>/<设备名>.json` 后退出（备份通道） |
 | `--reset-runtime` | 启动前删除 `runtime.db`（运行态可随时丢弃重建） |
-| `--allow-schema-reset` | 库结构版本与程序不一致时，备份后自动重建；默认拒绝启动 |
+| `--allow-schema-reset` | 无法增量迁移时备份后重建库结构；默认拒绝启动 |
 | `--help` | 打印帮助 |
 
 启动后向 stdout 打印一行握手，供桌面壳与脚本读取：
@@ -185,8 +185,10 @@ Host 白名单与写请求 Origin 校验也已随 ADR-0018 移除——任意来
 机器可读契约是 [openapi.yaml](secs-simulator-service/scripts/openapi.yaml)（**唯一权威**，改接口必须同步；
 重复键、`$ref`、path 清单快照由 `check-openapi.py` 校验）。下表按资源域分组，只列路径与方法。
 
-`v1` 是 2.x 时代的会话域接口，`v2` 是 3.0 起的设备/主机域接口；两者**同时可用**，
-界面已经全部走 v2，v1 保留给脚本与老书签。
+`v1` 是 2.x 时代的会话域接口，`v2` 是 3.0 起的设备/主机域接口；两者**同时可用**。
+界面主体走 v2，但**会话启停/配置目录/运行时编辑以及主机模拟器的采集器仍走 v1**（见
+`secs-simulator-ui/src/api/sessions.ts` 与 `hostsim.ts`），不要据此认为 v1 已无人使用。
+新增能力只在 v2 增加；v1 保持现状，给脚本与老书签过渡。
 
 ### 通用与观测
 
@@ -195,10 +197,11 @@ Host 白名单与写请求 Origin 校验也已随 ADR-0018 移除——任意来
 | `GET /api/v1/health` | 存活、uptime、版本、形态、会话数 |
 | `GET /api/v1/overview` | 工作台聚合（设备/主机/报警/报文读数） |
 | `POST /api/v1/ticket` | 换取一次性 SSE 票据（30 秒有效、只能用一次） |
-| `GET /api/v1/events?ticket=` | SSE 事件流；票据从上一个端点取 |
+| `GET /api/v1/events?ticket=` | SSE 事件流；票据从上一个端点取，`lastEventId` 可增量回放断线期间的帧（窗口滑过时收到 `gap`） |
 | `GET/PUT /api/v1/log-level` | 读取 / 运行时切换日志级别（error/info/debug，切换记审计） |
 | `GET /api/v1/messages` | 最近报文历史（`session`/`direction`/`limit`/`before` 游标/类型过滤；`format=jsonl` 下载） |
 | `GET /api/v1/audit` | 审计记录（`limit` 默认 200、最大 1000；支持 `action`/`actor` 过滤） |
+| `GET /api/v1/metrics` | 运行指标：平台线程数、会话数、SSE 连接/待发帧/丢帧数、运行态落库失败累计 |
 | `GET /api/v1/preview` | 曲线预览：`session/from/to/buckets`，返回分桶 min/max/avg + `svidTotal`/`truncated` |
 | `GET /api/v1/preview.bin` | 同一份预览的 SCSP v1 二进制（小端，固定头 + min/max/avg 双精度） |
 | `POST /api/v1/config-preview` | 按配置**草稿文本**算曲线（不落盘、不需要运行中的会话） |
@@ -217,7 +220,10 @@ Host 白名单与写请求 Origin 校验也已随 ADR-0018 移除——任意来
 | `DELETE /api/v2/devices/{id}` | 销毁会话：释放端口、清运行态；设备实体与配置保留 |
 | `GET /api/v2/devices/{id}/link` | 设备链路相位（内存相位优先，缺省回落到 `device_link` 行） |
 | `POST/PUT /api/v2/devices/{id}/link/{connect\|disconnect\|reload}` | 只动链路，不动配置与运行态编辑 |
+| `POST /api/v2/devices/batch` | 工作台批量动作（启动/停止/重启/删除/同步配置）：逐项结果 + 汇总审计 |
 | `GET /api/v2/devices/{id}/config/revisions` | 配置版本历史（回看用） |
+| `GET /api/v2/devices/{id}/config/revisions/{n}` | 某一历史版本的完整原文（版本页查看/对比） |
+| `POST /api/v2/devices/{id}/config/revert/{n}` | 回滚到该版本：产生新版本、保留全部历史；仍走编译校验与 `If-Match` |
 
 ### 设备：运行态
 
@@ -257,6 +263,7 @@ Host 白名单与写请求 Origin 校验也已随 ADR-0018 移除——任意来
 | `PUT /api/v1/configs/{name}/sections` | 按段保存配置（分段保存，支持 `If-Match`） |
 | `POST /api/v1/configs/{name}/validate` | 只校验不落盘，回 `{"valid":bool,"problems":[...]}` |
 | `POST /api/v2/devices/{id}/apply-sections` | 把刚落盘的配置段应用到这台设备（分段生效） |
+| `GET/PUT /api/v1/ui/regions` | 设备/主机的区域分组（落 config.db，与设备配置同库备份） |
 | `GET /api/v1/config-templates` | 内置设备模板目录（新建设备时的模板清单） |
 | `GET/POST /api/v1/templates` | 设备模板列表（内置 + 自定义）/ 新建自定义模板 |
 | `GET/PUT/DELETE /api/v1/templates/{id}` | 读原文（内置模板生成一份 `device.json` 副本）/ 更新 / 删除（内置只读） |
@@ -351,6 +358,10 @@ SSE 只推"现在"。报文除了追加到 `<work-dir>/logs/messages.jsonl`，�
 `perspective:"host"`）——现场排障时直接把对应文件发给设备/主机责任人。
 页面刷新或断线后可以在「消息监控」抽屉里点**载入历史**补齐，也可以导出 JSONL。
 
+事件流的每一帧都带 `id:` 序号，服务端保留最近约 200 帧（1 MiB 以内）作为回放窗口。
+重连时带上 `lastEventId`（浏览器原生重连则用 `Last-Event-ID` 请求头），断线期间的帧会增量补发，
+不必每次重连都全量拉一遍历史；窗口滑过了会先发一帧 `gap`，界面此时才走历史接口兜底。
+
 ```bash
 # 最近 100 条，按会话与方向过滤
 curl 'http://127.0.0.1:PORT/api/v1/messages?session=line1&direction=out&limit=100'
@@ -362,7 +373,8 @@ curl -OJ 'http://127.0.0.1:PORT/api/v1/messages?format=jsonl&limit=5000'
 - 一行一个 JSON 对象，字段与 SSE 事件一致（`sessionId/direction/stream/function/wbit/body/at`）。
 - 内存保留最近 **5000** 条（`--messages-recent` 可调）；启动时只回读文件最后 **4 MiB**。
 - 写日志失败**不影响设备运行**；此时历史接口回 `503 message-log-unavailable`。
-- 日志**没有自动轮转**，需要按现场磁盘规划归档或清理。
+- 每个文件按大小轮转：主文件与按会话拆分的文件各自到 **16 MiB** 后滚成 `.1`，保留 **3** 份历史；
+  轮转失败时只报一次并继续追加到当前文件，等文件再涨一段才重试（不会每行都做一次 move）。
 
 ### 二进制曲线预览
 
@@ -405,7 +417,8 @@ curl 'http://127.0.0.1:PORT/api/v1/audit?limit=100&action=config.save'
 - 覆盖：手动 CEID、报警、会话创建/关闭/重载、配置创建/保存/分段保存、手动 SML、
   计划启停与单步试跑、工艺周期启停、钉值、停机等操作。
 - **审计失败不影响业务**；写日志失败只记录一次错误。
-- 没有自动轮转；需要按现场磁盘规划归档。
+- 文件到 **8 MiB** 后轮转，保留 **3** 份历史（`audit.jsonl.1…3`）；轮转失败同样只报一次、
+  继续追加当前文件，等文件再涨一段才重试。
 
 ### 事件计划与执行台账
 
@@ -487,7 +500,7 @@ S1F3 采集 → S2F23/S6F1 Trace，全程只走 HTTP API）。
 |---|---|
 | 「工作台」`#/workbench` | KPI 读数条 + 「设备与会话」一张表；新建设备只需选模板，自动生成唯一设备名、端口与 Device ID |
 | 设备配置区 | 概览 / 链接配置 / 结构配置 / 设备常量 / 晶圆属性 / 变量配置 / 事件与报告 / 工艺周期 / 事件计划 / 全量配置 / 版本历史 |
-| 设备运行区 | 事件执行 / 工艺周期 / 消息发送 / 报警风暴 |
+| 设备运行区 | 事件执行 / 工艺周期 / 消息发送 / 报警风暴 / 临时改动 |
 | 「主机」`#/hosts`、`#/hosts/{id}` | 主机列表 + 主机配置区（概览 / 报文模板 / Trace 设置 / 采集设置）与运行区（消息发送 / Trace 采集 / 数据采集） |
 | 独立工具 | 设备模板 `#/templates`、参数模板 `#/svid-templates`、主机模板 `#/host-templates`、审计 `#/system/audit` |
 
@@ -496,7 +509,9 @@ S1F3 采集 → S2F23/S6F1 Trace，全程只走 HTTP API）。
 - **配置区**逐页对应配置文件的段：链接页解释每个 session 属性；结构页分「设备全局 / 单元 / 模板」；
   变量页管 SVID 与其值来源；事件与报告页只定义 CEID/RPT；工艺周期管节拍与片内事件；
   事件计划管触发规则；全量配置页保留 JSON 原文（语法高亮、一键格式化、逐字节写回）；版本历史可回看 diff。
-- **运行区**只留"要动手"的页：计划启停与单步试跑、工艺周期启停、手动 SML 与压测发送、报警置位/清除与风暴。
+- **运行区**只留"要动手"的页：计划启停与单步试跑、工艺周期启停、手动 SML 与压测发送、报警置位/清除与风暴，
+  以及「临时改动」——不用重启就能增删改目录（CEID/RPTID/SVID）和设定 SVID 的值，改动只作用于当前运行，
+  重载后按配置恢复。
   实时状态在实例头，收发报文统一收进右侧**消息监控抽屉**（可按探测 / 采集 / Trace / 事件 / 通信 / 报警 / 终端
   逐类屏蔽，可拖拽放大、保留 2000 行、导入导出 JSONL）。
 - **主机模拟**：一台设备只允许一个本机主机；新建/断开在「主机实例」里。报文模板页内置 16 条常用预设

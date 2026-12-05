@@ -141,13 +141,15 @@ describe('useBackend · 换设备不重拉一遍', () => {
     });
     await flush();
 
-    /* 过了 3 秒：会话资源按自己的节奏来一次，而不是被换设备带出来一堆 */
+    /* 3 秒内什么都不该被"换设备"带出来：会话清单的节奏是 10 秒
+       （由 SSE 通知即时刷新，轮询只是兜底），审计/配置是 5 秒。
+       如果调度器跟着换设备重建，due 会被清零，这里立刻就会看到请求。 */
     actSync(() => {
       vi.advanceTimersByTime(3000);
     });
     await flush();
 
-    expect(calls.sessions).toHaveBeenCalledTimes(1);
+    expect(calls.sessions).not.toHaveBeenCalled();
     /* 审计/配置是 5 秒一轮，还没到点：说明没有被换设备带出来 */
     expect(calls.audit).not.toHaveBeenCalled();
     expect(calls.configs).not.toHaveBeenCalled();
@@ -163,9 +165,9 @@ describe('useBackend · 同一资源不叠请求', () => {
 
     expect(calls.sessions).toHaveBeenCalledTimes(1);
 
-    /* 再过 5 秒（2 秒一轮）：上一次还没回来，不该再叠一条 */
+    /* 再过 25 秒（10 秒一轮）：上一次还没回来，不该再叠一条 */
     actSync(() => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(25_000);
     });
     await flush();
 
@@ -180,7 +182,7 @@ describe('useBackend · 同一资源不叠请求', () => {
     expect(calls.sessions).toHaveBeenCalledTimes(1);
 
     actSync(() => {
-      vi.advanceTimersByTime(2100);
+      vi.advanceTimersByTime(10_500);
     });
     await flush();
 
@@ -209,13 +211,13 @@ describe('useBackend · 会话清单失败要说一声', () => {
 
     calls.sessions.mockRejectedValueOnce(new Error('会话清单读不到'));
     actSync(() => {
-      vi.advanceTimersByTime(2100);
+      vi.advanceTimersByTime(10_500);
     });
     await flush();
     expect(hook.result.current.sessionsError).toContain('会话清单读不到');
 
     actSync(() => {
-      vi.advanceTimersByTime(2100);
+      vi.advanceTimersByTime(10_500);
     });
     await flush();
     expect(hook.result.current.sessionsError).toBe('');

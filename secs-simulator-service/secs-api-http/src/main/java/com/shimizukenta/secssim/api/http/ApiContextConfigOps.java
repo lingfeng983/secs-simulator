@@ -11,6 +11,28 @@ import java.util.List;
 public interface ApiContextConfigOps {
 
     /**
+     * 区域分组 JSON（{@code {"names":[…],"devices":{…},"hosts":{…}}}）。
+     *
+     * <p>分组是"界面怎么组织设备"，与设备配置分开存；没保存过返回 {@code null}，
+     * 由界面按默认分组兜底。</p>
+     *
+     * @return JSON 原文；没保存过为 {@code null}
+     */
+    default String regionsJson() {
+        return null;
+    }
+
+    /**
+     * 保存区域分组 JSON（HTTP 层已规范化，实现只负责落库）。
+     *
+     * @param json 规范 JSON
+     * @return 是否落库成功
+     */
+    default boolean saveRegions(String json) {
+        return false;
+    }
+
+    /**
      * 配置目录里的配置文件名列表 JSON。
      *
      * @return JSON 数组文本

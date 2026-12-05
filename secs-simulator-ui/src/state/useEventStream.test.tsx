@@ -13,7 +13,7 @@ import type { ApiClient, WireMessage } from '../api';
  * 用一个假的 EventSource 把 SSE 帧直接喂进去。</p>
  */
 
-type Listener = (event: { data?: string; type?: string }) => void;
+type Listener = (event: { data?: string; type?: string; lastEventId?: string }) => void;
 
 class FakeEventSource {
   static readonly CONNECTING = 0;
@@ -24,6 +24,8 @@ class FakeEventSource {
 
   readonly url: string;
   readyState = FakeEventSource.CONNECTING;
+  /** 浏览器在每帧解析出 id 后自己维护的"最后一帧序号"。 */
+  lastEventId = '';
   private listeners = new Map<string, Listener[]>();
 
   constructor(url: string) {
@@ -41,16 +43,24 @@ class FakeEventSource {
     this.readyState = FakeEventSource.CLOSED;
   }
 
-  /** 测试侧喂一帧。 */
-  emit(type: string, data?: string): void {
+  /** 测试侧喂一帧；id 模拟服务端帧里的 `id:` 行。 */
+  emit(type: string, data?: string, id?: string): void {
+    if (id !== undefined) {
+      this.lastEventId = id;
+    }
     for (const listener of this.listeners.get(type) ?? []) {
-      listener({ data, type });
+      listener({ data, type, lastEventId: this.lastEventId });
     }
   }
 }
 
-function fakeClient(tickets: string[]): { client: ApiClient; ticket: ReturnType<typeof vi.fn> } {
+function fakeClient(tickets: string[]): {
+  client: ApiClient;
+  ticket: ReturnType<typeof vi.fn>;
+  urls: string[];
+} {
   let index = 0;
+  const urls: string[] = [];
   const ticket = vi.fn(async () => {
     const next = tickets[Math.min(index, tickets.length - 1)];
     index += 1;
@@ -58,10 +68,17 @@ function fakeClient(tickets: string[]): { client: ApiClient; ticket: ReturnType<
   });
   const client = {
     ticket,
-    eventsUrl: (value: string) => `http://test/events?ticket=${value}`,
+    eventsUrl: (value: string, lastEventId?: string) => {
+      const url = lastEventId === undefined || lastEventId === ''
+        ? `http://test/events?ticket=${value}`
+        : `http://test/events?ticket=${value}&lastEventId=${lastEventId}`;
+      urls.push(url);
+      return url;
+    },
   } as unknown as ApiClient;
-  return { client, ticket };
+  return { client, ticket, urls };
 }
+
 
 function makeHandlers(): EventStreamHandlers & {
   flushed: WireMessage[][];
@@ -153,15 +170,56 @@ describe('useEventStream · 票据与重连', () => {
     hook.unmount();
   });
 
-  it('首次 open 不触发补拉，重连后的 open 才补', async () => {
+  it('重连带上次的帧序号：服务端据此增量回放，不全量补拉', async () => {
     const { client } = fakeClient(['t1', 't2']);
     const handlers = makeHandlers();
     const hook = renderHook(() => useEventStream(client, false, handlers));
     await flush();
 
     FakeEventSource.instances[0].emit('open');
+    FakeEventSource.instances[0].emit('message', JSON.stringify({ seq: 1 }), '7');
     expect(handlers.reconnected).toBe(0);
 
+    FakeEventSource.instances[0].emit('error');
+    actSync(() => vi.advanceTimersByTime(2000));
+    await flush();
+
+    expect(FakeEventSource.instances[1].url).toContain('lastEventId=7');
+    FakeEventSource.instances[1].emit('open');
+    /* 断点能补：不触发全量补拉 */
+    expect(handlers.reconnected).toBe(0);
+    expect(handlers.texts.some((text) => text.includes('补齐'))).toBe(true);
+    hook.unmount();
+  });
+
+  it('回放窗口够不到断点（gap 帧）才全量补拉', async () => {
+    const { client } = fakeClient(['t1', 't2']);
+    const handlers = makeHandlers();
+    const hook = renderHook(() => useEventStream(client, false, handlers));
+    await flush();
+
+    FakeEventSource.instances[0].emit('open');
+    FakeEventSource.instances[0].emit('message', JSON.stringify({ seq: 1 }), '7');
+    FakeEventSource.instances[0].emit('error');
+    actSync(() => vi.advanceTimersByTime(2000));
+    await flush();
+
+    FakeEventSource.instances[1].emit('open');
+    expect(handlers.reconnected).toBe(0);
+
+    FakeEventSource.instances[1].emit('gap', JSON.stringify({ lostFrom: 8, lostTo: 12 }));
+    expect(handlers.reconnected).toBe(1);
+    expect(handlers.texts.some((text) => text.includes('5 帧'))).toBe(true);
+    hook.unmount();
+  });
+
+  it('断线前一条都没收到：没有断点，重连只能补拉历史', async () => {
+    const { client } = fakeClient(['t1', 't2']);
+    const handlers = makeHandlers();
+    const hook = renderHook(() => useEventStream(client, false, handlers));
+    await flush();
+
+    FakeEventSource.instances[0].emit('open');
     FakeEventSource.instances[0].emit('error');
     actSync(() => vi.advanceTimersByTime(2000));
     await flush();

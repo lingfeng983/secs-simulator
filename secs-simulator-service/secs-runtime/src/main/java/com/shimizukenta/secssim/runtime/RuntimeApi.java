@@ -79,6 +79,7 @@ final class RuntimeApi {
         List<SessionRuntime> decorated = new ArrayList<>();
         for (SessionRuntime session : this.sessions.list()) {
             final String config = this.launcher.sourceOf(session.id()).orElse("");
+            final long launcherRevision = this.launcher.revisionOf(session.id());
             decorated.add(new SessionRuntime() {
                 @Override public String id() { return session.id(); }
                 @Override public void open() throws IOException { session.open(); }
@@ -87,6 +88,7 @@ final class RuntimeApi {
                 @Override public String lastError() { return session.lastError(); }
                 @Override public String deviceName() { return session.deviceName(); }
                 @Override public String configName() { return config; }
+                @Override public long configRevision() { return launcherRevision; }
                 @Override public int unitCount() { return session.unitCount(); }
                 @Override public boolean hasPeer() { return session.hasPeer(); }
                 @Override public java.util.Map<String, Long> counters() { return session.counters(); }
@@ -545,6 +547,21 @@ final class RuntimeApi {
 
     String configsJson() {
         return this.configs.listJson();
+    }
+
+    /** v2：某一历史版本的原文。 */
+    String configRevisionV2(String name, long revision) {
+        return this.configs.revisionJson(name, revision);
+    }
+
+    /** v2：回滚到某一历史版本。 */
+    ConfigResult revertConfigV2(String name, long revision, Long expectedModifiedMs) {
+        ConfigResult result = this.configs.revert(name, revision, expectedModifiedMs);
+        if (result.outcome() == ConfigOutcome.OK) {
+            /* 与保存同一条提醒：用同一份配置的会话现在跑的还是旧版本 */
+            this.warnStaleSessions(name);
+        }
+        return result;
     }
 
     ApiContext.ConfigSnapshot configSnapshot(String name) {

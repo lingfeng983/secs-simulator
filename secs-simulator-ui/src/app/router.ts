@@ -38,7 +38,8 @@ export type DeviceRuntimePage =
   | 'plans'      // 事件执行：计划启停 + 本设备实时事件
   | 'cycle'      // 工艺周期：运行态启停 + 片内事件台账（2026-11-17 运行区补齐）
   | 'messages'   // 消息发送：手动 SML + 压测发送（2026-11-20 由「手动与压测」拆出）
-  | 'alarms';    // 报警风暴：活动报警 + 置位/清除 + 风暴（2026-11-20 单独成页）
+  | 'alarms'     // 报警风暴：活动报警 + 置位/清除 + 风暴（2026-11-20 单独成页）
+  | 'edits';     // 临时改动：运行时目录增删改 + SVID 设定（不写配置，重载即恢复）
 
 export type DeviceZone = 'config' | 'runtime';
 export type DevicePage = DeviceConfigPage | DeviceRuntimePage;
@@ -49,7 +50,7 @@ export const DEVICE_CONFIG_PAGES: readonly DeviceConfigPage[] = [
 /* 运行区只留"要动手"的页：启停/发送/压测/报警。实时状态在实例头，
    报文监控统一收进右侧抽屉，不再单独列 status / messages 两个子页。 */
 export const DEVICE_RUNTIME_PAGES: readonly DeviceRuntimePage[] = [
-  'plans', 'cycle', 'messages', 'alarms',
+  'plans', 'cycle', 'messages', 'alarms', 'edits',
 ];
 
 /** 旧运行区子页名 → 新页（2026-11-20「手动与压测」拆成两页后的一次性迁移）。 */
@@ -101,6 +102,7 @@ export const DEVICE_RUNTIME_PAGE_LABELS: Record<DeviceRuntimePage, string> = {
   cycle: '工艺周期',
   messages: '消息发送',
   alarms: '报警风暴',
+  edits: '临时改动',
 };
 export const HOST_CONFIG_PAGE_LABELS: Record<HostConfigPage, string> = {
   overview: '概览',
@@ -133,6 +135,7 @@ export const DEVICE_RUNTIME_PAGE_NOTES: Record<DeviceRuntimePage, string> = {
   cycle: '工艺周期运行态：启停、当前片号/相位/进度与片内事件的发送记录。',
   messages: '手动 SML 发送与压测发送（服务端循环）；本页不保留收发历史，是否到达看右侧消息监控。',
   alarms: '报警置位/清除与报警风暴；风暴只压主机侧处理能力，历史 S5F1/S5F2 看右侧消息监控。',
+  edits: '不用重启就能改目录（CEID/RPTID/SVID）与设定 SVID 的值；只作用于当前运行，重载后按配置恢复。',
 };
 export const HOST_CONFIG_PAGE_NOTES: Record<HostConfigPage, string> = {
   overview: '主机身份与目标；保存后需「使设置生效」。',

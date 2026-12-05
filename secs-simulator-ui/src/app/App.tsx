@@ -10,10 +10,12 @@ import { useInputDraftCache } from '../state/useInputDraftCache';
 import { useVisibilityInterval } from '../state/useVisibilityInterval';
 import { useToasts } from '../state/useToasts';
 import { useEventStream, type NoticeWire } from '../state/useEventStream';
+import { useDirtyDraftNames, getDraftSnapshot, isDirtySnapshot, loadDraft, DRAFT_SAVE_EVENT } from '../state/configDraftStore';
 import { ToastHost } from '../shared/ui/ToastHost';
 import { CommandPalette } from '../shared/ui/CommandPalette';
 import { ShortcutHelp, type ShortcutHint } from '../shared/ui/ShortcutHelp';
 import { Modal } from '../shared/ui/Modal';
+import { ConfirmModal } from '../shared/ui/ConfirmModal';
 import { FieldRow } from '../shared/ui/FieldLabel';
 import { useHotkeys } from '../shared/ui/useHotkeys';
 import type { CommandItem } from '../shared/lib/command';
@@ -120,6 +122,8 @@ const WORKBENCH_TAB: AppTab = { id: 'workbench', label: '设备清单', hash: '#
 /** 快捷键说明表。 */
 const SHORTCUTS: readonly ShortcutHint[] = [
   { keys: 'Ctrl+K', description: '打开命令面板：跳页面、找 CEID、执行动作' },
+  { keys: 'Ctrl+S', description: '保存当前配置页（有未保存改动时）' },
+  { keys: 'Alt+C / Alt+R', description: '在设备/主机的配置区与运行区之间切换' },
   { keys: '1..9 / 0', description: '跳到导航入口' },
   { keys: 'R', description: '立即刷新所有数据' },
   { keys: '/', description: '聚焦当前页面的搜索框' },
@@ -141,6 +145,8 @@ export function App(): JSX.Element {
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** 打开过的页面标签；工作台标签常驻，其余可关闭。 */
   const [tabs, setTabs] = usePersistentState<AppTab[]>('secs.ui.tabs', [WORKBENCH_TAB]);
+  /** 关标签前待确认：标签里还有未保存的配置改动。 */
+  const [pendingClose, setPendingClose] = useState<{ next: AppTab[]; landing: string | null; label: string } | null>(null);
   const [draftBase, setDraftBase] = useState('');
   const [shellConn, setShellConn] = useState<ShellConnection | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -160,7 +166,7 @@ export function App(): JSX.Element {
   /* 后端地址改变时整页重载，这里只需按当前地址建一次客户端 */
   const client = useMemo(() => createClient(), []);
   const [route, navigate] = useRoute(preferences.activeTab);
-  /* 明细轮询按页面需要：设备页才 2 秒一拉目录与事件计划，其余页面降到 20 秒
+  /* 明细轮询按页面需要：设备页才 3 秒一拉目录与事件计划，其余页面降到 30 秒
      （命令面板的「查看 SVID」也从目录取条目，所以不是完全停掉）。 */
   const backend = useBackend(client, notifier, { sessionDetailHot: route.name === 'device' });
 
@@ -174,6 +180,32 @@ export function App(): JSX.Element {
   const refreshHosts = hostV2.refresh;
   useVisibilityInterval(() => void refreshHosts(), 2_000, route.name === 'host');
   const regions = useRegions();
+
+  /* 哪些配置还有未保存改动：标签页、侧栏、关闭确认都要用同一份判据。
+     草稿仓库按配置名存，标签 id 是 `device:{配置名}`，这里换算一次。 */
+  const dirtyNames = useDirtyDraftNames();
+  const dirtyTabIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const name of dirtyNames) {
+      ids.add(`device:${name}`);
+    }
+    return ids;
+  }, [dirtyNames]);
+
+  /* 有未保存改动时离开页面要拦一下：草稿存在 sessionStorage 里，
+     刷新不会丢，但用户并不知道这件事——先问一次比事后解释便宜。 */
+  useEffect(() => {
+    if (dirtyNames.size === 0) {
+      return;
+    }
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      /* 老浏览器靠 returnValue 触发提示文案；现代浏览器忽略具体文字 */
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirtyNames.size]);
 
   /** 打开「连接设置」：桌面壳内显示当前模式并预填远程地址；浏览器环境维持 localStorage 编辑。 */
   const openConnection = useCallback(() => {
@@ -247,6 +279,51 @@ export function App(): JSX.Element {
   }, []);
 
   /* 事件流:报文进 liveMessages（消息监视面板），类型化通知进 liveEvents。 */
+  const readConfigRef = useRef(backend.readConfig);
+  readConfigRef.current = backend.readConfig;
+  const notifierRef = useRef(notifier);
+  notifierRef.current = notifier;
+  /** 编排触发通知的节流时间戳（毫秒）：200ms 合并帧不能每帧都拉一次总览。 */
+  const planRefreshAt = useRef(0);
+
+  /**
+   * 别处保存了同一份配置。
+   *
+   * <p>以前只刷新配置目录，草稿一声不响地留在旧内容上：用户接着改、点保存，
+   * 才在最后一步吃到 409 冲突。现在先比对磁盘与本地基线——</p>
+   * <ul>
+   *   <li>磁盘没变（多半就是我们自己刚存的）：什么都不做；</li>
+   *   <li>磁盘变了但本地干净：直接同步到最新，并说一声；</li>
+   *   <li>磁盘变了且本地有改动：只提示，绝不覆盖——覆盖就等于替用户丢改动。</li>
+   * </ul>
+   */
+  const handleConfigChanged = useCallback(async (name: string) => {
+    if (name === '') {
+      return;
+    }
+    const snapshot = getDraftSnapshot(name);
+    if (snapshot.status !== 'ready') {
+      return;
+    }
+    try {
+      const fresh = await readConfigRef.current(name);
+      if (fresh === null || fresh.text === snapshot.baselineText) {
+        return;
+      }
+      if (isDirtySnapshot(snapshot)) {
+        notifierRef.current.warn(
+          `${name} 已在别处更新`,
+          '你本地的草稿仍保留。可在「版本历史 → 对比当前草稿」先看差异，保存时会提示冲突。',
+        );
+        return;
+      }
+      await loadDraft(name, async () => fresh, { force: true });
+      notifierRef.current.info(`${name} 已同步`, '内容已在其他窗口保存，这里已跟随到最新版本。');
+    } catch {
+      /* 读不到就保持现状：下一次保存仍会被 If-Match 拦下 */
+    }
+  }, []);
+
   useEventStream(client, preferences.pauseStream, {
     onFlush: (batch) => {
       enqueueMessages(batch);
@@ -277,6 +354,18 @@ export function App(): JSX.Element {
                payload 带的是 ULID 形式的 deviceId，与列表行对不上，不做增量合并。 */
             void backend.refreshSessions();
             break;
+          case 'alarm':
+            /* 报警置位/清除：会话行上的 activeAlarms 等计数跟着变 */
+            void backend.refreshSessions();
+            break;
+          case 'plan-fired':
+            /* 编排触发在 200ms 合并帧里成批到达：不能每帧都拉一次总览，
+               2 秒内至多一次，其余缺口交给 5 秒兜底轮询。 */
+            if (Date.now() - planRefreshAt.current >= 2_000) {
+              planRefreshAt.current = Date.now();
+              void backend.refreshOverview();
+            }
+            break;
           case 'host-link':
             /* 主机链路相位：payload 的 phase 与列表字段同值域，就地改这一台，
                不重拉整个列表（自动重连会反复切相位，重拉会闪）。 */
@@ -285,19 +374,24 @@ export function App(): JSX.Element {
               notice.data.phase,
             );
             break;
-          case 'config-changed':
+          case 'config-changed': {
             /* 配置保存/新建/删除：设备清单与配置目录跟着变（新配置是"未启动的设备"） */
             void backend.refreshConfigs();
+            const name = typeof notice.data.name === 'string' ? notice.data.name : '';
             if (notice.data.action === 'delete') {
               /* 删配置时后端会先停掉用它的会话：设备清单也要跟上 */
               void backend.refreshSessions();
+            } else if (name !== '') {
+              /* 别处保存了同一份配置：干净草稿自动跟上，脏草稿只提示不覆盖 */
+              void handleConfigChanged(name);
             }
             break;
+          }
           default:
             break;
         }
       },
-      [backend, applyHostPhase],
+      [backend, applyHostPhase, handleConfigChanged],
     ),
   });
 
@@ -573,6 +667,35 @@ export function App(): JSX.Element {
   useHotkeys(
     [
       { combo: 'mod+k', description: '命令面板', allowInInput: true, handler: () => setPaletteOpen(true) },
+      {
+        combo: 'mod+s',
+        description: '保存当前配置页',
+        /* 焦点在输入框里时也要能保存：改完一个字段顺手 Ctrl+S 是最常见的路径 */
+        allowInInput: true,
+        handler: () => window.dispatchEvent(new Event(DRAFT_SAVE_EVENT)),
+      },
+      {
+        combo: 'alt+c',
+        description: '切到配置区',
+        handler: () => {
+          if (route.name === 'device') {
+            navigate({ name: 'device', sessionId: route.sessionId, zone: 'config', page: 'overview' });
+          } else if (route.name === 'host') {
+            navigate({ name: 'host', hostId: route.hostId, zone: 'config', page: 'overview' });
+          }
+        },
+      },
+      {
+        combo: 'alt+r',
+        description: '切到运行区',
+        handler: () => {
+          if (route.name === 'device') {
+            navigate({ name: 'device', sessionId: route.sessionId, zone: 'runtime', page: 'plans' });
+          } else if (route.name === 'host') {
+            navigate({ name: 'host', hostId: route.hostId, zone: 'runtime', page: 'messages' });
+          }
+        },
+      },
       { combo: '?', description: '快捷键表', handler: () => setHelpOpen((previous) => !previous) },
       { combo: 'r', description: '刷新', handler: () => void backend.refreshAll() },
       { combo: '/', description: '聚焦搜索', handler: () => focusSearch() },
@@ -655,13 +778,27 @@ export function App(): JSX.Element {
   }, [backend.sessions, backend.configList, currentTabId, currentHash, setTabs]);
 
   const selectTab = (tab: AppTab) => navigate(parseHash(tab.hash));
-  const closeTab = (tab: AppTab) => {
-    const fallback = nextTabAfterClose(tabs, tab.id);
-    const rest = tabs.filter((item) => item.id !== tab.id);
-    setTabs(rest.length > 0 ? rest : [WORKBENCH_TAB]);
-    if (tab.id === currentTabId) {
-      navigate(parseHash(fallback?.hash ?? '#/workbench'));
+
+  /** 真正执行关闭：`landing` 非空表示当前页被关掉了，要跳到落点。 */
+  const applyCloseTabs = (next: AppTab[], landing: string | null) => {
+    setTabs(next);
+    if (landing !== null) {
+      navigate(parseHash(landing));
     }
+  };
+
+  const closeTab = (tab: AppTab) => {
+    const rest = tabs.filter((item) => item.id !== tab.id);
+    const next = rest.length > 0 ? rest : [WORKBENCH_TAB];
+    const landing = tab.id === currentTabId
+      ? (nextTabAfterClose(tabs, tab.id)?.hash ?? '#/workbench')
+      : null;
+    /* 还有未保存改动：先问一次，别让一次误点关掉改了半天的配置 */
+    if (dirtyTabIds.has(tab.id)) {
+      setPendingClose({ next, landing, label: tab.label });
+      return;
+    }
+    applyCloseTabs(next, landing);
   };
 
   /**
@@ -695,11 +832,23 @@ export function App(): JSX.Element {
     if (next.length === 0) {
       next = [WORKBENCH_TAB];
     }
-    setTabs(next);
-    if (!next.some((item) => item.id === currentTabId)) {
-      const landing = next.find((item) => item.id === target.id) ?? next[next.length - 1];
-      navigate(parseHash(landing.hash));
+    const landing = next.some((item) => item.id === currentTabId)
+      ? null
+      : (next.find((item) => item.id === target.id) ?? next[next.length - 1]).hash;
+    /* 这一批里只要有一个标签还脏着，就问一次；关掉后草稿仍在，
+       但"我要丢掉它"必须是用户明确说过的 */
+    const closingDirty = tabs.filter(
+      (item) => !next.some((kept) => kept.id === item.id) && dirtyTabIds.has(item.id),
+    );
+    if (closingDirty.length > 0) {
+      setPendingClose({
+        next,
+        landing,
+        label: `${closingDirty.length} 个还有未保存改动的标签（${closingDirty.map((item) => item.label).join('、')}）`,
+      });
+      return;
     }
+    applyCloseTabs(next, landing);
   };
 
   const sidebarDevices: SidebarDevice[] = [
@@ -711,6 +860,7 @@ export function App(): JSX.Element {
       template: backend.configList.find((entry) => entry.name === session.config)?.template ?? '',
       config: session.config,
       region: regions.deviceRegion(session.config ?? session.id),
+      dirty: dirtyNames.has(session.config ?? ''),
     })),
     /* 数据库里还没启动的设备也进树：和已启动的设备长得一样，点「启动」才创建会话 */
     ...backend.configList
@@ -722,6 +872,7 @@ export function App(): JSX.Element {
         template: entry.template ?? '',
         config: entry.name,
         region: regions.deviceRegion(entry.name),
+        dirty: dirtyNames.has(entry.name),
       })),
   ];
 
@@ -783,6 +934,7 @@ export function App(): JSX.Element {
             onSelect={selectTab}
             onClose={closeTab}
             onCloseMany={closeManyTabs}
+            dirtyIds={dirtyTabIds}
           />
 
           {backend.backendError !== '' && (
@@ -860,6 +1012,25 @@ export function App(): JSX.Element {
       <ToastHost toasts={notifier.toasts} onDismiss={notifier.dismiss} onDismissAll={notifier.dismissAll} />
 
       <CommandPalette open={paletteOpen} items={commands} onClose={() => setPaletteOpen(false)} />
+
+      {/* 关闭带未保存改动的标签：草稿留在本机，但"丢掉它"要让用户点头 */}
+      <ConfirmModal
+        open={pendingClose !== null}
+        title="关闭有未保存改动的标签？"
+        danger
+        confirmLabel="关闭标签"
+        message={pendingClose === null
+          ? ''
+          : `「${pendingClose.label}」还有未保存的配置改动。关闭标签不会写回配置文件，草稿仍保留在本机，重新打开这台设备还能接着改。`}
+        onClose={() => setPendingClose(null)}
+        onConfirm={() => {
+          const pending = pendingClose;
+          setPendingClose(null);
+          if (pending !== null) {
+            applyCloseTabs(pending.next, pending.landing);
+          }
+        }}
+      />
 
       <Modal
         open={connOpen}

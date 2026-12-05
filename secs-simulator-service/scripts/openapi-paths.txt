@@ -17,6 +17,7 @@
 /api/v1/host-sims/{hostId}/send
 /api/v1/log-level
 /api/v1/messages
+/api/v1/metrics
 /api/v1/overview
 /api/v1/preview
 /api/v1/preview.bin
@@ -39,9 +40,13 @@
 /api/v1/templates
 /api/v1/templates/{id}
 /api/v1/ticket
+/api/v1/ui/regions
+/api/v2/devices/batch
 /api/v2/devices/{id}
 /api/v2/devices/{id}/apply-sections
+/api/v2/devices/{id}/config/revert/{revision}
 /api/v2/devices/{id}/config/revisions
+/api/v2/devices/{id}/config/revisions/{revision}
 /api/v2/devices/{id}/cycle
 /api/v2/devices/{id}/cycle/start
 /api/v2/devices/{id}/cycle/stop

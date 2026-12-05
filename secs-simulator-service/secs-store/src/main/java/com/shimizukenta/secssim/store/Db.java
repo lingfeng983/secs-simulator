@@ -84,7 +84,7 @@ public final class Db implements AutoCloseable {
      * 打开（必要时创建）双库并初始化表结构。
      *
      * @param workDir         工作目录
-     * @param allowSchemaReset 版本不匹配时是否允许备份后重建（{@code --allow-schema-reset}）
+     * @param allowSchemaReset 迁移不可行或失败时是否允许备份后重建（{@code --allow-schema-reset}）
      * @return 门面
      * @throws StoreException 打开失败（目录不可写、被别的进程占用、磁盘错误）
      * @throws IllegalStateException 版本不匹配且未授权重建

@@ -11,6 +11,8 @@ export interface TabBarProps {
   onClose: (tab: AppTab) => void;
   /** 批量关闭：右键菜单用。 */
   onCloseMany: (tab: AppTab, mode: TabCloseMode) => void;
+  /** 还有未保存改动的标签 id：标签上点一个小圆点。 */
+  dirtyIds?: ReadonlySet<string>;
 }
 
 interface MenuState {
@@ -30,7 +32,7 @@ interface MenuState {
  * <p>右键标签弹出批量关闭菜单：当前 / 其他 / 左侧 / 右侧 / 全部。
  * 菜单挂在 fixed 层上——标签条本身是横向滚动容器，菜单放里面会被裁掉。</p>
  */
-export function TabBar({ tabs, activeId, onSelect, onClose, onCloseMany }: TabBarProps): JSX.Element {
+export function TabBar({ tabs, activeId, onSelect, onClose, onCloseMany, dirtyIds }: TabBarProps): JSX.Element {
   const [menu, setMenu] = useState<MenuState | null>(null);
 
   /* 点空白、按 Esc、滚动都收起菜单：菜单是临时浮层，不该粘在屏幕上 */
@@ -91,6 +93,13 @@ export function TabBar({ tabs, activeId, onSelect, onClose, onCloseMany }: TabBa
             >
               {tab.label}
             </button>
+            {dirtyIds?.has(tab.id) === true && (
+              <span
+                className="app-tab-dirty"
+                title="这台设备还有未保存的配置改动"
+                aria-label="有未保存的配置改动"
+              />
+            )}
             {tab.id !== 'workbench' && (
               <button
                 type="button"

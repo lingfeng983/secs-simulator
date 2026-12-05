@@ -92,6 +92,40 @@ export interface DeviceBatchResult {
   problems: string[];
 }
 
+/** 工作台批量动作名：一次请求、逐项结果。 */
+export type DeviceBatchAction = 'start' | 'stop' | 'reload' | 'delete' | 'sync-config';
+
+/** 批量动作里单项的结果。 */
+export interface DeviceBatchActionItem {
+  /** 请求里给的标识（会话 id / 设备 id / 配置文件名）。 */
+  device: string;
+  ok: boolean;
+  /** 该单项的 HTTP 状态码（批量请求本身始终是 200）。 */
+  status: number;
+  /** 机器可读的错误码；成功时为空串。 */
+  error: string;
+  /** 人能读懂的原因（校验问题、保存冲突等）。 */
+  message?: string;
+}
+
+/** 批量动作的汇总结果。 */
+export interface DeviceBatchActionOutcome {
+  action: DeviceBatchAction;
+  succeeded: number;
+  failed: number;
+  results: DeviceBatchActionItem[];
+}
+
+/** 批量动作的附加参数（只有 sync-config 用得上）。 */
+export interface DeviceBatchActionOptions {
+  /** 源设备标识（sync-config 必填）。 */
+  source?: string;
+  /** 端口起点。 */
+  portBase?: number;
+  /** device-id 起点。 */
+  deviceIdBase?: number;
+}
+
 export interface Counters {
   emitted?: number;
   rejected?: number;
@@ -119,6 +153,8 @@ export interface SessionSummary {
   lastError: string;
   /** 装载时用的配置文件名;演示会话等无来源时为空串(配置页自动打开用)。 */
   config?: string;
+  /** 正在跑的配置版本号;0 表示未知(演示会话)。与目录里的 revision 比对可知是否落后。 */
+  configRevision?: number;
   counters: Counters;
 }
 
@@ -466,11 +502,63 @@ export interface Catalog {
 
 export const EMPTY_CATALOG: Catalog = { ceids: [], reports: [], svids: [] };
 
+/** 运行时可编辑的目录种类（v2 设备运行时端点）。 */
+export type RuntimeCatalogKind = 'ceid' | 'report' | 'svid';
+
+/** 运行时新增/改写 CEID 的正文。 */
+export interface RuntimeCeidPayload {
+  id: number;
+  slot: string;
+  owner?: string;
+  reports: number[];
+}
+
+/** 运行时新增/改写报告（RPTID）的正文。 */
+export interface RuntimeReportPayload {
+  id: number;
+  slot: string;
+  owner?: string;
+  svids: number[];
+}
+
+/** 运行时新增/改写状态变量（SVID）的正文。 */
+export interface RuntimeSvidPayload {
+  id: number;
+  slot: string;
+  owner?: string;
+  type: string;
+  unit?: string;
+}
+
+export type RuntimeCatalogPayload =
+  | RuntimeCeidPayload
+  | RuntimeReportPayload
+  | RuntimeSvidPayload;
+
+/**
+ * 设备/主机的区域分组（{@code GET/PUT /api/v1/ui/regions}）。
+ *
+ * <p>与设备配置分开存：分组只是"界面怎么组织设备"，不改变设备本身。
+ * 落 config.db 后换机器打开界面也能看到同一份分组。</p>
+ */
+export interface UiRegions {
+  /** 分组名目录；Default 恒在第一位。 */
+  names: string[];
+  /** 配置文件名 → 分组。 */
+  devices: Record<string, string>;
+  /** 主机实例 id → 分组。 */
+  hosts: Record<string, string>;
+}
+
 /** 配置目录里的一个配置文件。 */
 export interface ConfigEntry {
   name: string;
   sizeBytes: number;
   modifiedMs: number;
+  /** 配置里的监听端口(后端解析后随列表返回);0 表示未知/配置不合法。 */
+  port?: number;
+  /** 当前配置版本号;与 SessionSummary.configRevision 比对可知会话是否落后。 */
+  revision?: number;
   /** 新建时记录的模板 id；旧配置没有。 */
   template?: string;
 }
@@ -603,6 +691,12 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
   /** 新建会话；config 为 demo 或配置目录下的文件名。 */
   createSession(config: string, overrides?: SessionOverrides): Promise<number>;
   bulkSessions(params: SessionBulkParams): Promise<SessionBulkResult>;
+  /** 工作台批量动作：一次请求、逐项结果（批量新建见 bulkSessions）。 */
+  batchDevices(
+    action: DeviceBatchAction,
+    devices: readonly string[],
+    options?: DeviceBatchActionOptions,
+  ): Promise<DeviceBatchActionOutcome>;
   /** 断开链路：端口释放、主机连接断开，但设备仍留在列表里可再连（3.0「关闭」语义）。 */
   closeSession(sessionId: string): Promise<number>;
   /** 重新建链（断开态的会话对象复用，模型/钉值/计划启用态原样恢复）。 */
@@ -627,6 +721,16 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
   activeAlarms(sessionId: string): Promise<ActiveAlarm[]>;
   /** SVID / RPTID / CEID 目录。 */
   catalog(sessionId: string): Promise<Catalog>;
+  /** 运行时新增一条目录定义（只作用于当前运行，重载后恢复配置）。 */
+  addCatalogEntry(deviceId: string, kind: RuntimeCatalogKind, body: RuntimeCatalogPayload): Promise<number>;
+  /** 运行时改写一条目录定义。 */
+  updateCatalogEntry(deviceId: string, kind: RuntimeCatalogKind, key: number, body: RuntimeCatalogPayload): Promise<number>;
+  /** 运行时删除一条目录定义。 */
+  removeCatalogEntry(deviceId: string, kind: RuntimeCatalogKind, key: number): Promise<number>;
+  /** 钉住一个状态变量的值（覆盖值定义，直到取消或重载）。 */
+  pinSvidValue(deviceId: string, svid: number, value: number): Promise<number>;
+  /** 取消钉值，回到配置的值定义。 */
+  unpinSvidValue(deviceId: string, svid: number): Promise<number>;
   preview(sessionId: string, fromMs: number, toMs: number, buckets: number, svids?: number[], withEvents?: boolean, planId?: string): Promise<PreviewData>;
   /** 最近审计记录。 */
   audit(limit: number, filters?: AuditFilters): Promise<AuditEntryView[]>;
@@ -646,6 +750,10 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
   messages(sessionId: string, direction: string, limit: number, opts?: MessageHistoryOptions): Promise<MessagePage>;
   /** 配置目录列表。 */
   configs(): Promise<ConfigEntry[]>;
+  /** 设备/主机的区域分组（落 config.db；换机器打开界面也一致）。 */
+  regions(): Promise<UiRegions>;
+  /** 覆盖保存区域分组。 */
+  saveRegions(regions: UiRegions): Promise<void>;
   /** 新建一份配置；templateId 缺省是空骨架，其余取内置设备模板目录里的 id。 */
   createConfig(name: string, templateId?: string): Promise<number>;
   /**
@@ -691,7 +799,13 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
   applyConfigSections(deviceId: string, sections: readonly ConfigSectionName[]): Promise<ConfigSectionApplyResult>;
   /** 取一次性 SSE 票据（30 秒、只能用一次）。 */
   ticket(): Promise<string>;
-  eventsUrl(ticket: string): string;
+  /**
+   * 拼 SSE 地址。
+   *
+   * @param ticket 一次性票据
+   * @param lastEventId 上次收到的最后一帧序号；重连时带上，服务端增量回放断线期间的帧
+   */
+  eventsUrl(ticket: string, lastEventId?: string): string;
   /** 当前日志级别（error/info/debug）。 */
   logLevel(): Promise<string>;
   /** 切换日志级别。 */
@@ -718,6 +832,12 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
   configRevisions(name: string, limit?: number): Promise<Array<{
     revision: number; sha256: string; createdAt: number; createdBy: string; note: string;
   }>>;
+  /** v2:某一历史版本的原文(版本页查看/对比草稿)。 */
+  configRevision(name: string, revision: number): Promise<{ name: string; revision: number; body: string }>;
+  /** v2:回滚到某一历史版本(产生新版本、不删历史;失败带回 problems)。 */
+  revertConfig(name: string, revision: number, expectedModifiedMs: number | null): Promise<{
+    status: number; problems: string[];
+  }>;
   /** 按配置草稿算确定性预览（含事件时间线）；草稿编译失败返回 null。 */
   previewConfigDraft(text: string, fromMs: number, toMs: number, buckets: number, withEvents?: boolean): Promise<PreviewData | null>;
 }

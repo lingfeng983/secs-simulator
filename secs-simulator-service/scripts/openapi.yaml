@@ -66,13 +66,22 @@ paths:
       summary: SSE 报文事件流
       description: |
         使用 `POST /api/v1/ticket` 的一次性票据；不接受长期 token 查询参数。
-        事件名：`message`（报文）、`heartbeat`（时间戳）。
+        事件名：`message`（报文）、`heartbeat`（时间戳）、`gap`（回放窗口未覆盖断点，
+        需要改走历史接口全量补拉），以及 `s6f11`/`alarm`/`session`/`plan-fired`/
+        `device-link`/`host-link`/`config-changed` 七类类型化通知。
+        每帧带 `id:` 序号；重连时可带 `lastEventId` 从回放窗口增量补齐断线期间的帧
+        （浏览器原生重连用 `Last-Event-ID` 请求头，两种来源都认）。
         票据在连接建立时即被消费：若因慢池满返回 503，该票已失效，重连须重新取票。
       parameters:
         - name: ticket
           in: query
           required: true
           schema: { type: string }
+        - name: lastEventId
+          in: query
+          required: false
+          description: 上次收到的最后一帧序号；给了就只补发之后的帧。
+          schema: { type: integer, format: int64 }
       responses:
         '200':
           description: SSE 流
@@ -680,6 +689,31 @@ paths:
                   destroyed: { type: boolean }
         '404': { description: 设备没有在跑（error=device-not-running） }
         '502': { description: 销毁失败（error=destroy-failed） }
+  /api/v2/devices/batch:
+    post:
+      tags: [devices]
+      summary: 批量设备动作（一次请求、逐项结果）
+      description: |
+        工作台的批量启动/停止/重启/删除/同步配置。逐项顺序执行，单项失败不中断整批；
+        响应始终 200，每项带自己的 status/error/message，另给 succeeded/failed 汇总。
+
+        - start / stop / reload：devices 收会话 id 或设备 id
+        - delete：devices 收配置文件名
+        - sync-config：devices 收目标设备，source 为源设备；端口从 portBase 起找空闲，
+          device-id 从 deviceIdBase 起按成功台数递增
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceBatchActionRequest' }
+      responses:
+        '200':
+          description: 逐项结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceBatchActionOutcome' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v2/devices/{id}/config/revisions:
     get:
       tags: [devices]
@@ -690,6 +724,47 @@ paths:
       responses:
         '200': { description: 版本历史数组 }
         '404': { description: 设备不存在 }
+  /api/v2/devices/{id}/config/revisions/{revision}:
+    get:
+      tags: [devices]
+      summary: 读取某一历史版本的配置原文
+      description: |
+        返回该版本的完整正文，用于「版本历史 → 查看原文 / 与当前草稿对比」。
+        历史版本不会因回滚而删除；回滚本身产生一个新版本。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: revision, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: '{name, revision, body}'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, revision, body]
+                properties:
+                  name: { type: string }
+                  revision: { type: integer, format: int64 }
+                  body: { type: string, description: 该版本的配置原文 }
+        '400': { description: 版本号不是正整数 }
+        '404': { description: 设备或版本不存在 }
+  /api/v2/devices/{id}/config/revert/{revision}:
+    post:
+      tags: [devices]
+      summary: 回滚到某一历史版本
+      description: |
+        把该版本的正文当作一次新的保存：产生新版本、保留全部历史，因此回滚也能被再回滚。
+        仍然走编译校验（历史版本不符合当前 schema 时回 422），并支持 `If-Match` 并发保护。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: revision, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: If-Match, in: header, required: false, schema: { type: string }, description: "当前配置的 modifiedMs（取自 GET /api/v1/configs/{name}）" }
+      responses:
+        '200': { description: '{ok:true, name, revertedTo}' }
+        '400': { description: 路径或 If-Match 不合法 }
+        '404': { description: 设备或版本不存在 }
+        '409': { description: 配置在编辑期间被修改过，需重新载入后再回滚 }
+        '422': { description: 该历史版本已不符合当前 schema，未写盘 }
   /api/v2/devices/{id}/runtime/plans:
     get:
       tags: [devices]
@@ -1648,6 +1723,40 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/ui/regions:
+    get:
+      tags: [configs]
+      summary: 设备/主机的区域分组
+      description: |
+        分组是「界面怎么组织设备」，落 config.db（与设备配置同库备份）。
+        没保存过时返回默认空分组；保存前由后端统一清洗（去空白、分组名截到 32 字、
+        非法条目丢弃、分组名去重并把归属里出现的分组补进 names）。
+      responses:
+        '200':
+          description: 区域分组
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UiRegions' }
+    put:
+      tags: [configs]
+      summary: 保存区域分组（覆盖）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UiRegions' }
+      responses:
+        '200':
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/config-templates:
     get:
       tags: [configs]
@@ -1993,6 +2102,36 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '503':
           description: 审计日志不可用
+  /api/v1/metrics:
+    get:
+      tags: [admin]
+      summary: 运行指标（线程/会话/SSE 连接/队列与丢帧/持久化失败）
+      description: |
+        只读，viewer 即可。字段：`threads`（平台线程数，不含虚拟线程）、`sessions`（当前会话数）、
+        `persistFailures`（运行态落库失败累计）、`sse.connections`（活跃 SSE 连接）、
+        `sse.queuedFrames`（所有订阅者待发帧总数）、`sse.droppedFrames`（订阅者队列满而丢帧的累计数）。
+        指标是"现在"的快照，不保证内部一致（同时有连接进出是常态）。
+      responses:
+        '200':
+          description: 指标快照
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, sse]
+                properties:
+                  ok: { type: boolean }
+                  threads: { type: integer }
+                  sessions: { type: integer }
+                  persistFailures: { type: integer, format: int64 }
+                  sse:
+                    type: object
+                    properties:
+                      connections: { type: integer }
+                      queuedFrames: { type: integer }
+                      droppedFrames: { type: integer, format: int64 }
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
   /api/v1/shutdown:
     post:
       tags: [admin]
@@ -2115,6 +2254,10 @@ components:
         units: { type: integer }
         lastError: { type: string }
         config: { type: string, description: 装载时用的配置文件名;演示会话等无来源时为空串 }
+        configRevision:
+          type: integer
+          format: int64
+          description: 正在跑的配置版本号;0 表示未知（演示会话）。与目录里的 revision 比对可知是否落后
         counters: { $ref: '#/components/schemas/Counters' }
     Alarm:
       type: object
@@ -2383,6 +2526,57 @@ components:
           type: string
           nullable: true
         elapsedMs: { type: integer, format: int64 }
+    DeviceBatchActionRequest:
+      type: object
+      required: [action, devices]
+      properties:
+        action:
+          type: string
+          enum: [start, stop, reload, delete, sync-config]
+        devices:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { type: string }
+        source: { type: string, description: sync-config 的源设备标识 }
+        portBase: { type: integer, minimum: 1, maximum: 65535, default: 5100 }
+        deviceIdBase: { type: integer, minimum: 0, maximum: 32767, default: 0 }
+    DeviceBatchActionItem:
+      type: object
+      required: [device, ok, status, error]
+      properties:
+        device: { type: string }
+        ok: { type: boolean }
+        status: { type: integer }
+        error: { type: string }
+        message: { type: string }
+    DeviceBatchActionOutcome:
+      type: object
+      required: [ok, action, succeeded, failed, results]
+      properties:
+        ok: { type: boolean }
+        action: { type: string }
+        succeeded: { type: integer }
+        failed: { type: integer }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/DeviceBatchActionItem' }
+    UiRegions:
+      type: object
+      required: [names, devices, hosts]
+      properties:
+        names:
+          type: array
+          description: 分组名目录（Default 恒在第一位）
+          items: { type: string, maxLength: 32 }
+        devices:
+          type: object
+          description: 配置文件名 → 分组
+          additionalProperties: { type: string, maxLength: 32 }
+        hosts:
+          type: object
+          description: 主机实例 id → 分组
+          additionalProperties: { type: string, maxLength: 32 }
     ConfigEntry:
       type: object
       required: [name, sizeBytes, modifiedMs]
@@ -2390,6 +2584,14 @@ components:
         name: { type: string }
         sizeBytes: { type: integer, format: int64 }
         modifiedMs: { type: integer, format: int64 }
+        port:
+          type: integer
+          description: 配置里的监听端口（后端解析后随列表返回）;0 表示未知或配置当前不合法
+        revision:
+          type: integer
+          format: int64
+          description: 配置当前版本号;与会话的 configRevision 比对可知运行中是否落后
+        template: { type: string, description: 新建时记录的模板 id；老配置没有 }
     ConfigProblems:
       type: object
       description: 校验/保存失败的问题清单；没有 `error` 字段

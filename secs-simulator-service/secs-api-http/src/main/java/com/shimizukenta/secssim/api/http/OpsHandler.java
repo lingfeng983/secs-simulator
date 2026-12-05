@@ -7,7 +7,7 @@ import java.util.Map;
 import com.sun.net.httpserver.HttpExchange;
 
 /**
- * 运维域：工作台总览、报文历史、审计留痕、日志级别。
+ * 运维域：工作台总览、报文历史、审计留痕、日志级别、运行指标。
  */
 final class OpsHandler extends HttpSupport {
 
@@ -19,8 +19,12 @@ final class OpsHandler extends HttpSupport {
     private static final int AUDIT_LIMIT_DEFAULT = 200;
     private static final int AUDIT_LIMIT_MAX = 1000;
 
-    OpsHandler(ApiContext context, AccessControl access, AuditSink audit) {
+    /** 流式推送域：指标里的 SSE 连接/队列/丢帧只有它知道。 */
+    private final StreamHandler streams;
+
+    OpsHandler(ApiContext context, AccessControl access, AuditSink audit, StreamHandler streams) {
         super(context, access, audit);
+        this.streams = streams;
     }
 
 
@@ -40,6 +44,42 @@ final class OpsHandler extends HttpSupport {
         }
         String body = this.context.overviewJson();
         respond(ex, 200, body == null ? "{\"sessions\":[]}" : body);
+    }
+
+
+    /**
+     * GET /api/v1/metrics：给运维与监控用的运行指标。
+     *
+     * <p>只读，{@link ApiRole#VIEWER} 即可。内容分两半：会话数/线程数/持久化失败数
+     * 来自运行时（{@code metricsFragment}），SSE 连接数/待发帧数/丢帧数只有这一层知道——
+     * 运行时并不持有 HTTP 连接。两半拼成一个对象，字段含义写进 README。</p>
+     */
+    void handleMetrics(HttpExchange ex) throws IOException {
+        /* HttpServer 按前缀匹配：/api/v1/metricsXYZ 也会进这里 */
+        if (!requireExactPath(ex, ApiPaths.METRICS)) {
+            return;
+        }
+        if (!requireRole(ex, ApiRole.VIEWER)) {
+            return;
+        }
+        if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
+            respondMethodNotAllowed(ex, "GET");
+            return;
+        }
+
+        /* 片段必须以逗号开头，与 extraHealthJson 同一约定：写坏了宁可丢掉，
+           也不能让整份指标变成非法 JSON */
+        String extra = this.context.metricsFragment();
+        if (extra == null || !extra.startsWith(",")) {
+            extra = "";
+        }
+
+        respond(ex, 200, "{\"ok\":true"
+                + ",\"sse\":{\"connections\":" + this.streams.activeStreams()
+                + ",\"queuedFrames\":" + this.streams.queuedFrames()
+                + ",\"droppedFrames\":" + this.streams.droppedFrames() + "}"
+                + extra
+                + "}");
     }
 
 

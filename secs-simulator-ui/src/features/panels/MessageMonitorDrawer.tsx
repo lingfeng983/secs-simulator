@@ -196,47 +196,65 @@ export function MessageMonitorDrawer({
   }, [messages, paused]);
   const source = paused ? frozenRef.current : messages;
   /* reduce 代替 Math.max(...map)：5000 条缓冲展开成参数会爆栈，且并入 useMemo 不再每次渲染重算 */
-  const maxAt = useMemo(() => source.reduce((max, message) => Math.max(max, message.at), 0), [source]);
+  /* 报文按时间升序（mergeMessages 保证），最后一条就是最新一条：
+     以前每条追加都要把 5000 条 reduce 一遍求最大值，纯属白烧 */
+  const maxAt = source.length === 0 ? 0 : source[source.length - 1].at;
   const cutoff = nowMs - windowMin * 60_000;
 
-  const filtered = useMemo(() => source.filter((message) => {
-    if (message.at <= clearAfter) {
-      return false;
-    }
-    /* 默认只回看最近 N 分钟 */
-    if (message.at < cutoff) {
-      return false;
-    }
-    /* 「全部渠道」：不过滤对象——设备与主机两侧的副本都可见（评审/用户要求） */
-    if (activeTarget !== null && activeTarget.kind !== 'all') {
-      if (activeTarget.kind === 'host') {
-        if (message.hostId !== activeTarget.id) {
-          return false;
-        }
-      } else if (message.sessionId !== activeTarget.id
-        || (message.hostId ?? '') !== ''
-        || message.perspective === 'host') {
-        return false;
+  const filtered = useMemo(() => {
+    /* 先按时间窗二分出起点，再逐条过滤：窗口内本来就只有这一小段，
+       把 5000 条全走一遍纯属浪费——这是每 150ms 都跑一次的高频路径。 */
+    const lower = Math.max(cutoff, clearAfter);
+    let low = 0;
+    let high = source.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (source[mid].at < lower) {
+        low = mid + 1;
+      } else {
+        high = mid;
       }
     }
-    const sent = message.perspective === 'host'
-      ? message.direction === 'in'
-      : message.direction === 'out';
-    if (direction === 'sent' && !sent) {
-      return false;
-    }
-    if (direction === 'recv' && sent) {
-      return false;
-    }
-    const sfKey = sf.trim().toLowerCase().replace(/\s+/g, '');
-    if (sfKey !== '' && !`s${message.stream}f${message.function}`.startsWith(sfKey)) {
-      return false;
-    }
-    if (keyword.trim() !== '' && !message.body.toLowerCase().includes(keyword.trim().toLowerCase())) {
-      return false;
-    }
-    return true;
-  }), [source, clearAfter, cutoff, activeTarget, direction, sf, keyword]);
+    const recent = low === 0 ? source : source.slice(low);
+    return recent.filter((message) => {
+      if (message.at <= clearAfter) {
+        return false;
+      }
+      /* 默认只回看最近 N 分钟 */
+      if (message.at < cutoff) {
+        return false;
+      }
+      /* 「全部渠道」：不过滤对象——设备与主机两侧的副本都可见（评审/用户要求） */
+      if (activeTarget !== null && activeTarget.kind !== 'all') {
+        if (activeTarget.kind === 'host') {
+          if (message.hostId !== activeTarget.id) {
+            return false;
+          }
+        } else if (message.sessionId !== activeTarget.id
+          || (message.hostId ?? '') !== ''
+          || message.perspective === 'host') {
+          return false;
+        }
+      }
+      const sent = message.perspective === 'host'
+        ? message.direction === 'in'
+        : message.direction === 'out';
+      if (direction === 'sent' && !sent) {
+        return false;
+      }
+      if (direction === 'recv' && sent) {
+        return false;
+      }
+      const sfKey = sf.trim().toLowerCase().replace(/\s+/g, '');
+      if (sfKey !== '' && !`s${message.stream}f${message.function}`.startsWith(sfKey)) {
+        return false;
+      }
+      if (keyword.trim() !== '' && !message.body.toLowerCase().includes(keyword.trim().toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
+  }, [source, clearAfter, cutoff, activeTarget, direction, sf, keyword]);
 
   /* 收发计数并入 useMemo：不在渲染体里每次全量循环 */
   const { recvCount, sentCount } = useMemo(() => {

@@ -11,6 +11,8 @@ import { hostSimApi } from './hostsim';
 import { hostsV2Api } from './hostsV2';
 import { messageApi } from './messages';
 import { paramTemplateApi } from './paramTemplates';
+import { regionsApi } from './regions';
+import { runtimeEditApi } from './runtimeEdits';
 import { sessionApi } from './sessions';
 
 export * from './types';
@@ -27,5 +29,7 @@ export function createClient(): ApiClient {
     ...hostSimApi,
     ...hostsV2Api,
     ...paramTemplateApi,
+    ...regionsApi,
+    ...runtimeEditApi,
   };
 }

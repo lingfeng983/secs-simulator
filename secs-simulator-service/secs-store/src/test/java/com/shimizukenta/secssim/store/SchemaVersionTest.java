@@ -79,7 +79,7 @@ class SchemaVersionTest {
             Schema.apply(connection, true, dbFile, true);
             assertEquals(Schema.VERSION, Schema.readVersion(connection));
             assertFalse(tableExists(connection, "legacy_marker"), "旧结构应被清掉");
-            assertEquals(9, countTables(connection), "config.db 只应剩 9 张表");
+            assertEquals(10, countTables(connection), "config.db 只应剩 10 张表");
         }
         assertTrue(hasBackupFile(), "重建前必须先备份成 <db>.bak.<时间戳>");
     }
@@ -128,7 +128,7 @@ class SchemaVersionTest {
             for (String table : projectionTables) {
                 assertFalse(tableExists(connection, table), "投影表应已删除: " + table);
             }
-            assertEquals(9, countTables(connection));
+            assertEquals(10, countTables(connection));
         }
     }
 

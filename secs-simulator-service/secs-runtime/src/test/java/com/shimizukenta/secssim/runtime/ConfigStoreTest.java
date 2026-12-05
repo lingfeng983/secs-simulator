@@ -85,6 +85,40 @@ class ConfigStoreTest {
         assertTrue(json.contains("\"modifiedMs\":"), json);
     }
 
+    @Test
+    void listJsonCarriesPortAndRevision() throws Exception {
+        write("line1.json", config("line1"));
+        String json = this.store.listJson();
+        /* 列表直接给出端口，界面才不用逐份读全文去解析 session.port */
+        assertTrue(json.contains("\"port\":5010"), json);
+        assertTrue(json.contains("\"revision\":1"), json);
+
+        /* 改一次配置：端口跟着新正文走，版本号前进（界面据此判断"运行中已落后"） */
+        write("line1.json", config("line1").replace("\"port\": 5010", "\"port\": 5110"));
+        String updated = this.store.listJson();
+        assertTrue(updated.contains("\"port\":5110"), updated);
+        assertTrue(updated.contains("\"revision\":2"), updated);
+    }
+
+    @Test
+    void revertRestoresRevisionBodyAndKeepsHistory() throws Exception {
+        write("line1.json", config("line1"));
+        write("line1.json", config("line1").replace("\"port\": 5010", "\"port\": 5110"));
+        assertEquals(Long.valueOf(2L), this.store.revision("line1.json"));
+
+        /* 历史原文必须读得回来：版本页的「查看原文」靠它 */
+        String v1 = this.store.revisionJson("line1.json", 1);
+        assertTrue(v1 != null && v1.contains("5010"), String.valueOf(v1));
+        assertNull(this.store.revisionJson("line1.json", 99), "不存在的版本返回 null");
+
+        assertEquals(ConfigOutcome.OK, this.store.revert("line1.json", 1, null).outcome());
+        assertTrue(read("line1.json").contains("\"port\": 5010"), "回滚后正文回到 v1");
+
+        /* 回滚不删历史：v2 仍然读得到，且回滚本身产生了 v3 */
+        assertEquals(Long.valueOf(3L), this.store.revision("line1.json"));
+        assertTrue(this.store.revisionJson("line1.json", 2) != null, "被回滚掉的那一版也要留在历史里");
+    }
+
     /**
      * 正文与修改时间必须来自同一次读取。
      *
