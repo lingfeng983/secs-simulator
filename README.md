@@ -554,7 +554,7 @@ scripts/package-linux.sh --skip-jars  # 复用各模块 target/*.jar
 # 1. 把版本号同步到 16 处（pom / BuildInfo / 两个 package.json / tauri.conf.json / Cargo.toml）
 # 2. 写 docs/reports/release-notes-<版本>.md（Release 正文取自它，缺了流水线直接失败）
 # 3. 提交后打 tag 推送
-git tag v3.5.4 && git push origin v3.5.4
+git tag v3.5.5 && git push origin v3.5.5
 ```
 
 流水线依次做：版本一致性校验（tag 必须与 `pom.xml` 相等）→ 后端双平台测试 + 前端测试
@@ -616,6 +616,7 @@ Linux 服务端包 → 两个产物挂到同一个 GitHub Release。
 - [ADR 0018 · 内网工具全放行](docs/adr/0018-intranet-open-access.md) — 监听 0.0.0.0、移除 Host/Origin 防护（2026-11-14）
 - [结构收敛验收报告 2026-11-09](docs/reports/refactor-2026-11-09.md)
 - [前端代码与页面功能分析 2026-11-23](docs/reports/frontend-analysis-2026-11-23.md) — 规模/分层/数据流、页面功能清单、17 条问题与四批次改进建议；第八节是实施记录（已全部落地）
+- [3.5.5 发布说明](docs/reports/release-notes-3.5.5.md) — 补发版：修掉样式令牌用例把 Linux 绝对路径改成相对路径的缺陷（3.5.4 流水线因此全红、无产物），产物内容与 3.5.4 一致
 - [3.5.4 发布说明](docs/reports/release-notes-3.5.4.md) — 缺陷修复版：全量评审 P0/P1 落地、后端停启时 Vite 代理刷屏从根上断掉、发版改由 GitHub Actions 产出 Windows 与 Linux 三种包
 - [3.5.3 发布说明](docs/reports/release-notes-3.5.3.md) — 缺陷修复版：全量评审的 P0/P1 全部修复（草稿基线、台账无界增长、发送阻塞心跳、HTTP 语义、跨站写），CI 的 error/warning 注解清零
 - [3.5.2 发布说明](docs/reports/release-notes-3.5.2.md) — 缺陷修复版：值来源校验收口、分段保存与心跳锁一致、P0 专项测试与门禁自证

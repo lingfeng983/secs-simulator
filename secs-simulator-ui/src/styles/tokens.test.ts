@@ -26,7 +26,9 @@ async function readStyleFiles(): Promise<Array<{ name: string; css: string }>> {
     readdirSync: (path: string) => string[];
     statSync: (path: string) => { isDirectory: () => boolean };
   };
-  const root = new URL('.', import.meta.url).pathname.replace(/^\//, '');
+  /* pathname 在 Windows 上是 /E:/...（盘符前多一个斜杠），在 Linux 上是 /home/...。
+     只有盘符前那个斜杠该剥；无条件剥掉开头斜杠会让 Linux 上的绝对路径变成相对路径。 */
+  const root = new URL('.', import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/, '');
   const result: Array<{ name: string; css: string }> = [];
   const walk = (folder: string, prefix: string): void => {
     for (const entry of fs.readdirSync(folder)) {
