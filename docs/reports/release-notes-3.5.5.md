@@ -87,14 +87,35 @@ maven_repo="$( cd "$SERVICE" && mvn -B -q -o help:evaluate \
 `$HOME/.m2/repository`（紧随其后的判空逻辑本来就处理这种情况），不再让探测失败
 把整个打包带走。
 
-## 五、升级须知
+## 五、故障四：T7 用例把连接重置当成"还没关闭"
+
+同一轮重发里，Windows runner 上的后端测试又红了一条：
+
+```
+HsmsSsIntegrationTest.silentPreSelectPeerIsDroppedByT7:249->awaitCondition:86
+  condition not met within 8000 ms
+```
+
+用例要验证「预选阶段一言不发的对端会被 T7 踢掉」，判定方式是裸
+`client.getInputStream().read() < 0`（读到 EOF）。两个问题：
+
+- 裸 `read()` 会一直阻塞，`awaitCondition` 的 8 秒预算实际上轮不到检查；
+- Windows 上被动侧关闭连接偶发发 RST 而不是 FIN，此时 `read()` 抛
+  `SocketException` 而不是返回 -1，被 `catch (IOException) { return false; }`
+  判成"还没关"，于是一直空转到超时。
+
+**修复**：抽成 `peerClosed(Socket)`——`SO_TIMEOUT` 300ms 让轮询能看截止时间，
+EOF 与连接重置都算"已关闭"。同一文件里另外两处同样的写法
+（超长报文、短帧）一并改掉，它们只是这次没被抽中。
+
+## 六、升级须知
 
 - 配置文件格式、数据库 schema、HTTP API 形状与 3.5.4 **完全一致**，无迁移动作。
 - 从 3.5.3 升级的用户，3.5.4 说明里的行为变更（413 状态码、跨站写 403、
   保存期校验收紧、事件台账裁剪、512 并发门等）在这一版同样生效，见
   [3.5.4 发布说明](release-notes-3.5.4.md)。
 
-## 六、验证
+## 七、验证
 
 | 检查 | 结果 |
 |---|---|
@@ -103,11 +124,11 @@ maven_repo="$( cd "$SERVICE" && mvn -B -q -o help:evaluate \
 | 前端 `tsc --noEmit` | 通过 |
 | 前端文案门禁 `check-ui-words.ps1` | 通过（145 文件 / 7459 条文案） |
 | 前端 Vitest | 57 文件 / 365 用例全过 |
-| 后端 `mvn -B test` | 全部模块 BUILD SUCCESS |
+| 后端 `mvn -B test` | 全部模块 BUILD SUCCESS（含 `secs-protocol` 68 用例） |
 | `scripts/package-linux.sh` | `bash -n` 语法通过；实际打包由 CI 的两个 Linux 包产物验证 |
 | 版本一致性（9 个 pom / BuildInfo / 两个 package.json+lock / tauri.conf.json / Cargo.toml+lock） | 全部 3.5.5 |
 
-## 七、产物
+## 八、产物
 
 | 产物 | 平台 | 目标机要求 |
 |---|---|---|

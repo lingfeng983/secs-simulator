@@ -96,6 +96,28 @@ class HsmsSsIntegrationTest {
         }
     }
 
+    /**
+     * 对端是否已经把这条连接丢了：读到 EOF 或连接被重置都算。
+     *
+     * <p>用 SO_TIMEOUT 而不是裸 {@code read()}：裸 read 会一直阻塞，
+     * {@link #awaitCondition} 的截止时间根本轮不到检查。而 Windows runner 上
+     * 被动关闭偶发 RST，那时 read 抛 {@link java.net.SocketException} 而不是
+     * 返回 -1，只认 EOF 会把"已关闭"判成"还没关"——v3.5.5 发版时 T7 用例
+     * 就是这样在 8 秒预算里空转到超时。</p>
+     */
+    private static boolean peerClosed(Socket socket) {
+        try {
+            socket.setSoTimeout(300);
+            return socket.getInputStream().read() < 0;
+        }
+        catch ( SocketTimeoutException e ) {
+            return false;
+        }
+        catch ( IOException e ) {
+            return true;
+        }
+    }
+
     private void awaitLog(Predicate<SecsLog> pred, long timeoutMs) {
         awaitCondition(() -> {
             synchronized ( logs ) {
@@ -246,14 +268,7 @@ class HsmsSsIntegrationTest {
         try ( Socket client = new Socket("127.0.0.1", port) ) {
             /* connected, but not a single byte is sent */
 
-            awaitCondition(() -> {
-                try {
-                    return client.getInputStream().read() < 0;   /* EOF */
-                }
-                catch ( IOException e ) {
-                    return false;
-                }
-            }, 8000L);
+            awaitCondition(() -> peerClosed(client), 8000L);
 
             awaitLog(log -> isThrowable(log, HsmsSsTimeoutT7Exception.class), 5000L);
         }
@@ -404,14 +419,7 @@ class HsmsSsIntegrationTest {
                     && String.valueOf(((SecsThrowableLog) log).getCause().getMessage())
                         .contains("too long message: 90"), 8000L);
 
-            awaitCondition(() -> {
-                try {
-                    return client.getInputStream().read() < 0;   /* EOF */
-                }
-                catch ( IOException e ) {
-                    return false;
-                }
-            }, 8000L);
+            awaitCondition(() -> peerClosed(client), 8000L);
         }
     }
 
@@ -467,14 +475,7 @@ class HsmsSsIntegrationTest {
                     && String.valueOf(((SecsThrowableLog) log).getCause().getMessage())
                         .contains("short frame: length=5"), 8000L);
 
-            awaitCondition(() -> {
-                try {
-                    return client.getInputStream().read() < 0;   /* EOF */
-                }
-                catch ( IOException e ) {
-                    return false;
-                }
-            }, 8000L);
+            awaitCondition(() -> peerClosed(client), 8000L);
         }
     }
 
