@@ -1,7 +1,7 @@
 # secs-runtime 运行时装配层专项评审（维度 04：并发 / 生命周期 / 热重载 / Trace / 压测）
 
 - 评审日期：2026-11-24
-- 范围：`secs-simulator-service/secs-runtime/src/main/java`（80 文件），重点 HsmsSessionRuntime 及协作者、SessionLauncher、RuntimeContext/RuntimeApi、HostSimRegistry、BurstRunner、Bootstrap 停机路径；测试覆盖参考 secs-runtime/src/test（29 文件）与 secs-cli/src/test（26 文件）。
+- 范围：`../../secs-simulator-service/secs-runtime/src/main/java`（80 文件），重点 HsmsSessionRuntime 及协作者、SessionLauncher、RuntimeContext/RuntimeApi、HostSimRegistry、BurstRunner、Bootstrap 停机路径；测试覆盖参考 secs-runtime/src/test（29 文件）与 secs-cli/src/test（26 文件）。
 - 方法：只读通读 + grep 采样；所有结论附 `文件:行号` 与逐字摘录；未读到的部分明确标注"未核实"。
 
 ## 现状概述

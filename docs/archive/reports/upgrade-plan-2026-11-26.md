@@ -72,7 +72,7 @@
 - **问题**：重载失败回滚（R1b）与 S2F15 并发写（S3）只有 store 层乐观锁测试，缺少会话层故障注入。
 - **动作**：为 `SessionManager` 引入包内可见的测试工厂或注入接口，不改变生产代码可见性；构造重载失败与双写竞争场景。
 - **验收**：重载失败后旧会话仍可用且返回明确错误；双写一成一败（409），失败方不覆盖成功方；不新增生产 API。
-- **来源**：`secs-app/.../session/SessionManager.java:20`；`research/fix-log-runtime.md:34`。
+- **来源**：`secs-app/.../session/SessionManager.java:20`；`../research`。
 - **工作量**：M
 
 ### UP-05 ArchUnit 门禁自证有效

@@ -263,6 +263,6 @@ foreach ($violation in ($violations | Sort-Object File, Line)) {
     Write-Host ("  {0}:{1}: [{2}] {3}" -f $violation.File, $violation.Line, $violation.Words, $violation.Snippet)
 }
 Write-Host ''
-Write-Host '改法：换成"用户能做的事/能看到的结果"。对照表见 docs/design/redesign-2026-11-12.md §3.5。'
+Write-Host '改法：换成"用户能做的事/能看到的结果"。对照表见 docs/archive/design/redesign-2026-11-12.md §3.5。'
 if ($Fix) { exit 0 }
 exit 1

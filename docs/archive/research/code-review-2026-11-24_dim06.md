@@ -1,6 +1,6 @@
 # HTTP API 层专项评审（维度 06：实现质量 + openapi 契约一致性）
 
-- 日期：2026-11-24；范围：`secs-simulator-service/secs-api-http/src/main/java`（35 个主源文件）+ `scripts/openapi.yaml` + 历史审计抽查 + 测试目录盘点。
+- 日期：2026-11-24；范围：`../../secs-simulator-service/secs-api-http/src/main/java`（35 个主源文件）+ `scripts/openapi.yaml` + 历史审计抽查 + 测试目录盘点。
 - 方式：只读评审（read_file / grep / glob），未运行任何构建或测试。
 - 前提：ADR-0018（内网开放访问：无鉴权、CORS 全放行、默认 0.0.0.0）为已接受决策，本报告不将其列为缺陷，只评估该决策下的剩余风险。
 

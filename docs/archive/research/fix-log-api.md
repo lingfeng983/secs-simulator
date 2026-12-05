@@ -1,13 +1,13 @@
 # API 契约缺口修复日志（fix-log-api）
 
 - 日期：2026-11-24
-- 依据：`research/code-review-2026-11-24_dim06.md`（C1-C5、P3-1 及问题清单）
+- 依据：`code-review-2026-11-24_dim06.md`（C1-C5、P3-1 及问题清单）
 - 改动范围（仅限授权文件）：
-  - `secs-simulator-service/scripts/openapi.yaml`
-  - `secs-simulator-service/scripts/check-openapi.py`
-  - `secs-simulator-service/scripts/check.ps1`
-  - `secs-simulator-service/scripts/openapi-paths.txt`（新建）
-  - `secs-simulator-service/secs-api-http/src/main/java/com/shimizukenta/secssim/api/http/HttpApiServer.java`
+  - `../../secs-simulator-service/scripts/openapi.yaml`
+  - `../../secs-simulator-service/scripts/check-openapi.py`
+  - `../../secs-simulator-service/scripts/check.ps1`
+  - `../../secs-simulator-service/scripts/openapi-paths.txt`（新建）
+  - `../../secs-simulator-service/secs-api-http/src/main/java/com/shimizukenta/secssim/api/http/HttpApiServer.java`
 
 ## 逐条状态
 

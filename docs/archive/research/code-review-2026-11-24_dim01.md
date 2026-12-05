@@ -1,13 +1,13 @@
 # 架构与模块依赖约束专项评审（dim01）
 
 - 评审日期：2026-11-24
-- 范围：`secs-simulator-service/` 父 POM + 8 模块、ArchitectureTest、源码 import 抽查、超长类、ADR-0016 / ADR-0020 一致性
+- 范围：`../../secs-simulator-service` 父 POM + 8 模块、ArchitectureTest、源码 import 抽查、超长类、ADR-0016 / ADR-0020 一致性
 - 方法：只读静态分析（read_file / grep / 行数统计）；未运行构建或测试
 - 交付说明：本文件由子评审员完成调查、父 Agent 代为落盘（子任务工具预算耗尽），内容原样保留
 
 ## 现状概述
 
-父 POM（`secs-simulator-service/pom.xml`）管理 8 个模块，JDK 25（`maven.compiler.release=25`，第 37 行），enforcer 在 validate 阶段拦截 JDK 版本（第 96-102 行），compiler pluginManagement 统一 `-Xlint:all,-missing-explicit-ctor` + `-Werror`（第 126-129 行）。全仓（secs-simulator-service 下）grep `enable-preview` **零匹配**，铁律 2 成立。
+父 POM（`../../secs-simulator-service/pom.xml`）管理 8 个模块，JDK 25（`maven.compiler.release=25`，第 37 行），enforcer 在 validate 阶段拦截 JDK 版本（第 96-102 行），compiler pluginManagement 统一 `-Xlint:all,-missing-explicit-ctor` + `-Werror`（第 126-129 行）。全仓（secs-simulator-service 下）grep `enable-preview` **零匹配**，铁律 2 成立。
 
 实际依赖图（据各模块 pom.xml 逐一读取）：
 
@@ -112,7 +112,7 @@ com.shimizukenta.jsonhub.JsonHubBuilder b = com.shimizukenta.jsonhub.JsonHub.get
 
 ### 2. ArchitectureTest 强制力度
 
-文件：`secs-simulator-service/secs-runtime/src/test/java/com/shimizukenta/secssim/arch/ArchitectureTest.java`（94 行，已通读）。
+文件：`../../secs-simulator-service/secs-runtime/src/test/java/com/shimizukenta/secssim/arch/ArchitectureTest.java`（94 行，已通读）。
 
 **它检查什么**（6 条规则）：
 - core ↛ app/api/runtime/cli（第 34-40 行）

@@ -1,18 +1,15 @@
-﻿# 安装包打包：全仓唯一入口。
+﻿# Windows 安装程序打包：Tauri（NSIS），桌面壳（前端内嵌）+ secs-sim.exe（原生镜像本机后端）。
 #
-#   -Target Windows  Tauri（NSIS）安装程序：桌面壳（前端内嵌）+ secs-sim.exe（原生镜像本机后端）
-#   -Target Linux    Linux 服务端 zip：模块 jar + 前端 + start-server.sh（目标机需 JDK 25+）
-#   -Target All      两个都打（默认）
+# 只出 Windows 包。Linux 服务端包是原生形态（目标机不需要 JDK），由
+# scripts/package-linux-native.sh 在 Linux 上打，发版时由 CI 产出——
+# 不在本脚本里，也不再有"jar + 目标机装 JDK"的 Linux 包。
 #
-# 产物统一放在 scripts/out/（.gitignore 已忽略）。装好后两种用法二选一：
+# 产物落在 scripts/out/（.gitignore 已忽略）。装好后两种用法二选一：
 #   1.「本机运行」：启动打包进去的 secs-sim.exe（原生镜像，无需 JVM），界面连本机；
-#   2.「连接服务器」：不启动本机后端，直接加载 Linux 服务端 zip 托管的页面。
+#   2.「连接服务器」：不启动本机后端，直接加载 Linux 服务端托管的页面。
 param(
-    [ValidateSet('Windows', 'Linux', 'All')]
-    [string]$Target = 'All',
-    [switch]$SkipNative,     # Windows：复用 secs-cli/target/secs-sim.exe
-    [switch]$SkipJars,       # Linux：复用各模块 target/*.jar
-    [switch]$SkipFrontend    # 共用：复用 secs-simulator-ui/dist
+    [switch]$SkipNative,     # 复用 secs-cli/target/secs-sim.exe
+    [switch]$SkipFrontend    # 复用 secs-simulator-ui/dist
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,7 +108,7 @@ foreach ($pkg in @((Join-Path $ui 'package.json'), (Join-Path $gui 'package.json
 }
 Write-Host "--- version: ui/gui package.json 亦一致 ---"
 
-# ---- 前端产物（安装程序内置；Linux 包由服务端 --web-root 同源托管）----
+# ---- 前端产物（安装程序内置；Linux 服务端包另由 CI 构建，不走这里）----
 function Build-FrontendIfNeeded {
     if (-not $SkipFrontend) {
         # 子进程用 Start-Process -Wait 跑，输出直接进控制台、不进管道：
@@ -316,143 +313,7 @@ function Invoke-WindowsPackage {
     Write-Host "内含: 桌面壳(前端内嵌) + secs-sim.exe(本机后端)"
 }
 
-# ---- Linux：服务端 zip（模块 jar + 前端 + 启动脚本）----
-function Invoke-LinuxPackage {
-    Write-Host ''
-    Write-Host '=== Linux 服务端包（jar + web + start-server.sh）==='
-    $web = Build-FrontendIfNeeded
-
-    # 模块 jar（JVM 形态，无需原生镜像）
-    if (-not $SkipJars) {
-        Write-Host '--- maven jars ---'
-        Push-Location $service
-        try {
-            $prevPref = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            try {
-                & mvn.cmd -B -q '-DskipTests' package 2>&1 | ForEach-Object { Write-Host $_ }
-                if ($LASTEXITCODE -ne 0) { throw 'maven package failed' }
-            } finally {
-                $ErrorActionPreference = $prevPref
-            }
-        } finally {
-            Pop-Location
-        }
-    }
-
-    # secs-cli 提供进程入口 CliMain，必须进包；classpath 顺序见 start-server.sh
-    # secs-store 是 3.0 的配置/运行态持久化层（config.db + runtime.db，ADR 0017），
-    # 漏了它打包脚本自己能跑通、启动时才 NoClassDefFoundError
-    $modules = 'secs-cli','secs-runtime','secs-api-http','secs-app','secs-store','secs-core','secs-protocol','secs-json'
-    foreach ($module in $modules) {
-        $jar = Join-Path $service "$module/target/$module-$version.jar"
-        if (-not (Test-Path $jar)) {
-            throw "缺少 $module-$version.jar（先构建，或去掉 -SkipJars）"
-        }
-        if ($SkipJars) {
-            Test-ArtifactFreshness -Artifact $jar -SourceDir $service -Label "模块 jar $module"
-        }
-    }
-
-    # sqlite-jdbc（3.0 M0 / ADR 0017）：唯一 JNI 依赖，jar 进包进 classpath，
-    # Linux 平台 .so 另放 native/ 供排障直接替换（JVM 下 sqlite-jdbc 会自解压）
-    $pomText = Get-Content (Join-Path $service 'pom.xml') -Raw
-    if ($pomText -notmatch 'sqlite-jdbc</artifactId>\s*<version>([^<]+)</version>') {
-        throw 'pom.xml 里找不到 sqlite-jdbc 的版本号（依赖管理段被改动了？）'
-    }
-    $sqliteVersion = $Matches[1]
-    $sqliteJar = Find-MavenArtifact "org/xerial/sqlite-jdbc/$sqliteVersion/sqlite-jdbc-$sqliteVersion.jar"
-    if ($null -eq $sqliteJar) { throw "缺少 sqlite-jdbc-$sqliteVersion.jar（先 mvn package 拉取依赖）" }
-
-    # 组装
-    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-    $stage = Join-Path $outDir "secs-sim-server-$version-linux"
-    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'web') | Out-Null
-    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'thirdparty') | Out-Null
-    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'native') | Out-Null
-
-    foreach ($module in $modules) {
-        # 目标名去掉版本号：start-server.sh 的 classpath 按 <module>.jar 引用，升级换版本不用改脚本
-        Copy-Item (Join-Path $service "$module/target/$module-$version.jar") (Join-Path $stage "$module.jar")
-    }
-    Copy-Item $sqliteJar (Join-Path $stage 'thirdparty/sqlite-jdbc.jar')
-    # 平台 .so 随包发布（3.0 M0）：JVM 下由 sqlite-jdbc 自解压，这份给排障/替换用
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $sqliteZip = [System.IO.Compression.ZipFile]::OpenRead($sqliteJar)
-    try {
-        $soEntry = $sqliteZip.Entries | Where-Object { $_.FullName -eq 'org/sqlite/native/Linux/x86_64/libsqlitejdbc.so' }
-        if ($null -eq $soEntry) { throw "sqlite-jdbc jar 里没有 Linux 本地库（版本 $sqliteVersion）" }
-        [System.IO.Compression.ZipFileExtensions]::ExtractToFile(
-            $soEntry, (Join-Path $stage 'native/libsqlitejdbc.so'), $true)
-    } finally {
-        $sqliteZip.Dispose()
-    }
-    Copy-Item "$web/*" (Join-Path $stage 'web') -Recurse
-    Copy-Item (Join-Path $service 'scripts/packaging/start-server.sh') $stage
-    Copy-Item (Join-Path $service 'scripts/packaging/README-linux.txt') (Join-Path $stage 'README.txt')
-    # 配置格式说明随包发布。文件名带 schema 版本，升版（v5 → v7）时这里必须跟着改：
-    # 漏改的话前面全绿，最后一步 Copy-Item 才报"找不到 schema-v5.md"，白等一次打包。
-    $schemaDoc = Join-Path $root 'docs/guides/schema-v7.md'
-    if (-not (Test-Path $schemaDoc)) {
-        $found = Get-ChildItem (Join-Path $root 'docs/guides') -Filter 'schema-*.md' -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.Name }
-        throw "缺少配置格式说明: $schemaDoc（docs/guides 里现有: $($found -join ', ')）"
-    }
-    Copy-Item $schemaDoc (Join-Path $stage 'docs-schema-v7.md')
-    Set-Content -Path (Join-Path $stage 'VERSION') -Value $version -Encoding ASCII
-    (Get-Content (Join-Path $stage 'README.txt') -Raw -Encoding UTF8).Replace('<版本>', $version) |
-        Set-Content (Join-Path $stage 'README.txt') -Encoding UTF8 -NoNewline
-
-    # bash 语法自检（本机有 git-bash 即可）：只是顺手检查，没有 bash 就跳过——
-    # 早先直接 `& bash -n ...`，PATH 里没 bash 的机器会以 CommandNotFoundException
-    # 把整套打包打断，而这时包其实已经组装完了。
-    $bash = Get-Command bash -ErrorAction SilentlyContinue
-    if ($null -ne $bash) {
-        $prevPref = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            $shCheck = & $bash.Source -n (Join-Path $stage 'start-server.sh') 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "start-server.sh 语法错误:`n$shCheck" }
-        } finally {
-            $ErrorActionPreference = $prevPref
-        }
-        Write-Host 'start-server.sh syntax check OK'
-    } else {
-        Write-Warning 'PATH 里没有 bash，跳过 start-server.sh 语法自检（本次未改该脚本可忽略）'
-    }
-
-    # 归档名与 scripts/package-linux.sh 保持一致（同一种包，两个平台各能产出）。
-    # tar.gz 而不是 zip：Linux 目标机上 tar 一定存在、unzip 未必，且 tar 能保留
-    # start-server.sh 的可执行位（zip 需要额外处理权限）。
-    # 必须先切到 outDir 再用相对名：PATH 里的 tar 若是 Git Bash 的 GNU tar，
-    # 它会把 "E:\..." 当成 host:path（Cannot connect to E: resolve failed）。
-    $archive = "secs-sim-server-$version-linux.tar.gz"
-    $tarball = Join-Path $outDir $archive
-    if (Test-Path $tarball) { Remove-Item $tarball -Force }
-    Push-Location $outDir
-    try {
-        $prevPref = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            & tar -czf $archive "secs-sim-server-$version-linux" 2>&1 | ForEach-Object { Write-Host $_ }
-            if ($LASTEXITCODE -ne 0) { throw "tar 打包失败 (exit $LASTEXITCODE)" }
-        } finally {
-            $ErrorActionPreference = $prevPref
-        }
-    } finally {
-        Pop-Location
-    }
-
-    Write-Host ''
-    Write-Host ("package : {0}" -f $stage)
-    Write-Host ("tarball : {0} ({1:N1} MB)" -f $tarball, ((Get-Item $tarball).Length / 1MB))
-    Get-ChildItem $stage -Recurse -File |
-        ForEach-Object { Write-Host ("  {0,-42} {1,8:N0} B" -f $_.FullName.Substring($stage.Length + 1), $_.Length) }
-}
-
-if ($Target -in 'Windows', 'All') { Invoke-WindowsPackage }
-if ($Target -in 'Linux', 'All') { Invoke-LinuxPackage }
+Invoke-WindowsPackage
 
 Write-Host ''
 Write-Host ("✓ 打包完成，产物在 {0}" -f $outDir) -ForegroundColor Green

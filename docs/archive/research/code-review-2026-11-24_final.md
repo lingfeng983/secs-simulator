@@ -3,7 +3,7 @@
 - **评审日期**：2026-11-24
 - **评审对象**：`E:\ai\secs-simulator` 全仓（git HEAD `a427f13`，release 3.5.0，master 工作区干净）
 - **评审方式**：8 个维度并行专项评审 + 主评审对全部关键结论逐条回读源码复核 + 当日本机实际运行门禁
-- **配套材料**：8 份维度报告（`research/code-review-2026-11-24_dim01..08.md`）、文件分析、交叉验证记录、证据台账（20 条 verified + 1 条存疑）、校验器报告（`research/qa/`）
+- **配套材料**：8 份维度报告（``）、文件分析、交叉验证记录、证据台账（20 条 verified + 1 条存疑）、校验器报告（`qa`）
 
 ---
 
@@ -171,7 +171,7 @@ P3 共 41 条（注释漂移、死代码、卫生项），清单见各维度报�
 
 ## 八、方法与证据限制
 
-- **评审方式**：8 个维度子评审（独立证据预算）+ 主评审对全部 P1 及关键 P2 逐条回读源码复核；证据台账 20 条 verified 全部通过校验器逐字/数字/词元检查（`research/qa/code-review-2026-11-24_research_check.json`，delivery_mode=partial）。
+- **评审方式**：8 个维度子评审（独立证据预算）+ 主评审对全部 P1 及关键 P2 逐条回读源码复核；证据台账 20 条 verified 全部通过校验器逐字/数字/词元检查（`qa/code-review-2026-11-24_research_check.json`，delivery_mode=partial）。
 - **未覆盖项**：Playwright E2E 与 native-image 链路未运行；SECS-I（secs1）与 SML 解析器全文未逐行审读；openapi 前缀内子路径级死声明未逐一核对；前端首屏 562→264 kB 声明未实测；部分 P2/P3 依赖子评审通读、主评审未逐条复读（各维度报告"置信度说明"列明）。
 - **存疑项（不定性为缺陷）**：主动端把 Select.rsp status=1 当成功（AbstractHsmsSsActiveCommunicator.java:198-204），与库内 E37 通用整理版"非 0 即失败"相左，但整理版自述未覆盖 E37.1 增量、英文原文不在库（file-only 约束），需标准原文裁决。
 - **已订正的评审误差**：dim06 原稿 openapi 计数 72 系笔误，程序化复核为 71（结论不受影响）；dim05 S1 的触发前提经复核收窄（clearRuntimeEdits 不清 plan_state），最终按收窄口径表述。
@@ -190,10 +190,10 @@ P3 共 41 条（注释漂移、死代码、卫生项），清单见各维度报�
 
 ## 十、来源
 
-- 维度报告：`research/code-review-2026-11-24_dim01.md` … `dim08.md`（每条问题含文件路径:行号+逐字摘录）
-- 文件分析：`research/code-review-2026-11-24_file_analysis.md`
-- 交叉验证与订正记录：`research/code-review-2026-11-24_cross_verification.md`
-- 洞察：`research/code-review-2026-11-24_insight.md`
-- 证据台账：`research/code-review-2026-11-24_evidence.json`（20 verified + 1 unverified）
-- 门禁日志：`research/qa/backend-mvn-test.log`、`ui-tsc.log`、`ui-vitest.log`；问题计数 `issue-counts.json`；校验器报告 `code-review-2026-11-24_research_check.json`
+- 维度报告：`code-review-2026-11-24_dim01.md` … `dim08.md`（每条问题含文件路径:行号+逐字摘录）
+- 文件分析：`code-review-2026-11-24_file_analysis.md`
+- 交叉验证与订正记录：`code-review-2026-11-24_cross_verification.md`
+- 洞察：`code-review-2026-11-24_insight.md`
+- 证据台账：`code-review-2026-11-24_evidence.json`（20 verified + 1 unverified）
+- 门禁日志：`qa/backend-mvn-test.log`、`ui-tsc.log`、`ui-vitest.log`；问题计数 `issue-counts.json`；校验器报告 `code-review-2026-11-24_research_check.json`
 - 源码引用均为仓库相对路径（git HEAD a427f13），行号以评审当日文件为准。

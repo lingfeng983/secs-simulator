@@ -3,7 +3,7 @@
 # 触发：推送 v* 形式的 tag（如 v3.5.4、v3.6.0-rc1）。
 # 产出：
 #   - Windows：Tauri NSIS 安装程序（内含桌面壳 + 原生后端 secs-sim.exe）
-#   - Linux  ：服务端 tar.gz（模块 jar + 前端 + start-server.sh，目标机需 JDK 25+）
+#   - Linux  ：服务端 tar.gz（原生 secs-sim 可执行文件 + 前端 + start-server.sh，目标机不需要 JDK）
 # 两个产物都会挂到同一个 GitHub Release 上，Release 正文取自
 # docs/reports/release-notes-<版本>.md。
 #
@@ -293,15 +293,15 @@ jobs:
           if-no-files-found: error
 
   # ------------------------------------------------------------------ Linux
-  # 两种形态都出，因为"能不能跑"取决于目标机有没有 JDK：
-  #   - JVM 包（模块 jar + start-server.sh）：包小，目标机需 JDK 25+
-  #   - 原生包（secs-sim 可执行文件）      ：自包含，目标机**不需要 JDK**，包大
+  # 只出原生包：secs-sim 是自包含可执行文件，目标机**不需要 JDK**，代价是包大。
+  # 曾经的"模块 jar + start-server.sh（目标机需 JDK 25+）"形态已下线——
+  # 一份能在任何 Linux 上直接跑的包，比省几十 MB 但要求现场装 JDK 划算。
   #
   # 原生包用 GraalVM：native-image 是它的工具链，Temurin 不带。
   # 原生镜像跑在 ubuntu-latest（x64）上，产物架构就是 x64——包名里带架构，
   # 免得 arm64 机器下错包只看到 "cannot execute binary file"。
   linux:
-    name: Linux 包（JVM + 原生）
+    name: Linux 包（原生）
     needs: [version, test-backend, test-frontend]
     runs-on: ubuntu-latest
     steps:
@@ -327,13 +327,6 @@ jobs:
         run: |
           npm ci --no-fund --no-audit
           npm run build
-
-      - name: JVM 包（目标机需 JDK 25+）
-        # 用脚本而不是把命令内联进 YAML：本地（WSL/Linux 机器）能用同一条命令
-        # 复现 CI 的产物，出问题时不必靠 push 试探。
-        run: |
-          chmod +x scripts/package-linux.sh
-          scripts/package-linux.sh
 
       - name: 原生镜像（secs-sim）
         working-directory: secs-simulator-service
@@ -369,8 +362,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: release-linux
-          # 两个包都挂 Release：用户按目标机有没有 JDK 自行选择
-          path: scripts/out/secs-sim*-linux*.tar.gz
+          path: scripts/out/secs-sim-*-linux-*.tar.gz
           if-no-files-found: error
 
   # --------------------------------------------------------------- Release

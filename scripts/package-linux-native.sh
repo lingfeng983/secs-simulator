@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Linux 原生包：GraalVM native-image 打出的 secs-sim 可执行文件 + 前端 + 启动脚本。
+# Linux 服务端包：GraalVM native-image 打出的 secs-sim 可执行文件 + 前端 + 启动脚本。
 #
-# 与 scripts/package-linux.sh（JVM 形态，目标机需 JDK 25+）的区别：
-#   这份**不需要目标机装 JDK**——secs-sim 是自包含的可执行文件。
-#   代价是包大（原生镜像通常 50-100 MB）、且只能在与构建机同架构的机器上跑。
+# 目标机**不需要装 JDK**——secs-sim 是自包含的可执行文件。
+# 代价是包大（原生镜像通常 50-100 MB）、且只能在与构建机同架构的机器上跑。
 #
 # 前置：secs-simulator-service/secs-cli/target/secs-sim 已经由
 #   mvn -Pnative -pl secs-cli -am -DskipTests package
@@ -123,8 +122,7 @@ cat > "$stage/start-server.sh" <<'SH'
 #!/usr/bin/env bash
 # 启动 Linux 服务端（原生形态，不需要 JDK）。
 #
-# 与 JVM 版的区别只有一处：这里直接跑包内的 secs-sim 可执行文件，
-# 不再拼 classpath、不再找 java。
+# 直接跑包内的 secs-sim 可执行文件：不拼 classpath、不找 java。
 set -euo pipefail
 
 PORT="${PORT:-8080}"

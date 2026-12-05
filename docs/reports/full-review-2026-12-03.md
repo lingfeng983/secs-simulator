@@ -6,7 +6,7 @@
 
 ## 与上一轮评审的关系
 
-上一轮全量评审（2026-11-28，基线 3.5.2）见 `docs/reports/code-review-2026-11-28.md`，P0/P1 与测试有效性问题已在 3.5.3 全部修复。
+上一轮全量评审（2026-11-28，基线 3.5.2）见 `docs/archive/reports/code-review-2026-11-28.md`，P0/P1 与测试有效性问题已在 3.5.3 全部修复。
 
 本轮**不重复**已修复项，重点是：
 1. 上一轮**留作未做**的 P2（`MessageMonitorDrawer` 用 `at-index` 作 key、`useInputDraftCache` 按序号定位控件、`DataTable` 行下钻无键盘入口、暂停期间丢弃报文无提示）——复核后确认**仍未修**，已并入本报告。

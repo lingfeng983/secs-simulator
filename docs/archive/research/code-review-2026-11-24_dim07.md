@@ -1,7 +1,7 @@
 # 前端专项评审（维度 07）— secs-simulator-ui
 
 评审日期：2026-11-24 ｜ 方式：只读静态评审（未运行构建/测试）
-对象：`secs-simulator-ui/`（Vite + React 18 + TS）
+对象：`../../secs-simulator-ui`（Vite + React 18 + TS）
 参照：`docs/reports/frontend-analysis-2026-11-23.md`（下称"历史报告"，其第八节声称四批次改进已全部落地）、`docs/reports/release-notes-3.5.0.md`
 
 ---
@@ -131,4 +131,4 @@ grep `#[0-9a-fA-F]{3,8}` 命中 15 处，分三类：
 - **高置信**（逐字读到源码）：历史修复抽查 1/3/4/5/6 项、SSE/调度器/清理配对、v1/v2 端点清单、N1/N2/N3/N4/N7、超大文件行数（逐文件计数）、单测文件数 35、E2E 文件清单。
 - **中置信**（grep 全量命中但未读上下文全文）：定时器清理配对中 CyclePanel/PreviewCard/HostCollectPanel 等 8 处组件轮询的 cleanup 与 hidden 行为；JsonEditor:98 定时器是否清理；`ceid` 相关 grep 覆盖 src 全目录但未含 scripts/。
 - **未验证/证据缺口**：① 562→264 kB 体积与 258/75 项测试通过数——未运行构建与测试，只能确认机制存在；② router.test.ts 新增用例名与 useConfigDraft/useEventStream 的 13/12 项数——未逐条读测试体；③ Overlay 焦点陷阱实现、charts 渲染节流——未逐行读；④ 后端 v1 端点存续与契约对齐——本次范围仅前端；⑤ 任务给的"178 文件 34688 行 / e2e 36 条"与实测（src 206 文件含测试与 CSS；e2e 5 spec）口径不一致，未强行对齐。
-- 工具预算内共 33 次调用（调查 30 + 写入 3），未运行任何代码，未改动 `secs-simulator-ui/` 任何文件。
+- 工具预算内共 33 次调用（调查 30 + 写入 3），未运行任何代码，未改动 `../../secs-simulator-ui` 任何文件。

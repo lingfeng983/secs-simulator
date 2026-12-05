@@ -1,7 +1,7 @@
 # secs-core 领域层专项评审（维度 03：值引擎 / 周期时钟 / ID 编译 / 曲线纯函数）
 
 - 日期：2026-11-24
-- 范围：`secs-simulator-service/secs-core/src/main/java`（只读评审），辅以 app/runtime 侧调用方 grep 证据
+- 范围：`../../secs-simulator-service/secs-core/src/main/java`（只读评审），辅以 app/runtime 侧调用方 grep 证据
 - 方法：逐文件阅读核心类 + 全仓引用搜索；未运行构建或测试
 
 ## 现状概述

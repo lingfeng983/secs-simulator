@@ -1,14 +1,16 @@
 # 文档总览
 
-按"是否仍在指导开发"分区，避免历史报告与活文档混在一起。
+按"是否仍在指导开发"分区：活文档留在本文档树下，已过时的设计稿、一次性产物与历史报告统一收进
+[`archive/`](archive/)，只读不改。
 
 | 分区 | 内容 | 维护状态 |
 |---|---|---|
 | [`guides/`](guides/) | 使用手册、配置 Schema、值引擎规则、二进制预览格式 | **活文档**，随代码同步更新 |
 | [`adr/`](adr/) | 0001–0020：分层、ID 空间、纯函数曲线、模板 DAG（已被 0020 取代）、事件编排、API 角色、配置编辑器、报文日志、虚拟线程、CI、目录与分层收敛、单一值定义与 wafer 周期等决策 | 决策记录，已接受的不再修改 |
-| [`reports/`](reports/) | 里程碑验收（M0–M9）、全量审计 / 代码评审、实机测试、未完成清单 | **归档**，只追加不修改 |
+| [`reports/`](reports/) | 发版说明 `release-notes-*.md` 与最近一次全量评审 | 发版说明由发版流水线按**固定路径**读取（`docs/reports/release-notes-<版本>.md`），不要移动或改名 |
 | [`examples/`](examples/) | `sml/`（39 个主机/设备侧 SML 报文样例）、`config-v7-example.json` | 示例素材，供手动发送与配置编写参考 |
 | [`reference/`](reference/) | SEMI E4/E5/E30/E37 中文整理、项目对照表；`pdf/` 为付费标准原文（不入库） | 参考资料 |
+| [`archive/`](archive/) | 已过时的设计稿、一次性 QA 产物、历史评审与里程碑验收 | **归档**，只读不改，新结论写进对应活文档 |
 | [`../secs-simulator-service/scripts/openapi.yaml`](../secs-simulator-service/scripts/openapi.yaml) | HTTP API 机器可读契约（OpenAPI 3.0.3），由 `secs-simulator-service/scripts/check-openapi.py` 校验重复键、$ref、path 操作、path 清单快照与注册前缀覆盖 | 契约，改接口必须同步（快照用 `--snapshot` 再生成） |
 
 ## guides
@@ -22,47 +24,23 @@
 
 决策清单见 [README 的 ADR 列表](../README.md#文档)。
 
-## reports（归档）
+## reports
 
-**里程碑验收**
-
-- [M0](reports/m0-report.md) · [M1](reports/m1-report.md) · [M2](reports/m2-report.md) · [M3](reports/m3-report.md)
-- [M4](reports/m4-report.md) · [M4-b](reports/m4b-report.md) · [M5](reports/m5-report.md)
-- [M6](reports/m6-report.md) · [M6-b](reports/m6b-report.md) · [M6-c](reports/m6c-report.md)
-- [M7](reports/m7-report.md)
-- [M8-a](reports/m8a-report.md) · [M8-b](reports/m8b-report.md) · [M8-c](reports/m8c-report.md) · [M8-d](reports/m8d-report.md) · [M8-e](reports/m8e-report.md)
-- [M9](reports/m9-report.md) · [M9-b](reports/m9b-report.md)
-
-**审计与评审**
-
-- [全局功能审计 2026-10-25](reports/audit-2026-10-25.md)
-- [全量代码审核 2026-10-28](reports/audit-2026-10-28.md)
-- [全量代码审核 2026-10-29](reports/audit-2026-10-29.md)
-- [API 契约一致性审计 2026-11-18](reports/audit-2026-11-18-api-contract.md) — v1 会话查询四种响应形状、SSE 帧 sessionId 复用、CONFIG_CHANGED 注释漏 save-section、openapi 死声明；含四批次修复建议
-- [全量代码评审 2026-10-17](reports/code-review-2026-10-17.md)
-- [全量代码评审 2026-10-20（协议符合性专项）](reports/code-review-2026-10-20.md)
-- [实机全量测试 2026-10-30](reports/host-e2e-2026-10-30.md)
-- [结构收敛验收报告 2026-11-09](reports/refactor-2026-11-09.md) — 三阶段目录/分层治理的验收数字，决策见 [ADR 0016](adr/0016-layout-and-layer-consolidation.md)
-- [前端代码与页面功能分析 2026-11-23](reports/frontend-analysis-2026-11-23.md) — 规模/分层/数据流、页面功能清单、17 条问题与四批次改进建议；第八节是实施记录（已全部落地）
-- [后续升级计划与任务清单 2026-11-26](reports/upgrade-plan-2026-11-26.md) — 基线 3.5.1：P0 稳定性收口、P1 能力与契约、P2 重大特性，含验收标准与明确不做清单
-- [全量代码评审报告 2026-11-28](reports/code-review-2026-11-28.md) — 基线 3.5.2：六路并行评审，4 项 P0、18 项 P1，含测试有效性抽样与分四批的修复顺序
-- [3.5.3 发布说明](reports/release-notes-3.5.3.md) — 缺陷修复版：全量评审的 P0/P1 全部修复，含 9 项行为变更与 CI 注解清零
+- [全量评审 2026-12-03](reports/full-review-2026-12-03.md) — 基线 3.5.3/3.5.4：全仓质量复核、测试有效性与发布链路
+- [3.5.5 发布说明](reports/release-notes-3.5.5.md) — 补发版：修掉两个只在 CI 上暴露的门禁用例，产物内容与 3.5.4 一致
+- [3.5.4 发布说明](reports/release-notes-3.5.4.md) — 缺陷修复版：全量评审 P0/P1 落地、发版改由 GitHub Actions 产出 Windows 与 Linux 两种包
+- [3.5.3 发布说明](reports/release-notes-3.5.3.md) — 缺陷修复版：全量评审的 P0/P1 全部修复，CI 注解清零
 - [3.5.2 发布说明](reports/release-notes-3.5.2.md) — 缺陷修复版：值来源校验收口、分段保存与心跳锁一致、P0 专项测试与门禁自证
 - [3.5.1 发布说明](reports/release-notes-3.5.1.md) — 缺陷修复版：并发与一致性加固、S2F15 乐观锁、SSE 载荷校验、E2E/native 门禁补齐
-- [3.5.0 发布说明](reports/release-notes-3.5.0.md) — 质量版：命令面板三处跳转修正、全量配置与结构化页共用同一份草稿（不再互相 409）、批量同步逐台回报失败原因、首屏 562 kB → 264 kB
-- [3.4.0 发布说明](reports/release-notes-3.4.0.md) — 功能版：配置区分段保存与行内确认即落盘、三个页签改名（链接配置/结构配置/全量配置）、结构改动不再要求先停设备、事件与报告页合并成三张表
-- [3.3.0 发布说明](reports/release-notes-3.3.0.md) — 功能版：批量新建设备改为一台一份配置（名字=前缀+序号、Device ID 恒 0、重名整批拒绝）、CI 恢复绿、界面文案门禁清零
+- [3.5.0 发布说明](reports/release-notes-3.5.0.md) — 质量版：命令面板跳转修正、配置草稿合并、批量同步逐台回报、首屏 562 kB → 264 kB
+- [3.4.0 发布说明](reports/release-notes-3.4.0.md) — 功能版：配置区分段保存、三个页签改名、结构改动不再要求先停设备
+- [3.3.0 发布说明](reports/release-notes-3.3.0.md) — 功能版：批量新建设备改为一台一份配置、CI 恢复绿、界面文案门禁清零
 - [3.2.0 发布说明](reports/release-notes-3.2.0.md) — 功能版：说明文字全量悬浮化、新建设备弹框批量模式、新建主机「立即连接」开关
 - [3.1.0 发布说明](reports/release-notes-3.1.0.md) — 功能版：一台主机并发多份 S1F3 采集计划、桌面版可用性修复与打包冒烟门禁
 - [3.0.1 发布说明](reports/release-notes-3.0.1.md) — 缺陷修复版：Trace 重连停发、重载失败丢运行态编辑、界面轮询与导入假成功
-- [3.0.0 发布说明](reports/release-notes-3.0.0.md) — 领域模型重构：配置/运行态入 SQLite、断开不再删除、事件计划执行器与台账、主机域独立、界面按操作对象重组
+- [3.0.0 发布说明](reports/release-notes-3.0.0.md) — 领域模型重构：配置/运行态入 SQLite、断开不再删除、事件计划执行器与台账、主机域独立
 - [2.0.1 发布说明](reports/release-notes-2.0.1.md) — 缺陷修复版：HSMS 选中状态、事件编排、Trace 末尾帧、预览上限
 - [2.0.0 发布说明](reports/release-notes-2.0.0.md) — 面向使用者的下载、安装、能力与升级说明
-
-**待办清单**
-
-- [未完成清单 2026-10-17](reports/unfinished-2026-10-17.md)
-- [未完成清单 2026-10-24](reports/unfinished-2026-10-24.md)
 
 ## examples
 
@@ -76,3 +54,14 @@
 
 - [标准参考资料索引](reference/README.md) — E4 / E5 / E30 / E37 中文整理与项目对照
 - `reference/pdf/` — SEMI 付费标准 PDF，因版权不入库（本地保留）
+
+## archive
+
+历史材料，只作追溯用——里面的行号、类名、脚本名都停留在当时的状态，**不要照着改今天的代码**。
+
+| 子目录 | 内容 |
+|---|---|
+| [`archive/reports/`](archive/reports/) | 里程碑验收（M0–M9）、2026-10/11 的全量审计与代码评审、实机测试、结构收敛验收、未完成清单、后续升级计划 |
+| [`archive/design/`](archive/design/) | 2026-11 的设计稿与实施计划（整体重构、计划生命周期、配置分段生效、3.0 待办） |
+| [`archive/qa/`](archive/qa/) | 2026-11-18 的一次性界面 QA 产物（按钮遍历脚本、报告、截图） |
+| [`archive/research/`](archive/research/) | 2026-11-24 八维度代码评审的研究中间件（分维度报告、证据 JSON、修复日志、门禁原始日志） |

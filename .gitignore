@@ -80,3 +80,4 @@ secs-simulator-ui/.pw-tmp/
 .live-work/
 secs-simulator-service/secs-cli/cp.txt
 .arts/
+.run/

@@ -73,13 +73,13 @@
 ## 六、改动规模与材料
 
 - git 工作区：约 70 个文件修改 + 10 个新文件（后端 helper/测试、前端 hook、openapi 快照、CI job）。
-- 分模块日志：`research/fix-log-{core,protocol,store,runtime,api,ui,build}.md`（每条状态+证据）。
-- 门禁日志：`research/qa/final-gate-backend.log`、`round1-*.log`、`split1..6-test.log`。
+- 分模块日志：``（每条状态+证据）。
+- 门禁日志：`qa/final-gate-backend.log`、`round1-*.log`、`split1..6-test.log`。
 - 未提交 git commit（用户未要求）；未动 node_modules/dist/target 等产物目录。
 
 ## 七、遗留与建议
 
-1. **Playwright E2E 与 native 链路**未运行（环境预算）；建议合并前本地跑 `secs-simulator-ui/scripts/check.ps1` 全量与 `-Pnative verify`。
+1. **Playwright E2E 与 native 链路**未运行（环境预算）；建议合并前本地跑 `../../secs-simulator-ui/scripts/check.ps1` 全量与 `-Pnative verify`。
 2. **R1b/S3 专用故障注入单测**未新增（SessionManager final、观察者异常被吞，注入点受限）；行为由既有测试面+代码审查保证，建议后续给 launcher 加包私有 seam 补测。
 3. **Context 数值 source 的 config 层校验**、**types.ts 拆分**、**消息列表完整虚拟化**：留待专项迭代。
 4. 子任务预算机制导致多轮"调查完成但落盘失败"，最终由主 Agent 收尾——所有修复均有实际测试证据，无"声称已修但未验证"项。

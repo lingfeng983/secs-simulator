@@ -5,7 +5,7 @@
 ## 现状概述
 
 - CI 两条工作流：`ci.yml`（backend 双平台矩阵 + frontend + contract 三个 job）与 `native-nightly.yml`（双平台原生镜像夜间构建，无 `continue-on-error`）。本地门禁为两个 `check.ps1`，失败即停、带 UTF-8 BOM。
-- 打包唯一入口 `scripts/package.ps1`（373 行）：版本号单源 `pom.xml`，与 `tauri.conf.json`、`Cargo.toml` 强制对齐，NSIS 安装包文件名再验一次版本；原生 exe 打包前做 READY + `/api/v1/health` 冒烟。
+- 打包唯一入口 `../../scripts/package.ps1`（373 行）：版本号单源 `pom.xml`，与 `tauri.conf.json`、`Cargo.toml` 强制对齐，NSIS 安装包文件名再验一次版本；原生 exe 打包前做 READY + `/api/v1/health` 冒烟。
 - 桌面壳 `main.rs`（504 行）：单窗口 + 托盘 + 单实例插件 + Windows Job Object kill-on-close；本机/远程切换持久化到 `connection.json`。
 - 版本现状：pom 父/8 模块、ui `package.json`、gui `package.json`、`Cargo.toml`、`tauri.conf.json` 全部为 **3.5.0**，已逐一 grep 核实。
 - 主要缺口：CI 缺前端文案门禁与 GUI Rust 检查；README 仍列已删除的 v1 ceid/alarm 触发端点；README 模块依赖表 secs-store 行与 POM 不符；`main.rs` 有一处非 Windows 编译必炸的无条件 Windows API 调用。
@@ -25,8 +25,8 @@
 
 ### 2. 两个 check.ps1 与 check-openapi.py
 
-- 后端 `secs-simulator-service/scripts/check.ps1`：文件带 BOM（首行 `﻿#`）；`:11-12` `$ErrorActionPreference='Stop'` + UTF-8 输出编码；`:39-53` `Invoke-Step` 按 `$LASTEXITCODE` 判定，非 0 即 `exit $code`，注释明言「任一步失败立即以该步的退出码结束」。顺序：`mvn -B test`（`:55`）→ `check-openapi.py`（`:58-63`，**未装 python 则跳过并打印 skipped**，CI 侧恒跑，本地存在漏检窗口但已如实声明）。`:25-33` 对 `java -version` 写 stderr 的 NativeCommandError 问题做了临时放宽，处理正确。
-- 前端 `secs-simulator-ui/scripts/check.ps1`：带 BOM；`-SkipE2E` 开关；顺序 npm ci（仅缺 node_modules 时，`:42-47`）→ tsc → 文案门禁（`:50-52` 用子进程 powershell 跑，注释解释「它自己会 exit 1，直接 & 会把整个门禁会话一起带走」）→ `npm test` → playwright。同样 Invoke-Step 失败即停。注意本地是 `& npm test`（无 `-- --run`），CI 是 `npm test -- --run`；`package.json` 的 test 脚本是否 `vitest run` 本次未读，若为 watch 模式本地门禁会挂起（未核实项）。
+- 后端 `../../secs-simulator-service/scripts/check.ps1`：文件带 BOM（首行 `﻿#`）；`:11-12` `$ErrorActionPreference='Stop'` + UTF-8 输出编码；`:39-53` `Invoke-Step` 按 `$LASTEXITCODE` 判定，非 0 即 `exit $code`，注释明言「任一步失败立即以该步的退出码结束」。顺序：`mvn -B test`（`:55`）→ `check-openapi.py`（`:58-63`，**未装 python 则跳过并打印 skipped**，CI 侧恒跑，本地存在漏检窗口但已如实声明）。`:25-33` 对 `java -version` 写 stderr 的 NativeCommandError 问题做了临时放宽，处理正确。
+- 前端 `../../secs-simulator-ui/scripts/check.ps1`：带 BOM；`-SkipE2E` 开关；顺序 npm ci（仅缺 node_modules 时，`:42-47`）→ tsc → 文案门禁（`:50-52` 用子进程 powershell 跑，注释解释「它自己会 exit 1，直接 & 会把整个门禁会话一起带走」）→ `npm test` → playwright。同样 Invoke-Step 失败即停。注意本地是 `& npm test`（无 `-- --run`），CI 是 `npm test -- --run`；`package.json` 的 test 脚本是否 `vitest run` 本次未读，若为 watch 模式本地门禁会挂起（未核实项）。
 - `check-openapi.py`：**不只查重复键**。文件头（`:2`）：「OpenAPI 静态校验：重复键、$ref 可解析、path 至少有一个操作。」实现：UniqueKeyLoader 重复键抛错（`:25-32`）、每个 path 至少一个 HTTP 操作（`:74-76`）、内部 `#/` $ref 可解析（`:78-82`）。局限：外部 $ref 不校验；`resolve` 不处理 JSON Pointer 的 `~0/~1` 转义；非完整 OpenAPI 规范校验。CI 步骤名「openapi 重复键」（`ci.yml:72`）与 `docs/README.md:12`「校验重复键」的描述比实际能力窄（P3，低报而非高报）。
 
 ### 3. scripts/package.ps1
@@ -54,17 +54,17 @@
 
 - **模块依赖表错误（证实）**：`README.md:29` secs-store 行依赖约束写「core + json + sqlite-jdbc」；实际 `secs-simulator-service/secs-store/pom.xml:24-37` 依赖只有 `secs-json`、`sqlite-jdbc`、`junit-jupiter(test)`，且 `:20` 注释明言「本模块只认识 secs-json + JDBC」。**没有 secs-core**，README 多写了 core（P2）。
 - **API 表列已删端点（证实）**：`README.md:158-159` 仍列 `POST /api/v1/sessions/{id}/ceid/{ceid}`（202/404/409）与 `POST /api/v1/sessions/{id}/alarm/{alid}?set=…`。实际 `SessionHandler.java:479-482`：「手动触发（ceid / alarm）也已迁 v2（POST|DELETE /api/v2/devices/{id}/runtime/…）…接口不存在回 404」，POST 兜底 404；v2 实现见 `DeviceRuntimeHandler.java:164-166`（alarm/alarms/ceid 分派）。README 该表未随删除更新（P1）。另 `README.md:160` 的 `GET …/alarms` 行未提已挂 Deprecation/Sunset 头与响应改为 `{"alarms":…,"hint":…}` envelope（`SessionHandler.java:407-420`）；`:161` terminal 同样已废弃未标注（P2）。
-- **docs/README.md 分区**：`docs/README.md:8` 声称 adr「0001–0020」；glob 实测 `docs/adr/` 恰好 0001–0020 共 20 个文件，**齐全**，且 0004 标注「已被 0020 取代」与文件名对应。`:12` 对 check-openapi.py 的描述只提「校验重复键」，窄于实际（P3）。guides/reports/examples/reference 分区本次仅核对 adr 与 guides 引用文件名（schema-v7.md 被 package.ps1:329 引用存在性有脚本自检），未逐目录盘点。
+- **docs/README.md 分区**：`docs/README.md:8` 声称 adr「0001–0020」；glob 实测 `../adr` 恰好 0001–0020 共 20 个文件，**齐全**，且 0004 标注「已被 0020 取代」与文件名对应。`:12` 对 check-openapi.py 的描述只提「校验重复键」，窄于实际（P3）。guides/reports/examples/reference 分区本次仅核对 adr 与 guides 引用文件名（schema-v7.md 被 package.ps1:329 引用存在性有脚本自检），未逐目录盘点。
 
 ### 7. live-backend.ps1 与 verify-trace-flow.mjs
 
-- `scripts/live-backend.ps1`（23 行，自称 "temp helper"）：**硬编码本机绝对路径** `E:/ai/secs-simulator`（`:2`）与 `E:/Java/graalvm-jdk-25.0.4+7.1/bin/java.exe`（`:11`），固定端口 56193，依赖 `secs-cli/cp.txt`。模块 target/classes 前置以压过 .m2 旧 jar（`:4-8` 注释），思路正确但不可移植、无参数化、无失败处理（P2：临时脚本入库应参数化或移入不入库目录）。
-- `scripts/verify-trace-flow.mjs`（450 行，读前 100）：对打包 exe 做全 HTTP 链路验收（新建设备→主机→连接→S1F3→Trace），默认目标 `src-tauri/resources/secs-sim.exe`，临时工作目录、READY 30 秒超时、stderr 环形缓冲 200 块、逐步 PASS/FAIL 记账、finally 收尾。工程质量好，与打包冒烟互补（冒烟只查 health，这个查业务链路）。未列入任何 CI/门禁（README:412 明言真实链路手动跑，属已知分工）。
+- `../../scripts/live-backend.ps1`（23 行，自称 "temp helper"）：**硬编码本机绝对路径** `E:/ai/secs-simulator`（`:2`）与 `E:/Java/graalvm-jdk-25.0.4+7.1/bin/java.exe`（`:11`），固定端口 56193，依赖 `secs-cli/cp.txt`。模块 target/classes 前置以压过 .m2 旧 jar（`:4-8` 注释），思路正确但不可移植、无参数化、无失败处理（P2：临时脚本入库应参数化或移入不入库目录）。
+- `../../scripts/verify-trace-flow.mjs`（450 行，读前 100）：对打包 exe 做全 HTTP 链路验收（新建设备→主机→连接→S1F3→Trace），默认目标 `src-tauri/resources/secs-sim.exe`，临时工作目录、READY 30 秒超时、stderr 环形缓冲 200 块、逐步 PASS/FAIL 记账、finally 收尾。工程质量好，与打包冒烟互补（冒烟只查 health，这个查业务链路）。未列入任何 CI/门禁（README:412 明言真实链路手动跑，属已知分工）。
 
 ### 8. build/ 与 .run/
 
-- `.run/` 含 `CliMain.run.xml`、`CliMain-server.run.xml` 两个共享运行配置。`CliMain.run.xml:6`：`--mode=integrated --port 5000 --work-dir build/run --web-root secs-simulator-ui/dist`，与 `README.md:64-65`「HTTP 固定 5000…work-dir `build/run`、托管 `secs-simulator-ui/dist`」一致；server 配置文件存在与 README:68 的名称对应（内容未读）。
-- `build/run/` 与根 `run/` 实际存有 config.db/runtime.db/wal/shm/lock、ready.txt、native/sqlitejdbc.dll、logs——是运行产物落进了工作区目录。是否被 .gitignore 覆盖本次未核实；若入库会把本地数据库/日志带进仓库（待核实项）。
+- `../../.run` 含 `CliMain.run.xml`、`CliMain-server.run.xml` 两个共享运行配置。`CliMain.run.xml:6`：`--mode=integrated --port 5000 --work-dir build/run --web-root secs-simulator-ui/dist`，与 `README.md:64-65`「HTTP 固定 5000…work-dir `build/run`、托管 `secs-simulator-ui/dist`」一致；server 配置文件存在与 README:68 的名称对应（内容未读）。
+- `../../build/run` 与根 `run/` 实际存有 config.db/runtime.db/wal/shm/lock、ready.txt、native/sqlitejdbc.dll、logs——是运行产物落进了工作区目录。是否被 .gitignore 覆盖本次未核实；若入库会把本地数据库/日志带进仓库（待核实项）。
 
 ## 问题清单
 
@@ -103,6 +103,6 @@
 - 提交 456f189 的具体 diff（v1 端点删除以当前源码注释与 404 兜底为证，未查 git 历史）。
 - Tauri capabilities/权限文件（shell open 等授权仅从 conf 与 Cargo 依赖侧面推断未读 capabilities 目录）；`Cargo.toml` 依赖全文。
 - `check-ui-words.ps1`、`build.ps1`、`start-server.sh`、`CliMain-server.run.xml` 内容。
-- `.gitignore` 是否覆盖 `build/`、`run/`、`scripts/out/`（运行产物是否入库未确认）。
+- `../../.gitignore` 是否覆盖 `build/`、`run/`、`scripts/out/`（运行产物是否入库未确认）。
 - verify-trace-flow.mjs 101-450 行、README 其余区间、docs guides/reports/examples 逐文件盘点、openapi.yaml 与 README API 表的逐端点对照。
 - CI 实际运行历史（绿/红状态）未查，仅静态审查 yml。

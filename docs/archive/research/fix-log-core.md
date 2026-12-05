@@ -1,6 +1,6 @@
 # secs-core 修复日志（fix-log-core）
 
-日期：2026-11-24 ｜ 范围：仅 `secs-simulator-service/secs-core/` ｜ 验证：`mvn -B -pl secs-core test`（JAVA_HOME=E:\Java\graalvm-jdk-25.0.4+7.1）
+日期：2026-11-24 ｜ 范围：仅 `../../secs-simulator-service/secs-core` ｜ 验证：`mvn -B -pl secs-core test`（JAVA_HOME=E:\Java\graalvm-jdk-25.0.4+7.1）
 
 ## 一、上一轮已落盘项（主 Agent 已验证，本轮未重做）
 

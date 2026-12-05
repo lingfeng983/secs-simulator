@@ -1,7 +1,7 @@
 # 存储层专项评审（维度 05）— secs-store / ConfigStore
 
 - 日期：2026-11-24
-- 范围：`secs-simulator-service/secs-store/src/main/java`（12 文件，全部通读）+ `secs-runtime/.../ConfigStore.java`（802 行，全部通读）+ `docs/adr/0017-sqlite-config-store.md`（全文）+ store 测试方法清单（grep 命中 35 个方法名，未逐个读测试体）
+- 范围：`../../secs-simulator-service/secs-store/src/main/java`（12 文件，全部通读）+ `secs-runtime/.../ConfigStore.java`（802 行，全部通读）+ `docs/adr/0017-sqlite-config-store.md`（全文）+ store 测试方法清单（grep 命中 35 个方法名，未逐个读测试体）
 - 性质：只读评审，未修改任何源码，未运行测试
 
 ## 现状概述
