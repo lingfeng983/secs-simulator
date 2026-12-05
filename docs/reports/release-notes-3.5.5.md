@@ -5,11 +5,13 @@
 
 3.5.4 的代码本身没问题，问题在**门禁用例只在 Windows 上跑得通**：tag `v3.5.4`
 推送后，CI 与 Release 的前端 job 同时变红，Release 里后续的 Windows 安装程序、
-Linux 包、发布 Release 三个 job 全部 skipped，所以 3.5.4 没有产物。这一版把该用例
-修好后按同一份代码重新发版，版本号递增到 3.5.5（`v3.5.4` 这个 tag 已被失败记录占用，
-不删 tag 重推）。
+Linux 包、发布 Release 三个 job 全部 skipped，所以 3.5.4 没有产物。
 
-## 一、故障原因
+第一次重发（`v3.5.5`）又暴露出第二个跨线程时序用例，Release 的后端测试在 ubuntu
+runner 上偶发失败。两个用例都修好后重新发版（`v3.5.5` 的 tag 移到修好的提交上，
+`v3.5.4` 的 tag 不动、也不删）。
+
+## 一、故障一：样式令牌用例的路径
 
 失败用例是 `secs-simulator-ui/src/styles/tokens.test.ts` 的两条样式令牌检查，
 报错：
@@ -35,7 +37,7 @@ const root = new URL('.', import.meta.url).pathname.replace(/^\//, '');
 这段"剥掉开头斜杠"本意是处理 Windows 盘符前的多余斜杠，却把 Linux 的绝对路径
 一起改成了相对路径。本地是 Windows，所以一直是绿的；CI 的 ubuntu runner 必挂。
 
-## 二、修复
+## 二、修复一
 
 只剥盘符前那一个斜杠，其余平台原样保留：
 
@@ -47,24 +49,43 @@ const root = new URL('.', import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/, 
 用例本身断言的内容（每个 `var(--x)` 都得在令牌表里找得到、深色模式下不写死兜底色）
 没有放宽。
 
-## 三、升级须知
+## 三、故障二：ACK 异步失败用例的台账顺序
+
+`v3.5.5` 第一次推送时，Release 的后端测试在 ubuntu runner 上偶发失败：
+
+```
+PlanExecutorTest.ackQueueSendErrorGoesToErrorSink:393 expected: <SENT> but was: <FAILED>
+```
+
+用例断言台账第 0 行是入队的 `SENT`、第 1 行是异步失败的 `FAILED`。但这两行来自
+不同的线程：`SENT` 由发送线程在 `execute()` 返回前提交，`FAILED` 由 ACK 队列线程
+在发送抛错后提交。ACK 线程足够快时，失败行会先落，顺序就反过来——CI 的 runner
+比本地快，所以只在 CI 上暴露。
+
+**修复**：断言改为"两行都在、内容各自正确"，不再按下标取行——`SENT` 行沿用原幂等键、
+`FAILED` 行带 `|ack|seq` 键，fire 计数按集合比对。两行的先后不是代码能保证的契约，
+不该写进断言。同一用例重复跑 5 轮全过。
+
+## 四、升级须知
 
 - 配置文件格式、数据库 schema、HTTP API 形状与 3.5.4 **完全一致**，无迁移动作。
 - 从 3.5.3 升级的用户，3.5.4 说明里的行为变更（413 状态码、跨站写 403、
   保存期校验收紧、事件台账裁剪、512 并发门等）在这一版同样生效，见
   [3.5.4 发布说明](release-notes-3.5.4.md)。
 
-## 四、验证
+## 五、验证
 
 | 检查 | 结果 |
 |---|---|
 | 目标用例 `tokens.test.ts` | Windows 通过；Linux 路径规则用同一正则离线核对 |
+| 目标用例 `PlanExecutorTest` | 重复 5 轮全过 |
 | 前端 `tsc --noEmit` | 通过 |
 | 前端文案门禁 `check-ui-words.ps1` | 通过（145 文件 / 7459 条文案） |
 | 前端 Vitest | 57 文件 / 365 用例全过 |
+| 后端 `mvn -B test` | 全部模块 BUILD SUCCESS |
 | 版本一致性（9 个 pom / BuildInfo / 两个 package.json+lock / tauri.conf.json / Cargo.toml+lock） | 全部 3.5.5 |
 
-## 五、产物
+## 六、产物
 
 | 产物 | 平台 | 目标机要求 |
 |---|---|---|

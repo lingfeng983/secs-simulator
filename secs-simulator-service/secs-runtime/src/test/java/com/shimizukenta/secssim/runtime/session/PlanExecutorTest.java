@@ -388,15 +388,22 @@ class PlanExecutorTest {
             assertTrue(reported.await(2, TimeUnit.SECONDS));
             assertEquals(List.of("对端拒收"), errors);
             /* D7：W 位异步失败在入队行（SENT）之外补一条 FAILED 台账（|ack|seq），
-               并计入计划 fire（失败口径），不重试不补发 */
+               并计入计划 fire（失败口径），不重试不补发。
+               两行分别由发送线程与 ACK 线程提交，到达顺序没有保证：ACK 线程在
+               execute() 返回前就把失败跑完时，FAILED 会先落。这里按状态取行，
+               不按下标——断言的是"两行都在、内容各自正确"，不是谁先到。 */
             assertEquals(2, rec.ledger.size(), "入队行 + 异步失败行");
-            assertEquals("SENT", rec.ledger.get(0).status());
-            assertEquals("FAILED", rec.ledger.get(1).status());
-            assertTrue(rec.ledger.get(1).idempotencyKey().contains("|ack|"),
-                    "异步失败行用新幂等键: " + rec.ledger.get(1).idempotencyKey());
-            assertEquals("对端拒收", rec.ledger.get(1).error());
-            assertEquals(List.of("p|true|", "p|false|对端拒收"), rec.fires,
-                    "入队行计成功 fire，异步失败行再计一次失败 fire");
+            PlanExecutionRepository.Execution enqueued = rec.ledger.stream()
+                    .filter(row -> row.status().equals("SENT")).findFirst().orElseThrow();
+            PlanExecutionRepository.Execution asyncFailed = rec.ledger.stream()
+                    .filter(row -> row.status().equals("FAILED")).findFirst().orElseThrow();
+            assertFalse(enqueued.idempotencyKey().contains("|ack|"), "入队行沿用原幂等键");
+            assertTrue(asyncFailed.idempotencyKey().contains("|ack|"),
+                    "异步失败行用新幂等键: " + asyncFailed.idempotencyKey());
+            assertEquals("对端拒收", asyncFailed.error());
+            assertEquals(2, rec.fires.size(), "入队行计成功 fire，异步失败行再计一次失败 fire");
+            assertTrue(rec.fires.containsAll(List.of("p|true|", "p|false|对端拒收")),
+                    "fire 计数与到达顺序无关: " + rec.fires);
         } finally {
             ack.shutdownNow();
         }
