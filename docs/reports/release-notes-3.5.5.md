@@ -7,9 +7,9 @@
 推送后，CI 与 Release 的前端 job 同时变红，Release 里后续的 Windows 安装程序、
 Linux 包、发布 Release 三个 job 全部 skipped，所以 3.5.4 没有产物。
 
-第一次重发（`v3.5.5`）又暴露出第二个跨线程时序用例，Release 的后端测试在 ubuntu
-runner 上偶发失败。两个用例都修好后重新发版（`v3.5.5` 的 tag 移到修好的提交上，
-`v3.5.4` 的 tag 不动、也不删）。
+第一次重发（`v3.5.5`）又暴露出第二个跨线程时序用例（Release 的后端测试在 ubuntu
+runner 上偶发失败）与 Linux 打包脚本的静默退出。三处都修好后重新发版（`v3.5.5`
+的 tag 移到修好的提交上，`v3.5.4` 的 tag 不动、也不删）。
 
 ## 一、故障一：样式令牌用例的路径
 
@@ -66,14 +66,35 @@ PlanExecutorTest.ackQueueSendErrorGoesToErrorSink:393 expected: <SENT> but was: 
 `FAILED` 行带 `|ack|seq` 键，fire 计数按集合比对。两行的先后不是代码能保证的契约，
 不该写进断言。同一用例重复跑 5 轮全过。
 
-## 四、升级须知
+## 四、故障三：Linux 打包脚本无声退出
+
+放到 CI 上第一次真正跑通「Linux 包」这一步时，`scripts/package-linux.sh` 在
+`--- maven package ---` 之后一声不响地以 exit 1 结束，日志里既没有 Maven 的
+`[ERROR]` 也没有脚本自己的提示。
+
+根因在探测 Maven 本地仓库的那一行：
+
+```bash
+maven_repo="$( cd "$SERVICE" && mvn -B -q -o help:evaluate \
+    '-Dexpression=settings.localRepository' '-DforceStdout' 2>/dev/null | tr -d '\r' | tail -n 1 )"
+```
+
+三个条件叠在一起就成了"静默失败"：`-o`（离线）在干净的 CI 本地仓库里解析不到
+`maven-help-plugin`；`2>/dev/null` 吃掉了错误信息；`set -e` + `pipefail` 让整条
+管道一失败就退出。本地机器早就有这个插件，所以从没复现过。
+
+**修复**：去掉 `-o`，并给命令加 `|| true`——探测不到就落回默认的
+`$HOME/.m2/repository`（紧随其后的判空逻辑本来就处理这种情况），不再让探测失败
+把整个打包带走。
+
+## 五、升级须知
 
 - 配置文件格式、数据库 schema、HTTP API 形状与 3.5.4 **完全一致**，无迁移动作。
 - 从 3.5.3 升级的用户，3.5.4 说明里的行为变更（413 状态码、跨站写 403、
   保存期校验收紧、事件台账裁剪、512 并发门等）在这一版同样生效，见
   [3.5.4 发布说明](release-notes-3.5.4.md)。
 
-## 五、验证
+## 六、验证
 
 | 检查 | 结果 |
 |---|---|
@@ -83,9 +104,10 @@ PlanExecutorTest.ackQueueSendErrorGoesToErrorSink:393 expected: <SENT> but was: 
 | 前端文案门禁 `check-ui-words.ps1` | 通过（145 文件 / 7459 条文案） |
 | 前端 Vitest | 57 文件 / 365 用例全过 |
 | 后端 `mvn -B test` | 全部模块 BUILD SUCCESS |
+| `scripts/package-linux.sh` | `bash -n` 语法通过；实际打包由 CI 的两个 Linux 包产物验证 |
 | 版本一致性（9 个 pom / BuildInfo / 两个 package.json+lock / tauri.conf.json / Cargo.toml+lock） | 全部 3.5.5 |
 
-## 六、产物
+## 七、产物
 
 | 产物 | 平台 | 目标机要求 |
 |---|---|---|

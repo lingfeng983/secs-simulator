@@ -118,10 +118,16 @@ PY
 
 # Maven 本地仓库不能写死 ~/.m2/repository：很多机器在 settings.xml 里
 # 把 localRepository 指到别处，写死会报"缺 jar"而那个 jar 明明已经装好了。
+#
+# 不加 -o：CI 的本地仓库是干净的，maven-help-plugin 只有真跑过 help:evaluate
+# 才会存在，离线解析会直接失败。失败也不能把脚本带走——set -e 遇上
+# "mvn ... 2>/dev/null | tr | tail" 的 pipefail 会变成**无任何输出**的 exit 1
+# （v3.5.5 第一次发版就是这样红在 Linux 包里），探测不到就落回默认路径。
 maven_repo="${MAVEN_REPO:-}"
 if [ -z "$maven_repo" ]; then
-  maven_repo="$( cd "$SERVICE" && mvn -B -q -o help:evaluate \
-      '-Dexpression=settings.localRepository' '-DforceStdout' 2>/dev/null | tr -d '\r' | tail -n 1 )"
+  maven_repo="$( { cd "$SERVICE" && mvn -B -q help:evaluate \
+      '-Dexpression=settings.localRepository' '-DforceStdout' 2>/dev/null || true; } \
+      | tr -d '\r' | tail -n 1 )"
 fi
 if [ -z "$maven_repo" ] || [ ! -d "$maven_repo" ]; then
   maven_repo="$HOME/.m2/repository"
