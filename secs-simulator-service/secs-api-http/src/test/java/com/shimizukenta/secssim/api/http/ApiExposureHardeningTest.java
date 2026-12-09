@@ -114,6 +114,17 @@ class ApiExposureHardeningTest {
         this.server.close();
     }
 
+    /**
+     * 关机响应先写出、{@code requestShutdown()} 随后才执行；服务端线程与测试线程的调度
+     * 在 Linux 上可能晚一拍，给一个很短的上界等待，避免把"响应已回、回调未到"当成没停机。
+     */
+    private void awaitShutdownCalls(int expected) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+        while (this.shutdownCalls < expected && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+    }
+
     /* ---------- P0-2：集合端点必须精确匹配路径 ---------- */
 
     /**
@@ -168,6 +179,7 @@ class ApiExposureHardeningTest {
     @Test
     void exactShutdownPathStillShutsDown() throws Exception {
         assertEquals(200, post("/api/v1/shutdown", null, null).statusCode());
+        awaitShutdownCalls(1);
         assertEquals(1, this.shutdownCalls);
     }
 
@@ -203,6 +215,7 @@ class ApiExposureHardeningTest {
                 "http://127.0.0.1:" + this.server.port()));
 
         assertEquals(200, res.statusCode(), res.body());
+        awaitShutdownCalls(1);
         assertEquals(1, this.shutdownCalls);
     }
 
@@ -212,6 +225,7 @@ class ApiExposureHardeningTest {
         HttpResponse<String> res = send(request("POST", "/api/v1/shutdown", null, "tauri://localhost"));
 
         assertEquals(200, res.statusCode(), res.body());
+        awaitShutdownCalls(1);
         assertEquals(1, this.shutdownCalls);
     }
 
