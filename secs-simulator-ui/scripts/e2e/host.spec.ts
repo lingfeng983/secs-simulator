@@ -320,6 +320,33 @@ test('主机不存在时给出空态', async ({ page }) => {
   await expect(page.locator('#panel-hosts-v2')).toBeVisible();
 });
 
+test('方案库：编辑改名后刷新仍然是新名（P0-1 回归）', async ({ page }) => {
+  await openHost(page);
+  await switchZone(page, '配置区');
+  await openSubTab(page, 'Trace 设置');
+  const panel = page.locator('#panel-host-trace');
+  await expect(panel).toBeVisible();
+
+  /* 新增一条方案 */
+  await panel.getByRole('button', { name: '新增方案' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('方案名称（留空自动生成）').fill('方案A');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(panel.locator('tbody tr')).toContainText('方案A');
+
+  /* 编辑：id 不变，只改名字 */
+  await panel.locator('tbody tr').first().getByRole('button', { name: '编辑' }).click();
+  await dialog.getByLabel('方案名称（留空自动生成）').fill('方案B-已改名');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(panel.locator('tbody tr')).toContainText('方案B-已改名');
+
+  /* 刷新：改动必须还在（旧的实现既不 POST 也不 DELETE，刷新就回到「方案A」） */
+  await page.reload();
+  await openSubTab(page, 'Trace 设置');
+  await expect(page.locator('#panel-host-trace').locator('tbody tr')).toContainText('方案B-已改名');
+  await expect(page.locator('#panel-host-trace').locator('tbody tr')).not.toContainText('方案A');
+});
+
 test('主机模板页：套用新建会建出一台主机', async ({ page }) => {
   const state = await mockApi(page);
   await page.goto('/');

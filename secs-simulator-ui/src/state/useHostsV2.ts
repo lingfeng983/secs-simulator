@@ -47,6 +47,13 @@ export function useHostsV2(client: ApiClient | null) {
   /* 两份内置模板不依赖后端：接口没回来/后端不可达时也能直接套用 */
   const [templates, setTemplates] = useState<HostTemplate[]>([...BUILTIN_HOST_TEMPLATES]);
   const [loading, setLoading] = useState(false);
+  /**
+   * 首轮清单是否已返回（成功或失败都算）。
+   *
+   * <p>{@code loading} 表达的是"请求在途"，轮询期间每次都会 true；清单类 UI
+   * 要的是"首轮还没回来"，只有这个能在空列表时区分"还在读"与"真的没有"。</p>
+   */
+  const [loaded, setLoaded] = useState(false);
 
   /**
    * 刷新请求的序号。
@@ -83,6 +90,8 @@ export function useHostsV2(client: ApiClient | null) {
       if (seq === refreshSeq.current) {
         setLoading(false);
       }
+      /* 首轮已返回（成功或失败都算）：此后清单不再显示骨架 */
+      setLoaded(true);
     }
   }, [client]);
 
@@ -258,7 +267,7 @@ export function useHostsV2(client: ApiClient | null) {
   );
 
   return {
-    hosts, templates, loading, find, refresh, create, remove, connect, disconnect,
+    hosts, templates, loading, loaded, find, refresh, create, remove, connect, disconnect,
     apply, saveSettings, send, applyTemplate, saveTemplate, deleteTemplate, applyPhase,
   };
 }

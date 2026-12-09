@@ -106,6 +106,7 @@ export function HostTemplatePage({
         {error !== '' && <p className="inline-note danger">{error}</p>}
         <DataTable
           tableKey="host-templates"
+          tableLabel="主机模板"
           columns={columns}
           rows={hosts.templates}
           rowKey={(row) => row.id}

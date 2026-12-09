@@ -33,7 +33,7 @@ import { useConfigCommands } from './useConfigCommands';
 import { useAuditFeed } from './useAuditFeed';
 import { useDeviceEdits } from './useDeviceEdits';
 import { useDeviceOps } from './useDeviceOps';
-import { useServerOps } from './useServerOps';
+import { useServerOps, type BurstProgress } from './useServerOps';
 import { useLogLevel } from './useLogLevel';
 
 /** 各类资源的轮询间隔（毫秒）。 */
@@ -93,6 +93,13 @@ export interface BackendController {
   client: ApiClient | null;
 
   sessions: SessionSummary[];
+  /**
+   * 会话清单的首轮请求是否已经回来（成功或失败都算）。
+   *
+   * <p>只在首轮为 false，之后恒为 true——清单类 UI 靠它区分"还在读"与"真的没有"。
+   * 轮询刷新期间它保持 true，所以不会让表格反复闪骨架。</p>
+   */
+  sessionsReady: boolean;
   /** 当前选中的会话；所有面板共用它。 */
   activeSession: string;
   setActiveSession: (id: string) => void;
@@ -110,6 +117,8 @@ export interface BackendController {
   loadAuditOlder: () => Promise<void>;
   /** 最近一次审计拉取失败的原因；空串 = 正常。失败时保留上一份数据。 */
   auditError: string;
+  /** 审计首轮是否已返回（只在首轮为 false）；审计表靠它区分"还在读"与"真的没有记录"。 */
+  auditLoaded: boolean;
   configList: ConfigEntry[];
 
   /** 正在刷新（用于按钮上的等待态）。 */
@@ -201,8 +210,13 @@ export interface BackendController {
   /** 工作台聚合(v6):每台设备的速率/计数一览。 */
   overview: OverviewRow[];
   refreshOverview: () => Promise<void>;
-  /** 服务端压测(v6)。 */
-  burst: (sessionId: string, request: BurstRequest, signal?: AbortSignal) => Promise<BurstResult>;
+  /** 服务端压测(v6)；onProgress 每轮轮询报一次进度（已发 / 失败 / 计划条数）。 */
+  burst: (
+    sessionId: string,
+    request: BurstRequest,
+    signal?: AbortSignal,
+    onProgress?: (progress: BurstProgress) => void,
+  ) => Promise<BurstResult>;
 }
 
 /**
@@ -231,6 +245,8 @@ export function useBackend(
   /** 会话清单读不到时的原因；空串 = 正常。与 backendError 分开报。 */
   const [sessionsError, setSessionsError] = useState('');
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  /** 会话清单首轮是否已返回；只在首轮为 false，之后恒为 true。 */
+  const [sessionsReady, setSessionsReady] = useState(false);
   const [activeSession, setActiveSession] = useState('');
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [eventPlans, setEventPlans] = useState<EventPlanView[]>([]);
@@ -297,6 +313,9 @@ export function useBackend(
          清单空着也说不清是谁的问题。 */
       setSessionsError((sessionsResult.reason as Error)?.message ?? '读取会话列表失败');
     }
+    /* 首轮已返回（成功或失败都算）：此后清单类 UI 不再显示骨架。
+       失败时表格走 error 分支，而不是"暂无数据 + 0 条"。 */
+    setSessionsReady(true);
   }, [client]);
 
   const refreshConfigs = useCallback(async () => {
@@ -565,6 +584,7 @@ export function useBackend(
       client,
       health,
       sessions,
+      sessionsReady,
       activeSession,
       setActiveSession,
       catalog,
@@ -574,6 +594,7 @@ export function useBackend(
       auditFilter: audit.filter,
       setAuditFilter: audit.setFilter,
       auditError: audit.error,
+      auditLoaded: audit.loaded,
       loadAuditOlder: audit.loadOlder,
       configList,
       refreshing,
@@ -597,6 +618,7 @@ export function useBackend(
       client,
       health,
       sessions,
+      sessionsReady,
       activeSession,
       catalog,
       eventPlans,
@@ -605,6 +627,7 @@ export function useBackend(
       audit.filter,
       audit.setFilter,
       audit.error,
+      audit.loaded,
       audit.loadOlder,
       configList,
       refreshing,

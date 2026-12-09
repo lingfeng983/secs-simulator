@@ -49,7 +49,7 @@
   border-left: 2px solid var(--warn);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 .event-legend-title {
@@ -129,7 +129,12 @@
   flex: 1 1 auto;
 }
 
-button.active:not(.segment):not(.segmented > button) {
+/* 配置编辑器工具条里的开关（「查看差异」）：选中时主色描边 + 淡主色底。
+   以前这里写的是全站 `button.active:not(.segment):not(.segmented > button)`，
+   特异性 (0,3,2) 高于 `.subtab.active` / `.app-tab.active` / `.monitor-toggle.active`
+   这些各自的规则，把子页签、顶栏页签、监控开关的激活态全盖成了主色——
+   它们本该各用各的色（区域色 / 域色）。收窄到工具条内。 */
+.config-toolbar button.active {
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
@@ -172,7 +177,7 @@ button.active:not(.segment):not(.segmented > button) {
 .message-filters .chip-count {
   margin-left: 0.3rem;
   opacity: 0.75;
-  font-size: calc(10px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 .message-list {
@@ -190,7 +195,7 @@ button.active:not(.segment):not(.segmented > button) {
   gap: 0.5rem;
   padding: 0.22rem 0.6rem;
   border-bottom: 1px solid var(--line);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   /* 长列表只渲染视口附近的几十行：报文面板默认保留 2000 行，
      全量布局在 trace/压测时每秒重排多次，很容易把主线程占满。 */
   content-visibility: auto;
@@ -203,11 +208,11 @@ button.active:not(.segment):not(.segmented > button) {
 
 .message-time {
   color: var(--muted);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 .message-dir {
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   white-space: nowrap;
 }
 
@@ -247,7 +252,7 @@ button.active:not(.segment):not(.segmented > button) {
 .effects-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-body);
 }
 
 .effects-table th {
@@ -255,7 +260,7 @@ button.active:not(.segment):not(.segmented > button) {
   text-align: left;
   background: var(--surface-2);
   color: var(--muted);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-weight: 650;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -271,7 +276,7 @@ button.active:not(.segment):not(.segmented > button) {
 
 .effects-table td .hint-inline {
   display: block;
-  font-size: calc(10px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 .effects-table .input-mini {

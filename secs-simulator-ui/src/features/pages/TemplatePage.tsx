@@ -255,7 +255,7 @@ export function TemplatePage({ backend, notifier }: PanelBaseProps): JSX.Element
           </div>
         </div>
       ) : (
-        <DataTable tableKey="templates" columns={columns} rows={templates} rowKey={(row) => row.id}
+        <DataTable tableKey="templates" tableLabel="设备模板" columns={columns} rows={templates} rowKey={(row) => row.id}
           searchPlaceholder="搜索模板 id / 名称 / 说明" emptyText="还没有模板"
           toolbarEnd={<button type="button" className="primary" disabled={busy || client === null} onClick={() => void openEditor()}>＋ 新建模板</button>} />
       )}

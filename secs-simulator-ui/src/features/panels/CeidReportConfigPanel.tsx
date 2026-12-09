@@ -317,7 +317,7 @@ function ReportTable({ equipment, edit, onMutated }: {
 
   const columns: Column<ReportRow>[] = [
     { key: 'unit', header: '所属单元', width: '110px', sortValue: (row) => row.unitName, render: (row) => row.unitName },
-    { key: 'offset', header: 'offset', width: '80px', sortValue: (row) => numberField(row.item, 'offset') ?? 0, render: (row) => <span className="mono">{numberField(row.item, 'offset') ?? '—'}</span> },
+    { key: 'offset', header: '偏移', width: '80px', sortValue: (row) => numberField(row.item, 'offset') ?? 0, render: (row) => <span className="mono">{numberField(row.item, 'offset') ?? '—'}</span> },
     { key: 'slot', header: '报告名', sortValue: (row) => stringField(row.item, 'slot'), render: (row) => stringField(row.item, 'slot') || '—' },
     {
       key: 'svid',
@@ -371,7 +371,7 @@ function ReportTable({ equipment, edit, onMutated }: {
         exportName="device-reports"
         exportColumns={[
           { header: '所属单元', value: (row) => row.unitName },
-          { header: 'offset', value: (row) => String(numberField(row.item, 'offset') ?? '') },
+          { header: '偏移', value: (row) => String(numberField(row.item, 'offset') ?? '') },
           { header: '报告名', value: (row) => stringField(row.item, 'slot') },
           { header: '引用', value: (row) => stringListOf(row.item, 'svids').join('、') },
         ]}
@@ -570,7 +570,7 @@ function UnitCeidTable({ equipment, edit, onMutated }: {
 
   const columns: Column<UnitCeidRow>[] = [
     { key: 'unit', header: '所属单元', width: '110px', sortValue: (row) => row.unitName, render: (row) => row.unitName },
-    { key: 'offset', header: 'offset', width: '80px', sortValue: (row) => numberField(row.item, 'offset') ?? 0, render: (row) => <span className="mono">{numberField(row.item, 'offset') ?? '—'}</span> },
+    { key: 'offset', header: '偏移', width: '80px', sortValue: (row) => numberField(row.item, 'offset') ?? 0, render: (row) => <span className="mono">{numberField(row.item, 'offset') ?? '—'}</span> },
     { key: 'slot', header: '事件名', sortValue: (row) => stringField(row.item, 'slot'), render: (row) => stringField(row.item, 'slot') || '—' },
     { key: 'reports', header: '引用报告', render: (row) => <span className="mono hint-inline">{stringListOf(row.item, 'reports').join('、') || '—'}</span> },
     {
@@ -610,7 +610,7 @@ function UnitCeidTable({ equipment, edit, onMutated }: {
         exportName="device-unit-ceids"
         exportColumns={[
           { header: '所属单元', value: (row) => row.unitName },
-          { header: 'offset', value: (row) => String(numberField(row.item, 'offset') ?? '') },
+          { header: '偏移', value: (row) => String(numberField(row.item, 'offset') ?? '') },
           { header: '事件名', value: (row) => stringField(row.item, 'slot') },
           { header: '引用报告', value: (row) => stringListOf(row.item, 'reports').join('、') },
         ]}

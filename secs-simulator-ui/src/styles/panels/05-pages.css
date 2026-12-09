@@ -359,12 +359,12 @@
 }
 
 .preview-picker[open] > summary {
-  border-color: var(--accent, #14b8a6);
+  border-color: var(--accent);
 }
 
 .preview-picker-list {
   position: absolute;
-  z-index: 40;
+  z-index: var(--z-dropdown);
   top: calc(100% + 4px);
   left: 0;
   min-width: 340px;
@@ -374,7 +374,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-card);
   display: grid;
   grid-template-columns: repeat(2, minmax(140px, 1fr));
   gap: 2px 14px;

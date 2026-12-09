@@ -8,6 +8,7 @@
  */
 
 import { useRef, type KeyboardEvent } from 'react';
+import { Icon } from './Icon';
 
 /**
  * 页签与面板的 id 规则。
@@ -101,7 +102,8 @@ export function ZoneSwitch({
           refs.current.config = element;
         }}
       >
-        ▣ 配置区
+        <Icon name="zone-config" size={14} />
+        配置区
       </button>
       <button
         type="button"
@@ -118,7 +120,8 @@ export function ZoneSwitch({
           refs.current.runtime = element;
         }}
       >
-        ◉ 运行区
+        <Icon name="zone-runtime" size={14} />
+        运行区
       </button>
     </div>
   );

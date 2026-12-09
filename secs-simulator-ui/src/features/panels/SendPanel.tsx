@@ -192,6 +192,12 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
 
   return (
     <Panel id="panel-send" title="手动发送" headless>
+      {/* 禁用原因写在最上面：按钮全灰时用户最想知道的是"怎么才能点" */}
+      {disabled && (
+        <p className="hint" role="status">
+          还没有选中已启动的设备：到设备清单点「启动」后，这里才能发送报文与跑压测。
+        </p>
+      )}
       {/* 预设是"填内容"的工具，不是面板动作：放在编辑器上方更贴近使用位置 */}
       <div className="editor-tools" role="group" aria-label="发送预设">
         <span className="editor-tools-label">快速填入</span>
@@ -280,6 +286,9 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
       )}
 
       <h3 className="sub-title">事件上报压测（对某个 CEID 循环上报）</h3>
+      {!disabled && burstCeid === '' && (
+        <p className="hint">还没选事件：上面「CEID」里挑一个才能开始压测。</p>
+      )}
       <div className="toolbar">
         <label className="field">
           CEID

@@ -13,7 +13,7 @@ import type { PanelBaseProps } from './types';
 /**
  * 「全量配置」面板：整份 JSON 原文的编辑入口。
  *
- * <p>只编辑<b>原始 JSON 文本</b>，逐字节保真。结构化字段分别放到「链接配置」
+ * <p>只编辑<b>原始 JSON 文本</b>，逐字节保真。结构化字段分别放到「连接配置」
  * 「结构配置」等专项页——同一份配置不该有两个互相不知道对方改过什么的表单入口。</p>
  *
  * <p>2026-11-23：草稿改用 {@link useConfigDraft}（`sections` 不传 = 整份保存），
@@ -89,6 +89,8 @@ export function ConfigPanel({ backend, sessionId, configName: configNameOverride
   /** 被删掉且用户已确认关闭：这一份不再显示编辑器。 */
   const closed = dismissed !== '' && dismissed === configName;
   const missing = draft.status === 'missing';
+  /** 首轮读盘还没回来：编辑器只读 + 顶部一行说明，别让"空编辑器 + 保存可点"出现在眼前。 */
+  const loading = draft.status === 'idle' || draft.status === 'loading';
 
   /* 配置列表变了以后，如果当前打开的配置已经被删掉：
      没有改动就直接关；有改动则弹确认，避免把草稿静默丢掉。 */
@@ -219,13 +221,14 @@ export function ConfigPanel({ backend, sessionId, configName: configNameOverride
         </div>
       ) : (
         <>
+          {loading && <p className="hint" role="status">正在读取配置…</p>}
           {(draft.notice !== '' || localNotice !== '') && (
             <p className="inline-note">{draft.notice !== '' ? draft.notice : localNotice}</p>
           )}
           {/* 重新载入 / 校验 / 导入导出 / 保存 / 查看差异 收进同一行工具条（2026-11-20），
               不再拆在面板头与编辑区上方两处 */}
           <div className="config-toolbar">
-            <span className="hint-inline">只编辑原文；分段编辑到「链接配置」「结构配置」等子页。</span>
+            <span className="hint-inline">只编辑原文；分段编辑到「连接配置」「结构配置」等子页。</span>
             <span className="spacer" />
             <button
               type="button"
@@ -308,6 +311,7 @@ export function ConfigPanel({ backend, sessionId, configName: configNameOverride
               setLocalNotice('');
             }}
             ariaLabel="配置 JSON 原文"
+            readOnly={loading}
           />
           {/* 差异:不是互斥视图,是一块可以随时展开看的对照 */}
           {showDiff && (

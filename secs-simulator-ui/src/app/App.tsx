@@ -18,6 +18,7 @@ import { Modal } from '../shared/ui/Modal';
 import { ConfirmModal } from '../shared/ui/ConfirmModal';
 import { FieldRow } from '../shared/ui/FieldLabel';
 import { useHotkeys } from '../shared/ui/useHotkeys';
+import { errorReason } from '../shared/lib/errorReason';
 import type { CommandItem } from '../shared/lib/command';
 
 import { NAV_ITEMS, routeTitle } from './layout/navigation';
@@ -29,6 +30,8 @@ import { useHostsV2, hostPhaseLabel, hostPhaseTone } from '../state/useHostsV2';
 import { useRegions } from '../state/useRegions';
 import { TabBar, type TabCloseMode } from './layout/TabBar';
 import { GeneralSettingsModal } from './layout/GeneralSettingsModal';
+import { MONITOR_W_DEFAULT } from './layout/monitorWidth';
+import { DEVICE_STATUS_LABEL, deviceStatus } from '../shared/lib/deviceStatus';
 import { nextTabAfterClose, canonicalizeDeviceTabs, deviceTabLabel, tabIdForRoute, upsertTab, type AppTab } from './layout/tabs';
 import {
   DEVICE_CONFIG_PAGES,
@@ -124,7 +127,10 @@ const SHORTCUTS: readonly ShortcutHint[] = [
   { keys: 'Ctrl+K', description: '打开命令面板：跳页面、找 CEID、执行动作' },
   { keys: 'Ctrl+S', description: '保存当前配置页（有未保存改动时）' },
   { keys: 'Alt+C / Alt+R', description: '在设备/主机的配置区与运行区之间切换' },
-  { keys: '1..9 / 0', description: '跳到导航入口' },
+  /* 「1..6」按实际入口数写：NAV_ITEMS 目前 6 个（设备清单 / 主机清单 /
+     主机模板 / 设备模板 / 参数模板 / 审计）。以前写死 "1..9 / 0"，
+     用户按 7 什么也不会发生。 */
+  { keys: `1..${Math.min(NAV_ITEMS.length, 10)}`, description: '跳到对应的导航入口' },
   { keys: 'R', description: '立即刷新所有数据' },
   { keys: '/', description: '聚焦当前页面的搜索框' },
   { keys: '[', description: '收起 / 展开导航栏' },
@@ -153,7 +159,7 @@ export function App(): JSX.Element {
   const [helpOpen, setHelpOpen] = useState(false);
   /** 右侧实时消息监控：展开状态与宽度都记住，收起后不占版面。 */
   const [monitorOpen, setMonitorOpen] = usePersistentState<boolean>('secs.ui.monitor.open', false);
-  const [monitorWidth, setMonitorWidth] = usePersistentState<number>('secs.ui.monitor.width', 620);
+  const [monitorWidth, setMonitorWidth] = usePersistentState<number>('secs.ui.monitor.width', MONITOR_W_DEFAULT);
   const [liveEvents, setLiveEvents] = useState<NoticeWire[]>([]);
   /** 实时报文缓冲：SSE 增量 + 历史补拉，消息监视面板消费。 */
   const [liveMessages, setLiveMessages] = useState<WireMessage[]>([]);
@@ -231,11 +237,44 @@ export function App(): JSX.Element {
         await tauriInvoke('switch_backend', { target });
         window.location.reload();
       } catch (error) {
-        notifier.error('切换后端失败', String(error));
+        const raw = String(error);
+        console.error('切换后端失败', error);
+        notifier.error('切换后端失败', `${errorReason(raw, '请检查目标地址后重试')}；原始详情已写入控制台`);
       }
     },
     [notifier],
   );
+
+  /** 横幅只给稳定原因和下一步动作；原始异常复制到剪贴板，同时留在控制台。 */
+  const copyErrorDetail = useCallback((raw: string) => {
+    console.error('界面错误详情', raw);
+    const write = navigator.clipboard?.writeText(raw);
+    if (write === undefined) {
+      notifier.info('详情已写入控制台', '按 F12 打开开发者工具查看');
+      return;
+    }
+    void write.then(
+      () => notifier.success('详情已复制', '可以贴给支持人员排查'),
+      () => notifier.info('详情已写入控制台', '按 F12 打开开发者工具查看'),
+    );
+  }, [notifier]);
+
+  /* 横幅上不再摆原始异常，但排查线索不能丢：一处变化记一条到控制台。 */
+  useEffect(() => {
+    if (backend.backendError !== '') {
+      console.error('后端不可达', backend.backendError);
+    }
+  }, [backend.backendError]);
+  useEffect(() => {
+    if (backend.configError !== '') {
+      console.error('读取配置目录失败', backend.configError);
+    }
+  }, [backend.configError]);
+  useEffect(() => {
+    if (backend.sessionsError !== '') {
+      console.error('读取设备会话清单失败', backend.sessionsError);
+    }
+  }, [backend.sessionsError]);
 
   /** 补拉最近报文历史：页面刷新/SSE 重连后，消息监视面板不至于从空白开始。 */
   const reloadMessageHistory = useCallback(() => {
@@ -560,7 +599,10 @@ export function App(): JSX.Element {
         id: `device:${session.id}`,
         label: `打开设备 ${session.device}（${session.id}）`,
         group: '设备',
-        hint: session.controlState ?? session.state,
+        /* 状态用界面上同一套中文四态（停止 / 启动 / 离线 / 在线）：
+           以前这里直接显示后端的 controlState（"ONLINE"），是全应用唯一一处
+           冒英文状态的地方，用户在清单里看「在线」、在命令面板里看 "ONLINE"。 */
+        hint: DEVICE_STATUS_LABEL[deviceStatus(session)],
         keywords: ['device', session.id, session.device],
         run: () => goTo(`device-open:${session.id}`),
       });
@@ -893,7 +935,8 @@ export function App(): JSX.Element {
       /* 宽度用 CSS 变量驱动 grid 布局：拖动时只改这一个变量，不重排 DOM。
          监控抽屉再宽也不超过窗口的 46%：窄窗口下不把内容区压成一条缝。 */
       style={{
-        '--sidenav-w': `${preferences.sidebarWidth}px`,
+        /* 字号调到 18px 时文字比 13px 基准宽近四成，侧栏还按原来的 px 宽会截断标签 */
+        '--sidenav-w': `calc(${preferences.sidebarWidth}px * var(--font-scale))`,
         '--monitor-w': `min(${monitorW}px, 46vw)`,
       } as CSSProperties}
     >
@@ -939,7 +982,7 @@ export function App(): JSX.Element {
 
           {backend.backendError !== '' && (
             <div className="alert-bar" role="alert">
-              <span>后端不可达：{backend.backendError}</span>
+              <span>后端不可达：{errorReason(backend.backendError, '连接失败，请检查后端地址')}；请确认服务已启动</span>
               <button type="button" onClick={() => void backend.refreshAll()} title="立即重试">
                 重试
               </button>
@@ -949,6 +992,9 @@ export function App(): JSX.Element {
               >
                 修改地址
               </button>
+              <button type="button" onClick={() => copyErrorDetail(backend.backendError)} title="复制原始错误给支持人员">
+                复制详情
+              </button>
             </div>
           )}
 
@@ -956,9 +1002,12 @@ export function App(): JSX.Element {
               不给一句解释的话，用户只能怀疑是自己没建。 */}
           {backend.backendError === '' && backend.configError !== '' && (
             <div className="alert-bar" role="alert">
-              <span>读取配置目录失败：{backend.configError}</span>
+              <span>读取配置目录失败：{errorReason(backend.configError, '目录暂时读不到')}；请检查配置目录权限</span>
               <button type="button" onClick={() => void backend.refreshConfigs()} title="立即重试">
                 重试
+              </button>
+              <button type="button" onClick={() => copyErrorDetail(backend.configError)} title="复制原始错误给支持人员">
+                复制详情
               </button>
             </div>
           )}
@@ -967,9 +1016,12 @@ export function App(): JSX.Element {
               与 configError 分开报，两种失败可能同时发生。 */}
           {backend.backendError === '' && backend.sessionsError !== '' && (
             <div className="alert-bar" role="alert">
-              <span>读取设备会话清单失败：{backend.sessionsError}</span>
+              <span>读取设备会话清单失败：{errorReason(backend.sessionsError, '清单暂时读不到')}；设备列表可能不完整</span>
               <button type="button" onClick={() => void backend.refreshSessions()} title="立即重试">
                 重试
+              </button>
+              <button type="button" onClick={() => copyErrorDetail(backend.sessionsError)} title="复制原始错误给支持人员">
+                复制详情
               </button>
             </div>
           )}
@@ -1101,6 +1153,7 @@ export function App(): JSX.Element {
         onClose={() => setSettingsOpen(false)}
         logLevel={backend.logLevel}
         onLogLevel={(level) => void backend.setLogLevel(level)}
+        onResetMonitorWidth={() => setMonitorWidth(MONITOR_W_DEFAULT)}
       />
     </div>
   );

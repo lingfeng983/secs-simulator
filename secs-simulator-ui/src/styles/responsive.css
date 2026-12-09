@@ -1,6 +1,9 @@
 /*
  * 响应式:断点只影响"排布",不改信息。
+ * 四档口径写在 tokens.css 的 --bp-*（--bp-wide / --bp-form / --bp-nav / --bp-narrow）。
+ * CSS 的 @media 条件不支持 var()，所以这里仍写字面值，但只准用这四档。
  *  <=1280  顶栏收起文字,内容区留白收窄
+ *  <=1180  表单按可用宽度自动排布
  *  <=960   侧栏变成顶部横向导航条
  *  <=680   卡墙/表单单列,表格横向滚动
  */
@@ -61,22 +64,34 @@
     border-bottom: 1px solid var(--chrome-line);
   }
 
-  .sidenav::before {
-    display: none;
-  }
-
   .sidenav-nav {
     flex-direction: row;
     align-items: center;
     gap: 0.15rem;
+    /* min-width: 0：flex 子项默认 min-width: auto，不加的话 nav 会被内容撑开、
+       溢出发生在 .sidenav 这一层，nav 自己的 scrollWidth 恒等于 clientWidth，
+       内部滚动条和渐隐提示都起不来。 */
+    min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
     padding: 0.4rem 0.5rem;
-    scrollbar-width: none;
+    /* 保留一条细滚动条：右端被裁掉的入口（参数模板、审计）以前完全没有提示 */
+    scrollbar-width: thin;
   }
 
-  .sidenav-nav::-webkit-scrollbar {
-    display: none;
+  /* 边缘渐隐：告诉用户"这一侧还有内容"。由 Sidebar 的 ResizeObserver 写 data-overflow。
+     遮罩里的 black 只表示"这一段不透明"，不是配色——用关键字而不是十六进制值，
+     免得被"样式树里不出现颜色字面量"的守卫当成漏网的硬编码颜色。 */
+  .sidenav-nav[data-overflow='end'] {
+    mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+  }
+
+  .sidenav-nav[data-overflow='start'] {
+    mask-image: linear-gradient(to right, transparent, black 28px);
+  }
+
+  .sidenav-nav[data-overflow='both'] {
+    mask-image: linear-gradient(to right, transparent, black 28px, black calc(100% - 28px), transparent);
   }
 
   .nav-group {
@@ -157,6 +172,30 @@
   .config-editor,
   .sml-editor {
     min-height: 14rem;
+  }
+
+  /* 子页签：900×600 下换行会占掉两行（导航 chrome 本来就占 45% 高度）。
+     改成单行横向滚动，省下一整行给内容。 */
+  .subtabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .subtab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  /* chrome 压缩：操作栏与子页签的上下内边距各减 4px，
+     把详情页导航占的高度从 ~45% 降到 ~38%。 */
+  .detail-bar {
+    padding-bottom: 6px;
+  }
+
+  .subtabs {
+    padding-bottom: 4px;
+    margin-bottom: 2px;
   }
 }
 

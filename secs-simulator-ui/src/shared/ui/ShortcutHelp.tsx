@@ -1,4 +1,5 @@
 import { Overlay } from './Overlay';
+import { Icon } from './Icon';
 
 /** 一条快捷键说明。 */
 export interface ShortcutHint {
@@ -22,7 +23,7 @@ export function ShortcutHelp({ open, onClose, hints }: { open: boolean; onClose:
         <div className="modal-head">
           <h2>快捷键</h2>
           <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
-            ×
+            <Icon name="close" size={15} />
           </button>
         </div>
         <div className="modal-body">

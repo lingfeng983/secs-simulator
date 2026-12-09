@@ -113,6 +113,8 @@ function TracePlanTable({
   onToggleRun,
   onViewChart,
   busy,
+  loading,
+  loadError,
   toolbarEnd,
 }: {
   plans: readonly TracePlan[];
@@ -128,6 +130,10 @@ function TracePlanTable({
   /** 运行区：弹窗查看该方案已收到的 S6F1 参数曲线。 */
   onViewChart: (plan: TracePlan) => void;
   busy: boolean;
+  /** 方案库首轮还没回来：显示骨架，而不是"还没有方案"。 */
+  loading: boolean;
+  /** 方案库首轮读取失败的原因；空串 = 正常。 */
+  loadError: string;
   /** 表格工具条右端的动作（新增方案、批量启停这类页面级动作落在这里）。 */
   toolbarEnd?: ReactNode;
 }): JSX.Element {
@@ -175,6 +181,8 @@ function TracePlanTable({
     {
       key: 'actions',
       header: '操作',
+      /* 窗口窄到要横向滚时，「操作」钉在右缘：不用先滚到最右才看得见按钮 */
+      sticky: 'end',
       render: (row) => {
         if (editing) {
           return (
@@ -217,12 +225,15 @@ function TracePlanTable({
   return (
     <DataTable
       tableKey={`host-trace-plans-${mode}`}
+      tableLabel={editing ? '主机 Trace 方案库' : '主机 Trace 方案'}
       columns={columns}
       rows={plans}
       rowKey={(row) => row.id}
       searchPlaceholder="搜索方案 / TRID / SVID"
       exportName={`trace-plans-${mode}`}
       toolbarEnd={toolbarEnd}
+      loading={loading}
+      error={loadError === '' ? undefined : { message: `读不到方案库：${loadError}` }}
       emptyText={editing
         ? '还没有保存的 Trace 方案。点右上「新增方案」填好参数后保存。'
         : '还没有 Trace 方案；到配置区「Trace 设置」新增后这里即可启停。'}
@@ -320,7 +331,7 @@ interface TracePlanForm extends TraceDraft {
  */
 export function HostTracePanel({ hostId, hosts, readOnly, client, goTo, messages = [] }: PanelArgs): JSX.Element {
   const host = hosts.find(hostId);
-  const [plans, setPlans] = useTracePlans(hostId);
+  const [plans, setPlans, planMeta] = useTracePlans(hostId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -637,7 +648,9 @@ export function HostTracePanel({ hostId, hosts, readOnly, client, goTo, messages
         headless
       >
         {host.open && !readOnly && host.phase !== 'CONNECTED' && (
-          <p className="problems">主机还没连接,先到实例头点「连接」。</p>
+          /* 这是"还不能用"的说明，不是错误：不套 .problems（红底错误样式），
+             半角逗号也改全角。 */
+          <p className="hint">主机还没连接，先到实例头点「连接」。</p>
         )}
 
         <TracePlanTable
@@ -652,6 +665,8 @@ export function HostTracePanel({ hostId, hosts, readOnly, client, goTo, messages
           onToggleRun={toggleRun}
           onViewChart={(plan) => setChartPlanId(plan.id)}
           busy={busy}
+          loading={!planMeta.loaded}
+          loadError={planMeta.error}
           /* 页面级动作下移到表格工具条右侧：一页只剩"一行操作 + 一张表" */
           toolbarEnd={readOnly
             ? <button
@@ -664,6 +679,11 @@ export function HostTracePanel({ hostId, hosts, readOnly, client, goTo, messages
               </button>
             : batchBar}
         />
+
+        {/* 落库失败：那几条已经退回改动前的样子，这里说清并提示重做（行内提示不会自己消失） */}
+        {planMeta.saveError !== '' && (
+          <p className="inline-note danger" role="alert">{planMeta.saveError}</p>
+        )}
 
         {batch !== null && (
           <>

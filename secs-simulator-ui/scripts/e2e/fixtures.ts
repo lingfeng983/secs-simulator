@@ -655,7 +655,16 @@ export async function mockApi(page: Page): Promise<MockState> {
       }
       if (method === 'POST') {
         const plan = (request.postDataJSON() ?? {}) as Record<string, unknown>;
-        state.hostPlans.push({ hostId, kind, plan });
+        /* POST 是 upsert（与真后端一致）：同 id 再存一次 = 覆盖，不是追加。
+           夹具如果只会 push，「编辑后刷新」这条回归就永远测不出来。 */
+        const index = state.hostPlans.findIndex(
+          (item) => item.hostId === hostId && item.kind === kind && item.plan.id === plan.id,
+        );
+        if (index >= 0) {
+          state.hostPlans[index] = { hostId, kind, plan };
+        } else {
+          state.hostPlans.push({ hostId, kind, plan });
+        }
         return ok({ ok: true });
       }
       return ok({ ok: true });

@@ -58,7 +58,9 @@ function readPalette(canvas: HTMLCanvasElement): Palette {
   return {
     accent: read('--accent', '#0f766e'),
     grid: read('--line', '#dde4ed'),
-    axis: read('--line-strong', '#b9c4d2'),
+    /* 刻度是文字，必须用文字令牌：以前读 --line-strong（线条令牌），
+       浅 ≈1.5:1、深 ≈1.8:1，刻度几乎看不见。网格线继续用 --line。 */
+    axis: read('--muted', '#5f6f85'),
     cursor: read('--muted', '#5f6f85'),
     event: read('--warn', '#b45309'),
     band: read('--accent-soft', 'rgba(15,118,110,0.08)'),
@@ -83,6 +85,27 @@ function readFontFamily(canvas: HTMLCanvasElement): string {
   return styles.fontFamily.trim() || FALLBACK_MONO_FONT;
 }
 
+/**
+ * 刻度字号（px）：跟随「通用设置」里的字号档位。
+ *
+ * <p>以前写死 10px，调大字号时画布上的刻度纹丝不动，和周围的界面文字脱节。
+ * 这里读根元素上的 {@code --font-scale}（与 {@link readFontFamily} 同一套做法），
+ * {@code useThemeVersion} 已经在字号变化时 +1，会触发重绘。</p>
+ */
+function readTickSize(canvas: HTMLCanvasElement, base = 11): number {
+  const raw = getComputedStyle(canvas).getPropertyValue('--font-scale').trim();
+  const scale = raw === '' ? 1 : Number(raw);
+  return Math.round(base * (Number.isFinite(scale) && scale > 0 ? scale : 1) * 10) / 10;
+}
+
+/** 未传 height 时按视口取一个不至于"细成一条"的默认高度。 */
+function defaultChartHeight(): number {
+  if (typeof window === 'undefined') {
+    return 180;
+  }
+  return Math.max(180, Math.min(380, Math.round(window.innerHeight * 0.24)));
+}
+
 /** 坐标轴留白：左边放 Y 轴刻度，底下放 X 轴刻度。 */
 const PAD_LEFT = 52;
 const PAD_RIGHT = 12;
@@ -95,7 +118,7 @@ export function VariableChart({
   timeOriginMs = 0,
   bucketMs,
   events = [],
-  height = 180,
+  height,
   eventLabel = '事件',
   onZoom,
 }: VariableChartProps): JSX.Element {
@@ -103,6 +126,8 @@ export function VariableChart({
   const themeVersion = useThemeVersion();
   const dragAnchor = useRef<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
+  /* 未传高度时按视口取：1920×1080 下固定 180px 会让图表细成 1300×180 的一条 */
+  const plotHeightPx = height ?? defaultChartHeight();
   /* 视图缩放：view 是可见桶区间，yZoom 是纵向放大倍数 */
   const [view, setView] = useState<{ start: number; end: number } | null>(null);
   const [yZoom, setYZoom] = useState(1);
@@ -241,7 +266,7 @@ export function VariableChart({
     const rect = canvas.getBoundingClientRect();
     const ratio = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
     const width = Math.max(1, Math.round(rect.width || 720));
-    const totalHeight = height + PAD_TOP + PAD_BOTTOM;
+    const totalHeight = plotHeightPx + PAD_TOP + PAD_BOTTOM;
     const pixelWidth = Math.round(width * ratio);
     const pixelHeight = Math.round(totalHeight * ratio);
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
@@ -252,19 +277,20 @@ export function VariableChart({
     context.clearRect(0, 0, width, totalHeight);
 
     const plotWidth = Math.max(1, width - PAD_LEFT - PAD_RIGHT);
-    const plotHeight = Math.max(1, height);
+    const plotHeight = Math.max(1, plotHeightPx);
     const x = (index: number) => PAD_LEFT + (count <= 1 ? 0 : (index / (count - 1)) * plotWidth);
     const y = (value: number) => PAD_TOP + plotHeight
       - ((value - range.low) / Math.max(1e-9, range.high - range.low)) * plotHeight;
 
     const palette = readPalette(canvas);
+    const tickSize = readTickSize(canvas);
 
     /* --- 绘图区底色 --- */
     context.fillStyle = palette.band;
     context.fillRect(PAD_LEFT, PAD_TOP, plotWidth, plotHeight);
 
     /* --- 横向网格线 + 左侧 Y 轴刻度 --- */
-    context.font = `10px ${readFontFamily(canvas)}`;
+    context.font = `${tickSize}px ${readFontFamily(canvas)}`;
     context.textAlign = 'right';
     context.textBaseline = 'middle';
     for (let line = 0; line <= 4; line += 1) {
@@ -354,7 +380,7 @@ export function VariableChart({
     /* --- 事件竖线 + 顶部标注 ---
        事件密集时标签会叠成一团：只有"离上一个标签够远"的才写文字，
        其余只留竖线与小三角——竖线的位置本身已经是信息。 */
-    context.font = `10px ${readFontFamily(canvas)}`;
+    context.font = `${tickSize}px ${readFontFamily(canvas)}`;
     /* 标签分两行错开放：同一行相邻标签至少隔 LABEL_GAP 像素，
        放不下的就不写文字（竖线本身已经是信息，完整清单在图下方）。 */
     const LABEL_GAP = 96;
@@ -429,7 +455,7 @@ export function VariableChart({
       context.arc(atX, y(visSeries.avg[hover]), 3, 0, Math.PI * 2);
       context.fill();
     }
-  }, [visSeries, count, viewFromMs, timeOriginMs, bucketMs, height, hover, eventMarks, range, themeVersion]);
+  }, [visSeries, count, viewFromMs, timeOriginMs, bucketMs, plotHeightPx, hover, eventMarks, range, themeVersion]);
 
   const bucketAt = (event: ReactPointerEvent<HTMLCanvasElement>): number | null => {
     const canvas = ref.current;
@@ -459,7 +485,7 @@ export function VariableChart({
       </div>
       <canvas
         ref={ref}
-        style={{ height: height + PAD_TOP + PAD_BOTTOM }}
+        style={{ height: plotHeightPx + PAD_TOP + PAD_BOTTOM }}
         title="拖动框选放大；滚轮缩放时间；Shift+滚轮平移；Ctrl+滚轮纵向缩放；双击复位"
         onPointerDown={(event) => {
           const index = bucketAt(event);

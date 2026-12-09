@@ -12,7 +12,27 @@ export interface ServerOps {
   /** 工作台聚合：每台设备的速率/计数一览。 */
   overview: OverviewRow[];
   refreshOverview: () => Promise<void>;
-  burst: (sessionId: string, request: BurstRequest, signal?: AbortSignal) => Promise<BurstResult>;
+  /**
+   * 服务端压测。
+   *
+   * <p>{@code onProgress} 每轮轮询都会收到一次进度（已发 / 失败 / 计划条数），
+   * 用来在跑期间显示"已发 N / M"——否则界面上只有一个转圈的「风暴中…」，
+   * 用户看不出它是在跑还是卡住了。</p>
+   */
+  burst: (
+    sessionId: string,
+    request: BurstRequest,
+    signal?: AbortSignal,
+    onProgress?: (progress: BurstProgress) => void,
+  ) => Promise<BurstResult>;
+}
+
+/** 压测运行中的进度（来自 GET /burst 的 running 态）。 */
+export interface BurstProgress {
+  /** 本轮计划发送的条数。 */
+  count: number;
+  sent: number;
+  failed: number;
 }
 
 export function useServerOps(client: ApiClient | null): ServerOps {
@@ -48,7 +68,12 @@ export function useServerOps(client: ApiClient | null): ServerOps {
    * 显示"成功 0 / 失败 0"。</p>
    */
   const burst = useCallback(
-    async (sessionId: string, request: BurstRequest, signal?: AbortSignal): Promise<BurstResult> => {
+    async (
+      sessionId: string,
+      request: BurstRequest,
+      signal?: AbortSignal,
+      onProgress?: (progress: BurstProgress) => void,
+    ): Promise<BurstResult> => {
       if (client === null) {
         throw new Error('未连接后端');
       }
@@ -79,6 +104,12 @@ export function useServerOps(client: ApiClient | null): ServerOps {
           throw new DOMException('已取消', 'AbortError');
         }
         const status = await client.burstStatus(sessionId);
+        /* 计划条数取请求本身：回包里的 count 只在受理响应里有，进度态不保证带 */
+        onProgress?.({
+          count: request.count,
+          sent: status.sent ?? 0,
+          failed: status.failed ?? 0,
+        });
         if (status.running !== true) {
           return {
             sent: status.sent ?? 0,

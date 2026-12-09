@@ -68,7 +68,7 @@ describe('SubTabs', () => {
     const onSelect = vi.fn();
     const pages = [
       { id: 'overview', label: '概览' },
-      { id: 'connection', label: '链接配置' },
+      { id: 'connection', label: '连接配置' },
       { id: 'structure', label: '结构配置' },
     ];
     renderComponent(
@@ -76,7 +76,7 @@ describe('SubTabs', () => {
     );
 
     const first = screen.getByRole('tab', { name: '概览' });
-    const second = screen.getByRole('tab', { name: '链接配置' });
+    const second = screen.getByRole('tab', { name: '连接配置' });
     expect(first.getAttribute('aria-controls')).toBe('device-panel-1');
     expect(second.id).toBe(subTabId('device-panel-1', 'connection'));
 

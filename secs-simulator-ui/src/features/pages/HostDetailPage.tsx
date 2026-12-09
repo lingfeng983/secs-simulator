@@ -43,6 +43,15 @@ export function HostDetailPage({
      相位变化走 SSE 就地更新（applyPhase），详情页拿到的就是新的。 */
 
   if (host === null) {
+    /* 清单首轮还没回来：深链进详情页的第一帧会误报"主机不存在"。
+       只在确认清单已经读过之后才下这个结论。 */
+    if (!hosts.loaded) {
+      return (
+        <Panel id="panel-host-loading" title="正在读取主机…" headless>
+          <p className="hint" role="status">正在读取主机…</p>
+        </Panel>
+      );
+    }
     return (
       <Panel id="panel-host-missing" title="主机不存在" description="实例可能已被删除。">
         <p className="hint">回「主机清单」查看现有实例。</p>
@@ -89,8 +98,8 @@ export function HostDetailPage({
           zone={zone}
           onChange={(next) => goTo?.(`host-zone:${hostId}:${next}`)}
           panelId={panelId}
-          configNote="▣ 修改后点「使设置生效」，按最新设置重连。"
-          runtimeNote="◉ 这里的操作只对本次连接有效；收发只作用于本主机。"
+          configNote="修改后点「使设置生效」，按最新设置重连。"
+          runtimeNote="这里的操作只对本次连接有效；收发只作用于本主机。"
         />
         <EndpointTag
           label="目标"

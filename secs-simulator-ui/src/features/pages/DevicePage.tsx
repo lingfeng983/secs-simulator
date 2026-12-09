@@ -76,6 +76,11 @@ export function DevicePage({
   const isConfigOnly = session === undefined && configOnly !== null;
   const configName = session?.config ?? configOnlyName;
   const [busy, setBusy] = useState(false);
+  /* 待确认的危险动作：停止设备 / 下线。
+     以前这两个按钮点下去直接生效，只有 title 里写了后果——鼠标悬停才看得到，
+     手快点错了（正在跑的链路被断掉、正在上报的事件全停）没有任何挽回机会。
+     「启动设备」「上线」不加确认：它们是"让它跑起来"，点错的代价是再点一次。 */
+  const [pending, setPending] = useState<'stop' | 'offline' | null>(null);
   /* 监听端点：配置 session 段的 绑定地址 / 端口 / Device ID。
      端口先用总览里的数兜底，配置读回来后再补上地址与 Device ID。 */
   const endpoint = useDeviceEndpoint(
@@ -211,8 +216,8 @@ export function DevicePage({
           zone={zone}
           onChange={(next) => goTo?.(`device-zone:${sessionId}:${next}`)}
           panelId={panelId}
-          configNote="▣ 修改的是设备定义;保存后需重启设备才会进入运行。"
-          runtimeNote="◉ 这里的操作只对本次运行有效;重启后按配置恢复。"
+          configNote="修改的是设备定义;保存后需重启设备才会进入运行。"
+          runtimeNote="这里的操作只对本次运行有效;重启后按配置恢复。"
         />
         {runningRevision > 0 && (
           <span
@@ -254,7 +259,7 @@ export function DevicePage({
               type="button"
               className="danger"
               disabled={busy}
-              onClick={stopDevice}
+              onClick={() => setPending('stop')}
               title="停止端口监听：链路断开、端口释放，设备仍保留在设备清单里"
             >
               停止设备
@@ -275,7 +280,7 @@ export function DevicePage({
             <button
               type="button"
               disabled={busy}
-              onClick={() => setOnline(false)}
+              onClick={() => setPending('offline')}
               title="设备下线（等价主机发 S1F15）：主动上报立即停止"
             >
               下线
@@ -362,6 +367,25 @@ export function DevicePage({
           <RuntimeEditPanel key={sessionId} {...baseProps} sessionId={deviceSessionId} />
         )}
       </div>
+
+      {/* 危险动作的确认：停止设备 / 下线 */}
+      <ConfirmModal
+        open={pending !== null}
+        title={pending === 'stop' ? '停止这台设备？' : '让这台设备下线？'}
+        message={pending === 'stop'
+          ? `端口监听会停掉，主机与「${deviceLabel}」的链路立即断开；正在跑的工艺周期与事件计划都会停。设备本身保留在清单里，随时可以再启动。`
+          : `「${deviceLabel}」会退出在线状态（等价主机发 S1F15）：主动上报立即停止，链路保持连接。重新点「上线」即可恢复。`}
+        confirmLabel={pending === 'stop' ? '停止设备' : '下线'}
+        danger={pending === 'stop'}
+        onConfirm={() => {
+          if (pending === 'stop') {
+            stopDevice();
+          } else if (pending === 'offline') {
+            setOnline(false);
+          }
+        }}
+        onClose={() => setPending(null)}
+      />
     </div>
   );
 }
@@ -502,7 +526,7 @@ function DeviceOverviewPanel({
             <li>模式：{facts?.mode ?? '—'}（被动 = 等主机连入）</li>
             <li>监听：{facts?.listen ?? '—'}</li>
             <li>Device ID：{facts?.deviceId ?? '—'}</li>
-            <li><b>运行时：</b>{DEVICE_STATUS_LABEL[runtimeStatus]}（来自会话{summary === undefined ? '，当前未启动' : ''}）</li>
+            <li><b>运行时：</b>{DEVICE_STATUS_LABEL[runtimeStatus]}（{summary === undefined ? '设备当前未启动' : '跟着这台设备现在的状态'}）</li>
           </ul>
         </div>
         <div className="overview-card">
@@ -510,7 +534,7 @@ function DeviceOverviewPanel({
           <span className="overview-value">{facts === null ? '—' : `${facts.units} 单元`}</span>
           <ul>
             <li>{facts?.svids ?? '—'} SVID · {facts?.ceids ?? '—'} CEID · {facts?.reports ?? '—'} RPT</li>
-            <li>取自配置的 equipment 段：设备没启动也是这个数</li>
+            <li>这三项来自已保存的配置：设备没启动也是这个数</li>
           </ul>
         </div>
         <div className="overview-card">
@@ -539,7 +563,7 @@ function DeviceOverviewPanel({
       <h3 className="sub-title">身份信息</h3>
       <table className="effects-table">
         <tbody>
-          <tr><th>会话 id</th><td className="mono">{summary?.id ?? '—（未启动）'}</td></tr>
+          <tr><th>会话 ID</th><td className="mono">{summary?.id ?? '—（未启动）'}</td></tr>
           <tr><th>设备名</th><td>{deviceLabel}</td></tr>
           <tr><th>配置文件</th><td className="mono">{configName || '—'}</td></tr>
           <tr><th>模板</th><td>{config?.template ?? '—'}</td></tr>

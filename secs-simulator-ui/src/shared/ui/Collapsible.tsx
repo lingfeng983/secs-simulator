@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { HintTitle, useFieldIds } from './FieldLabel';
+import { Icon } from './Icon';
 
 /**
  * 可折叠区块：标题行点击开合，默认收起（设备段的子区多数时候不用看）。
@@ -36,7 +37,7 @@ export function Collapsible({
         aria-describedby={hint === undefined ? undefined : hintIds.helpId}
       >
         <span className="collapsible-mark" aria-hidden="true">
-          {open ? '▾' : '▸'}
+          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} />
         </span>
         <span className="collapsible-title">
           {hint === undefined ? title : (

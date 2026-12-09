@@ -35,6 +35,12 @@ export interface AuditFeed {
   filter: { action: string; actor: string };
   /** 最近一次拉取失败的原因；空串 = 正常。失败时保留上一份数据。 */
   error: string;
+  /**
+   * 首轮请求是否已返回（成功或失败都算）。
+   *
+   * <p>只在首轮为 false，之后恒为 true：审计表靠它区分"还在读"与"真的没有记录"。</p>
+   */
+  loaded: boolean;
   refresh: () => Promise<void>;
   /** 设置过滤并立刻按新过滤取一次，同时清空翻页缓存。 */
   setFilter: (filter: { action?: string; actor?: string }) => Promise<void>;
@@ -47,6 +53,8 @@ export function useAuditFeed(client: ApiClient | null, notifier: Notifier): Audi
   const [older, setOlder] = useState<AuditEntryView[]>([]);
   const [filter, setFilterState] = useState<{ action: string; actor: string }>({ action: '', actor: '' });
   const [error, setError] = useState('');
+  /** 首轮是否已返回；只在首轮为 false，之后恒为 true。 */
+  const [loaded, setLoaded] = useState(false);
 
   const filterRef = useRef(filter);
   filterRef.current = filter;
@@ -62,6 +70,7 @@ export function useAuditFeed(client: ApiClient | null, notifier: Notifier): Audi
     if (client === null) {
       setEntries([]);
       setError('');
+      setLoaded(true);
       return;
     }
     const token = seqRef.current.begin();
@@ -78,6 +87,8 @@ export function useAuditFeed(client: ApiClient | null, notifier: Notifier): Audi
       }
       /* 保留旧数据：后端短暂抖动时把表格闪空，会让人以为审计记录丢了 */
       setError((caught as Error).message);
+    } finally {
+      setLoaded(true);
     }
   }, [client]);
 
@@ -150,7 +161,7 @@ export function useAuditFeed(client: ApiClient | null, notifier: Notifier): Audi
   }, [client, entries, older]);
 
   return useMemo(
-    () => ({ entries, older, filter, error, refresh, setFilter, loadOlder }),
-    [entries, older, filter, error, refresh, setFilter, loadOlder],
+    () => ({ entries, older, filter, error, loaded, refresh, setFilter, loadOlder }),
+    [entries, older, filter, error, loaded, refresh, setFilter, loadOlder],
   );
 }

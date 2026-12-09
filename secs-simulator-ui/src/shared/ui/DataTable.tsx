@@ -4,6 +4,46 @@ import { saveTextFile, type SaveResult } from '../lib/saveFile';
 import { usePersistentState } from '../../state/usePersistentState';
 import { EmptyState } from './EmptyState';
 import { Icon } from './Icon';
+import { useDragResize } from './useDragResize';
+
+/**
+ * 表头的列宽手柄：把拖拽 / 双击 / 键盘统一交给 useDragResize。
+ *
+ * <p>单独拆成组件是因为 hook 不能写在 columns.map 的回调里。没有持久化宽度时
+ * 用表头的实际渲染宽度作拖动起点，避免第一次拖动就跳到默认的 120px。</p>
+ */
+function ColumnResizer({
+  columnKey, header, width, onChange, onCommit, onReset,
+}: {
+  columnKey: string;
+  header: string;
+  width: number | undefined;
+  onChange: (key: string, width: number) => void;
+  onCommit: (key: string, width: number) => void;
+  onReset: (key: string) => void;
+}): JSX.Element {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const [measured, setMeasured] = useState(120);
+  useEffect(() => {
+    if (width === undefined) {
+      const actual = ref.current?.closest('th')?.getBoundingClientRect().width;
+      if (actual !== undefined && actual > 0) {
+        setMeasured(Math.round(actual));
+      }
+    }
+  }, [width]);
+  const handle = useDragResize({
+    value: width ?? measured,
+    min: 48,
+    max: 640,
+    label: `调整「${header}」列宽`,
+    onChange: (next) => onChange(columnKey, next),
+    onCommit: (next) => onCommit(columnKey, next),
+    onReset: () => onReset(columnKey),
+    bodyClass: 'col-resizing',
+  });
+  return <span ref={ref} className={`col-resize${handle.dragging ? ' dragging' : ''}`} {...handle.props} />;
+}
 
 /**
  * 事件目标是不是行内的可交互元素（复选框 / 链接 / 按钮 / 输入框）。
@@ -35,6 +75,15 @@ export interface Column<T> {
   sortValue?: (row: T) => string | number;
   width?: string;
   className?: string;
+  /**
+   * 把这一列钉在表格右缘：横向滚动时它不跟着走。
+   *
+   * <p>给「操作」列用。窗口窄到表格要横向滚时，用户得先滚到最右才看得见按钮，
+   * 而那一列恰恰是唯一需要动手的地方。</p>
+   *
+   * <p>只支持 {@code 'end'}：左边距列不需要（行标识在最左，天然可见）。</p>
+   */
+  sticky?: 'end';
 }
 
 /** 通用表格：搜索、排序、分页、CSV 导出。 */
@@ -56,6 +105,21 @@ export interface DataTableProps<T> {
    */
   toolbarEnd?: ReactNode;
   emptyText?: string;
+  /** 空态标题；给了就顶替 emptyText（W15a：一句话塞三件事的那种空态拆开写）。 */
+  emptyTitle?: string;
+  /** 空态的次要说明。 */
+  emptyHint?: string;
+  /** 空态里的一个 CTA。 */
+  emptyAction?: ReactNode;
+  /**
+   * 首轮数据还没回来：渲染 3 行骨架，**不显示空态**。
+   *
+   * <p>必须表达"首轮未返回"，而不是"请求在途"——轮询期间每次请求都会让
+   * 表格闪一下骨架。已经有行时即使 loading 为 true 也不显示骨架。</p>
+   */
+  loading?: boolean;
+  /** 读取失败：复用空态 + 「重试」按钮。 */
+  error?: { message: string; onRetry?: () => void };
   /** 给了就显示"导出 CSV"按钮，值是文件名（不含扩展名）。 */
   exportName?: string;
   /** 导出完成后的回调：调用方用它提示"文件保存在哪"。 */
@@ -81,6 +145,13 @@ export interface DataTableProps<T> {
   pageSize?: number;
   /** 表头右侧显示的合计行数。 */
   caption?: string;
+  /**
+   * 表格的无障碍名字；不给就用 caption，再不给用「当前表格」。
+   *
+   * <p>{@code <table>} 没有可访问名时，读屏在表格模式下只念"表格，5 行 6 列"，
+   * 用户不知道这是设备清单还是审计记录。</p>
+   */
+  tableLabel?: string;
   /** 表格标识；给了就启用列宽拖拽，并把列宽记进 localStorage。 */
   tableKey?: string;
   /** 行点击(下钻);给了就整行可点、指针变手型。 */
@@ -109,6 +180,11 @@ export function DataTable<T>({
   toolbar,
   toolbarEnd,
   emptyText = '暂无数据',
+  emptyTitle,
+  emptyHint,
+  emptyAction,
+  loading = false,
+  error,
   exportName,
   exportColumns,
   onExported,
@@ -119,6 +195,7 @@ export function DataTable<T>({
   defaultSort,
   pageSize,
   caption,
+  tableLabel,
   tableKey,
   onRowClick,
   onRowDoubleClick,
@@ -145,49 +222,28 @@ export function DataTable<T>({
   baseWidthsRef.current = baseWidths;
   const dragWidthsRef = useRef(dragWidths);
   dragWidthsRef.current = dragWidths;
-  const resizing = useRef<{ key: string; startX: number; startWidth: number } | null>(null);
   const importRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (tableKey === undefined) {
-      return;
-    }
-    const onMove = (event: MouseEvent) => {
-      const state = resizing.current;
-      if (state === null) {
-        return;
-      }
-      const next = Math.max(48, Math.round(state.startWidth + event.clientX - state.startX));
-      setDragWidths((previous) => ({ ...previous, [state.key]: next }));
-    };
-    const onUp = () => {
-      if (resizing.current === null) {
-        return;
-      }
-      resizing.current = null;
-      document.body.style.cursor = '';
-      /* 落一次盘：把拖动期间的临时宽度合并进持久化状态 */
-      persistWidths({ ...baseWidthsRef.current, ...dragWidthsRef.current });
-      setDragWidths({});
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, [tableKey, persistWidths]);
-
-  const startResize = useCallback((key: string, event: React.MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const th = (event.target as HTMLElement).closest('th');
-    if (th === null) {
-      return;
-    }
-    resizing.current = { key, startX: event.clientX, startWidth: th.getBoundingClientRect().width };
-    document.body.style.cursor = 'col-resize';
+  /* 列宽拖拽：拖动中只写 dragWidths，松手/键盘操作才落一次持久化状态。 */
+  const resizeWidth = useCallback((key: string, next: number) => {
+    setDragWidths((previous) => ({ ...previous, [key]: next }));
   }, []);
+  const commitWidth = useCallback((key: string, next: number) => {
+    persistWidths({ ...baseWidthsRef.current, ...dragWidthsRef.current, [key]: next });
+    setDragWidths({});
+  }, [persistWidths]);
+  const resetWidth = useCallback((key: string) => {
+    persistWidths(() => {
+      const next = { ...baseWidthsRef.current };
+      delete next[key];
+      return next;
+    });
+    setDragWidths((previous) => {
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+  }, [persistWidths]);
 
   const textOf = useMemo(() => {
     if (searchText !== undefined) {
@@ -248,6 +304,8 @@ export function DataTable<T>({
   };
 
   const searching = query.trim() !== '';
+  /* 表格的可访问名：调用方给的最准，其次 caption（"共 N 条"太泛，但比没有强） */
+  const resolvedTableLabel = tableLabel ?? caption ?? '当前表格';
 
   const importCsv = async (file: File) => {
     if (onImport === undefined) {
@@ -346,11 +404,47 @@ export function DataTable<T>({
         </div>
       )}
 
-      {visible.length === 0 ? (
-        <EmptyState text={searching ? `没有匹配「${query}」的行` : emptyText} />
+      {error !== undefined ? (
+        <EmptyState
+          text={error.message}
+          hint="数据没读到，界面上的其它内容不受影响。"
+          action={error.onRetry === undefined
+            ? undefined
+            : <button type="button" onClick={error.onRetry}>重试</button>}
+        />
+      ) : loading && rows.length === 0 ? (
+        /* 首轮未返回：只渲染骨架。空态（"暂无数据"）和"0 条"计数在此时都是谎话。 */
+        <div className="table-scroll" aria-busy="true">
+          <table className="data-table" aria-label={resolvedTableLabel}>
+            <thead>
+              <tr>
+                {columns.map((column) => (
+                  <th key={column.key} style={column.width === undefined ? undefined : { width: column.width }}>
+                    {column.header}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {[0, 1, 2].map((index) => (
+                <tr key={index} className="skeleton-row" aria-hidden="true">
+                  {columns.map((column) => (
+                    <td key={column.key}><span className="skeleton-bar" /></td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : visible.length === 0 ? (
+        <EmptyState
+          text={searching ? `没有匹配「${query}」的行` : (emptyTitle ?? emptyText)}
+          hint={searching ? undefined : emptyHint}
+          action={searching ? undefined : emptyAction}
+        />
       ) : (
         <div className="table-scroll">
-          <table className="data-table">
+          <table className="data-table" aria-label={resolvedTableLabel}>
             <thead>
               <tr>
                 {columns.map((column) => {
@@ -362,12 +456,15 @@ export function DataTable<T>({
                       style={{
                         ...(column.width === undefined ? {} : { width: column.width }),
                         ...(columnWidths[column.key] === undefined ? {} : { width: columnWidths[column.key] }),
-                        ...(tableKey === undefined ? {} : { position: 'relative' }),
+                        /* 粘性列的定位由 .sticky-end 决定（position: sticky），
+                           行内 style 优先级更高，这里不能再写 relative，否则钉不住。 */
+                        ...(tableKey === undefined || column.sticky !== undefined ? {} : { position: 'relative' }),
                       }}
                       className={[
                         column.className ?? '',
                         sortable ? 'sortable' : '',
                         active ? 'sorted' : '',
+                        column.sticky === undefined ? '' : 'sticky-end',
                       ]
                         .filter((item) => item !== '')
                         .join(' ')}
@@ -416,25 +513,13 @@ export function DataTable<T>({
                         column.headerContent ?? column.header
                       )}
                       {tableKey !== undefined && (
-                        <span
-                          className="col-resize"
-                          role="separator"
-                          aria-orientation="vertical"
-                          onMouseDown={(event) => startResize(column.key, event)}
-                          onDoubleClick={() => {
-                            /* 双击手柄恢复该列默认宽 */
-                            persistWidths(() => {
-                              const next = { ...baseWidthsRef.current };
-                              delete next[column.key];
-                              return next;
-                            });
-                            setDragWidths((previous) => {
-                              const next = { ...previous };
-                              delete next[column.key];
-                              return next;
-                            });
-                          }}
-                          title="拖动调整列宽，双击恢复默认"
+                        <ColumnResizer
+                          columnKey={column.key}
+                          header={column.header}
+                          width={columnWidths[column.key]}
+                          onChange={resizeWidth}
+                          onCommit={commitWidth}
+                          onReset={resetWidth}
                         />
                       )}
                     </th>
@@ -490,7 +575,12 @@ export function DataTable<T>({
                   {columns.map((column) => (
                     <td
                       key={column.key}
-                      className={column.className ?? ''}
+                      className={[
+                        column.className ?? '',
+                        column.sticky === undefined ? '' : 'sticky-end',
+                      ]
+                        .filter((item) => item !== '')
+                        .join(' ')}
                     >
                       {column.render === undefined
                         ? String(column.sortValue?.(row) ?? '')

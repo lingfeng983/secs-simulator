@@ -14,7 +14,7 @@
   top: var(--titlebar-h);
   right: 0;
   bottom: 0;
-  z-index: 45;
+  z-index: var(--z-float);
   display: flex;
   flex-direction: column;
   /* 宽度完全由外壳的 --monitor-w 决定（上下限在通用设置里配） */
@@ -22,7 +22,7 @@
   max-width: none;
   border-left: 1px solid var(--line-strong);
   background: var(--canvas);
-  box-shadow: -12px 0 32px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--shadow-drawer);
 }
 
 .monitor-resize {
@@ -82,7 +82,7 @@
   align-items: center;
   padding: 1px 7px;
   border-radius: 10px;
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -144,7 +144,7 @@
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 .monitor-list {
@@ -191,12 +191,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 .mm-caret {
   color: var(--muted);
-  font-size: calc(10px * var(--font-scale));
+  font-size: var(--fs-aux);
   width: 0.8em;
   flex: 0 0 auto;
 }
@@ -213,7 +213,7 @@
   margin-top: 5px;
   padding-top: 5px;
   border-top: 1px dashed var(--line);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-all;
@@ -224,7 +224,7 @@
 }
 
 .mm-cat {
-  font-size: calc(10px * var(--font-scale));
+  font-size: var(--fs-aux);
   white-space: nowrap;
 }
 
@@ -245,7 +245,7 @@
   border-radius: 7px;
   padding: 6px 9px;
   background: var(--surface);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-body);
 }
 
 .plan-row .plan-name {
@@ -255,7 +255,7 @@
 
 .plan-row .plan-meta {
   color: var(--muted);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 .plan-chips {
@@ -271,7 +271,7 @@
   background: var(--surface);
   color: var(--fg);
   padding: 3px 10px;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   cursor: pointer;
 }
 
@@ -297,7 +297,7 @@
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 2px 9px;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   background: var(--surface);
   cursor: pointer;
 }
@@ -345,7 +345,7 @@
 
 .preset-case h4 {
   margin: 0 0 4px;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-strong);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -354,7 +354,7 @@
 .preset-case p {
   margin: 0 0 6px;
   color: var(--muted);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   line-height: 1.4;
   /* 说明最多两行，保持每张卡片的正文起点对齐 */
   display: -webkit-box;
@@ -373,7 +373,7 @@
   border: 1px solid var(--line);
   background: var(--surface-2);
   color: var(--fg);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
   line-height: 1.5;
   white-space: pre;
   word-break: normal;
@@ -401,11 +401,11 @@
 
 .overview-card h3 {
   margin: 0 0 6px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-body);
 }
 
 .overview-card .overview-value {
-  font-size: calc(18px * var(--font-scale));
+  font-size: var(--fs-lead);
   font-weight: 700;
 }
 
@@ -413,7 +413,7 @@
   margin: 6px 0 0;
   padding-left: 18px;
   color: var(--muted);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 @media (max-width: 960px) {
@@ -423,6 +423,6 @@
   .monitor-drawer {
     width: min(100vw, 420px) !important;
     /* 层级阶梯：抽屉恒为 45，窄屏也一样，不能越过遮罩 80 */
-    z-index: 45;
+    z-index: var(--z-float);
   }
 }

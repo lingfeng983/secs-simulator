@@ -25,6 +25,13 @@ export interface GeneralSettingsModalProps {
   /** 后端日志级别：原来在标题栏，现在收进这里。 */
   logLevel: string;
   onLogLevel: (level: string) => void;
+  /**
+   * 「恢复默认」同时把消息监控抽屉的宽度复位。
+   *
+   * <p>抽屉宽度存在独立的一个键里（`secs.ui.monitor.width`），不在 preferences 内；
+   * 以前点「恢复默认」只重置展示项，老用户被挤成 620px 的抽屉回不去。</p>
+   */
+  onResetMonitorWidth?: () => void;
 }
 
 /**
@@ -40,6 +47,7 @@ export function GeneralSettingsModal({
   onClose,
   logLevel,
   onLogLevel,
+  onResetMonitorWidth,
 }: GeneralSettingsModalProps): JSX.Element | null {
   const restore = () => {
     onChange({
@@ -57,6 +65,7 @@ export function GeneralSettingsModal({
       monitorMaxW: DEFAULT_PREFERENCES.monitorMaxW,
       monitorWindowMin: DEFAULT_PREFERENCES.monitorWindowMin,
     });
+    onResetMonitorWidth?.();
   };
 
   /* 上下界成对改：谁被拖过头就把另一个顶开，永远保持 min < max */

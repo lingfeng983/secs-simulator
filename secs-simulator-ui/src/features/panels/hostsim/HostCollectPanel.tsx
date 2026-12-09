@@ -379,7 +379,7 @@ const EMPTY_FORM: CollectPlanForm = {
  */
 export function HostCollectPanel({ hostId, hosts, readOnly, client, goTo, messages = [] }: PanelArgs): JSX.Element {
   const host = hosts.find(hostId);
-  const [plans, setPlans] = useCollectPlans(hostId);
+  const [plans, setPlans, planMeta] = useCollectPlans(hostId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -716,6 +716,10 @@ export function HostCollectPanel({ hostId, hosts, readOnly, client, goTo, messag
     >
       {error !== '' && <p className="inline-note danger">{error}</p>}
       {notice !== '' && <p className="inline-note">{notice}</p>}
+      {/* 落库失败：那几条已经退回改动前的样子，这里说清并提示重做 */}
+      {planMeta.saveError !== '' && (
+        <p className="inline-note danger" role="alert">{planMeta.saveError}</p>
+      )}
 
       <CollectPlanTable
         mode={readOnly ? 'config' : 'runtime'}

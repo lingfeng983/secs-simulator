@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Overlay } from './Overlay';
 import { HintTitle, useFieldIds } from './FieldLabel';
+import { Icon } from './Icon';
 
 export interface ModalProps {
   open: boolean;
@@ -140,7 +141,7 @@ export function Modal({ open, title, hint, onClose, children, footer, width }: M
             )}
           </h2>
           <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
-            ×
+            <Icon name="close" size={15} />
           </button>
         </div>
         <div className="modal-body">{children}</div>

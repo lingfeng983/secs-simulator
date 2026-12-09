@@ -75,7 +75,8 @@ function readPalette(canvas: HTMLCanvasElement): Palette {
   };
   return {
     grid: read('--line', '#dde4ed'),
-    axis: read('--line-strong', '#b9c4d2'),
+    /* 刻度是文字，用文字令牌（--muted）；线条令牌 --line-strong 只有 1.5:1 左右 */
+    axis: read('--muted', '#5f6f85'),
     cursor: read('--muted', '#5f6f85'),
     band: read('--surface-inset', 'rgba(15,118,110,0.04)'),
     event: read('--warn', '#b45309'),
@@ -89,6 +90,13 @@ function readFontFamily(canvas: HTMLCanvasElement): string {
   const styles = getComputedStyle(canvas);
   const mono = styles.getPropertyValue('--font-mono').trim();
   return mono !== '' ? mono : (styles.fontFamily.trim() || FALLBACK_MONO_FONT);
+}
+
+/** 刻度字号跟随「通用设置」的字号档位（读根元素上的 --font-scale）。 */
+function readTickSize(canvas: HTMLCanvasElement, base = 11): number {
+  const raw = getComputedStyle(canvas).getPropertyValue('--font-scale').trim();
+  const scale = raw === '' ? 1 : Number(raw);
+  return Math.round(base * (Number.isFinite(scale) && scale > 0 ? scale : 1) * 10) / 10;
 }
 
 export function EventCurveChart({
@@ -230,6 +238,7 @@ export function EventCurveChart({
     const plotWidth = Math.max(1, displayWidth - PAD_LEFT - PAD_RIGHT);
     const plotHeight = Math.max(1, height);
     const palette = readPalette(canvas);
+    const tickSize = readTickSize(canvas);
     const styles = getComputedStyle(canvas);
     const colorOf = (name: string, fallback: string): string => {
       const value = styles.getPropertyValue(name).trim();
@@ -243,7 +252,7 @@ export function EventCurveChart({
     /* 图例把所有曲线都关掉了：画一句提示，别留一副 0..1 的假坐标轴 */
     if (visibleSeries.length === 0) {
       context.fillStyle = palette.cursor;
-      context.font = `11px ${readFontFamily(canvas)}`;
+      context.font = `${tickSize}px ${readFontFamily(canvas)}`;
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       context.globalAlpha = 0.8;
@@ -282,7 +291,7 @@ export function EventCurveChart({
     const y = (value: number) => PAD_TOP + plotHeight
       - ((value - low) / Math.max(1e-9, high - low)) * plotHeight;
 
-    context.font = `10px ${readFontFamily(canvas)}`;
+    context.font = `${tickSize}px ${readFontFamily(canvas)}`;
     /* 刻度位数跟着步长走：步长 1.47 时写 28.0 / 26.5，不要两位小数的噪声 */
     const stepY = (high - low) / 4;
     const axisDigits = stepY >= 10 ? 0 : stepY >= 1 ? 1 : stepY >= 0.1 ? 2 : 3;

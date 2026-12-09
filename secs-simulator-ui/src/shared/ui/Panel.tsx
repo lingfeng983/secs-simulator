@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 /** 面板外壳：标题、悬浮说明、操作区、内容。 */
 export interface PanelProps {
@@ -53,6 +53,9 @@ export function Panel({
   /* 操作区在顶部时先画一行工具条；放底部时才是"脚注式"操作行 */
   const actionsOnTop = headless && actionsAt === 'top' && (status !== undefined || actions !== undefined);
   const footed = headless && !actionsOnTop && (status !== undefined || actions !== undefined);
+  /* 说明气泡的 id：气泡是"悬浮才出现"的视觉提示，读屏拿不到它，
+     所以把同一段说明挂到标题区（focusable）的 aria-describedby 上。 */
+  const tipId = useId();
   return (
     <section
       className={`panel${footed ? ' panel--footed' : ''}`}
@@ -61,7 +64,11 @@ export function Panel({
     >
       {!headless && (
         <div className="panel-head">
-          <div className="panel-title-wrap" tabIndex={description !== undefined ? 0 : undefined}>
+          <div
+            className="panel-title-wrap"
+            tabIndex={description !== undefined ? 0 : undefined}
+            aria-describedby={description !== undefined ? tipId : undefined}
+          >
             <div className="panel-title-row">
               <h2 className="panel-title">
                 {index !== undefined && <span className="panel-index">{index}</span>}
@@ -70,7 +77,7 @@ export function Panel({
               {status}
             </div>
             {description !== undefined && (
-              <div className="panel-tip" role="tooltip">{description}</div>
+              <div className="panel-tip" id={tipId} role="tooltip">{description}</div>
             )}
           </div>
           {actions !== undefined && (
@@ -128,7 +135,8 @@ export function PanelFootnote({ items }: { items: readonly FootnoteItem[] }): JS
     <p className="panel-footnote">
       {items.map((item) => (
         <span key={item.label} className={item.tone === undefined ? undefined : `tone-${item.tone}`}>
-          {item.label} {item.value}
+          {/* 全角冒号：以前是空格分隔，"过滤 无" 读起来像两个词而不是"过滤：无" */}
+          {item.label}：{item.value}
         </span>
       ))}
     </p>

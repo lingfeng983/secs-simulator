@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { tabKindOf, type AppTab } from './tabs';
+import { Icon } from '../../shared/ui/Icon';
+import { DirtyDot } from '../../shared/ui/DirtyDot';
 
 /** 标签页右键菜单的动作。 */
 export type TabCloseMode = 'self' | 'others' | 'left' | 'right' | 'all';
@@ -34,25 +36,63 @@ interface MenuState {
  */
 export function TabBar({ tabs, activeId, onSelect, onClose, onCloseMany, dirtyIds }: TabBarProps): JSX.Element {
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  /** 打开菜单的那个标签按钮：Esc 关闭后焦点还回这里。 */
+  const openerRef = useRef<HTMLElement | null>(null);
 
-  /* 点空白、按 Esc、滚动都收起菜单：菜单是临时浮层，不该粘在屏幕上 */
+  const closeMenu = (restoreFocus: boolean) => {
+    setMenu(null);
+    if (restoreFocus) {
+      const opener = openerRef.current;
+      if (opener !== null && opener.isConnected) {
+        opener.focus();
+      }
+      openerRef.current = null;
+    }
+  };
+
+  const openMenu = (tab: AppTab, x: number, y: number, opener: HTMLElement) => {
+    openerRef.current = opener;
+    setMenu({ tab, x, y });
+  };
+
+  /* 点空白、按 Esc、滚动都收起菜单：菜单是临时浮层，不该粘在屏幕上。
+     键盘打开时把焦点移进第一个可用项，上下键循环、Esc 归还焦点。 */
   useEffect(() => {
     if (menu === null) {
       return;
     }
-    const close = () => setMenu(null);
+    const enabled = () => Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? [],
+    );
+    enabled()[0]?.focus();
+    const onPointer = () => closeMenu(false);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        close();
+        event.preventDefault();
+        closeMenu(true);
+        return;
       }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') {
+        return;
+      }
+      const items = enabled();
+      if (items.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      const current = items.indexOf(document.activeElement as HTMLButtonElement);
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      const next = current < 0 ? 0 : (current + delta + items.length) % items.length;
+      items[next].focus();
     };
-    window.addEventListener('pointerdown', close);
+    window.addEventListener('pointerdown', onPointer);
     window.addEventListener('keydown', onKey);
-    window.addEventListener('resize', close);
+    window.addEventListener('resize', onPointer);
     return () => {
-      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('pointerdown', onPointer);
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', close);
+      window.removeEventListener('resize', onPointer);
     };
   }, [menu]);
 
@@ -66,7 +106,7 @@ export function TabBar({ tabs, activeId, onSelect, onClose, onCloseMany, dirtyId
       return;
     }
     onCloseMany(menu.tab, mode);
-    setMenu(null);
+    closeMenu(false);
   };
 
   return (
@@ -81,24 +121,33 @@ export function TabBar({ tabs, activeId, onSelect, onClose, onCloseMany, dirtyId
             data-tab-kind={tabKindOf(tab.id)}
             onContextMenu={(event) => {
               event.preventDefault();
-              setMenu({ tab, x: event.clientX, y: event.clientY });
+              const opener = event.currentTarget.querySelector<HTMLButtonElement>('.app-tab-label') ?? event.currentTarget;
+              openMenu(tab, event.clientX, event.clientY, opener);
+            }}
+            /* 键盘也要能打开批量关闭菜单：ContextMenu 键或 Shift+F10 */
+            onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
+              if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) {
+                return;
+              }
+              event.preventDefault();
+              const box = event.currentTarget.getBoundingClientRect();
+              const opener = event.currentTarget.querySelector<HTMLButtonElement>('.app-tab-label') ?? event.currentTarget;
+              openMenu(tab, box.left + 8, box.bottom, opener);
             }}
           >
             <button
               type="button"
               className="app-tab-label"
               onClick={() => onSelect(tab)}
-              title={`切换到 ${tab.label}`}
+              title={`切换到 ${tab.label}（批量关闭菜单：Shift+F10 或右键）`}
               aria-current={tab.id === activeId ? 'page' : undefined}
+              aria-haspopup="menu"
+              aria-expanded={menu?.tab.id === tab.id}
             >
               {tab.label}
             </button>
             {dirtyIds?.has(tab.id) === true && (
-              <span
-                className="app-tab-dirty"
-                title="这台设备还有未保存的配置改动"
-                aria-label="有未保存的配置改动"
-              />
+              <DirtyDot className="app-tab-dirty" title="这台设备还有未保存的配置改动" />
             )}
             {tab.id !== 'workbench' && (
               <button
@@ -108,7 +157,7 @@ export function TabBar({ tabs, activeId, onSelect, onClose, onCloseMany, dirtyId
                 aria-label={`关闭 ${tab.label}`}
                 title="关闭标签"
               >
-                ×
+                <Icon name="close" size={13} />
               </button>
             )}
           </div>
@@ -117,6 +166,7 @@ export function TabBar({ tabs, activeId, onSelect, onClose, onCloseMany, dirtyId
 
       {menu !== null && (
         <div
+          ref={menuRef}
           className="tab-menu"
           role="menu"
           style={{ left: menu.x, top: menu.y }}

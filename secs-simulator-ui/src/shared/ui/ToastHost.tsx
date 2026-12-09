@@ -1,4 +1,5 @@
 import type { Toast } from '../../state/useToasts';
+import { Icon } from './Icon';
 
 /** 提示条的呈现。 */
 export interface ToastHostProps {
@@ -48,7 +49,7 @@ export function ToastHost({ toasts, onDismiss, onDismissAll }: ToastHostProps): 
             <span className="toast-kind">{KIND_LABEL[toast.kind]}</span>
             <span className="toast-title">{toast.title}</span>
             <button type="button" className="toast-close" onClick={() => onDismiss(toast.id)} aria-label="关闭">
-              ×
+              <Icon name="close" size={14} />
             </button>
           </div>
           {toast.detail !== undefined && toast.detail !== '' && (

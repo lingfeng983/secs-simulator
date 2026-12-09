@@ -86,7 +86,7 @@ export const HOST_RUNTIME_PAGES: readonly HostRuntimePage[] = [
 
 export const DEVICE_CONFIG_PAGE_LABELS: Record<DeviceConfigPage, string> = {
   overview: '概览',
-  connection: '链接配置',
+  connection: '连接配置',
   structure: '结构配置',
   svids: '变量配置',
   context: '晶圆属性',

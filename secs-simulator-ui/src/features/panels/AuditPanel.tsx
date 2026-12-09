@@ -15,7 +15,7 @@ import { saveHint } from '../../shared/lib/saveFile';
  * 表格内建搜索是本地包含式过滤,两者互补。</p>
  */
 export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
-  const { auditEntries, auditOlder, auditFilter, setAuditFilter, auditError, loadAuditOlder, health } = backend;
+  const { auditEntries, auditOlder, auditFilter, setAuditFilter, auditError, auditLoaded, loadAuditOlder, health } = backend;
   const [actionInput, setActionInput] = useState(auditFilter.action);
   const [actorInput, setActorInput] = useState(auditFilter.actor);
   const [imported, setImported] = useState<AuditEntryView[] | null>(null);
@@ -96,6 +96,7 @@ export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
           )}
           <DataTable
             tableKey="audit"
+            tableLabel="操作审计"
             columns={columns}
             rows={rows}
             rowKey={(row) => `${row.at}-${row.actor}-${row.action}`}
@@ -121,6 +122,11 @@ export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
             }}
             /* 导入失败：表内一条提示 + 右下角一条 toast，和别的操作失败一个口径 */
             onImportError={(message) => { notifier.error('导入失败', message); }}
+            /* 首轮审计还没回来：骨架，而不是"暂无审计记录"。 */
+            loading={!auditLoaded}
+            error={auditError
+              ? { message: `读不到审计记录：${auditError}`, onRetry: () => void backend.refreshAll() }
+              : undefined}
             emptyText={filterActive ? '当前过滤条件下没有审计记录' : '暂无审计记录'}
             defaultSort={{ key: 'at', direction: 'desc' }}
             toolbar={
@@ -129,7 +135,7 @@ export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
                 <input
                   type="search"
                   className="table-search compact"
-                  placeholder="动作精确匹配,如 config-save"
+                  placeholder="动作精确匹配，如 config-save"
                   value={actionInput}
                   onChange={(event) => setActionInput(event.target.value)}
                   onKeyDown={(event) => {
@@ -190,8 +196,7 @@ export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
               /* 「当前视图」说的是眼前这张表有几行：导入视图下就是导入的那几条，
                  不是服务端那份全量。写 allEntries.length 会让用户以为导入没生效。 */
               { label: '当前视图', value: rows.length },
-              { label: '过滤', value: filterActive ? `${auditFilter.action || '*'} · ${auditFilter.actor || '*'}` : '无', tone: filterActive ? 'warn' : undefined },
-            ]}
+              { label: '过滤', value: filterActive ? `${auditFilter.action || '*'} · ${auditFilter.actor || '*'}` : '无', tone: filterActive ? 'warn' : undefined },            ]}
           />
         </>
       )}

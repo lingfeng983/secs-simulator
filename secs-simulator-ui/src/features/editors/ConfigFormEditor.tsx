@@ -22,6 +22,7 @@ import {
 import { ConfigItemModal } from './ConfigItemModal';
 import { SectionHead, SessionField, type Edit } from './ConfigFormParts';
 import { EquipmentForm } from './EquipmentFormSections';
+import { MissingSection } from '../../shared/ui/MissingSection';
 
 export { FormGridHead, FormRow, nextId, SectionHead, SessionField } from './ConfigFormParts';
 export { EquipmentForm, stringListOf, unitsOf } from './EquipmentFormSections';
@@ -114,15 +115,20 @@ export function SessionForm({ root, edit }: { root: JsonObject; edit: Edit }): J
   if (session === null) {
     return (
       <div className="cfg-section">
-        <p className="hint">这份配置还没有 session 段（监听端口、设备号等）。</p>
-        <button
-          type="button"
-          onClick={() => edit((draft) => {
-            draft.session = { id: 'dev-01', passive: true, port: 5010, bindHost: '127.0.0.1' };
-          })}
-        >
-          插入 session 段
-        </button>
+        <MissingSection
+          title="这份配置还没有 session 段"
+          detail="没有它就没有监听端口和设备号，主机连不上这台设备。"
+          action={
+            <button
+              type="button"
+              onClick={() => edit((draft) => {
+                draft.session = { id: 'dev-01', passive: true, port: 5010, bindHost: '127.0.0.1' };
+              })}
+            >
+              插入 session 段
+            </button>
+          }
+        />
       </div>
     );
   }
@@ -139,7 +145,7 @@ export function SessionForm({ root, edit }: { root: JsonObject; edit: Edit }): J
           右边不再空着一大片；一屏就能看完全部常用参数。 */}
       <div className="session-fields" style={TWO_COL_GRID}>
         <SessionField
-          label="会话 id"
+          label="会话 ID"
           span={2}
           help="唯一标识，用于 URL、日志、主机选择；默认值见设备模板，改动会重建连接。"
         >
@@ -160,7 +166,7 @@ export function SessionForm({ root, edit }: { root: JsonObject; edit: Edit }): J
             }}
           />
         </SessionField>
-        <SessionField label="deviceId" help="HSMS Device ID（整数，0–32767；模板常用 10），主机按它区分设备，两侧必须一致。">
+        <SessionField label="Device ID" help="HSMS Device ID（整数，0–32767；模板常用 10），主机按它区分设备，两侧必须一致。">
           <NumberField value={numberField(session, 'deviceId')} integer onCommit={(next) => set('deviceId', next)} />
         </SessionField>
         <SessionField

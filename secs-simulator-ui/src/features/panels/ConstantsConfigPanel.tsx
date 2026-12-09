@@ -117,6 +117,11 @@ export function ConstantsTable({ equipment, edit, onMutated }: { equipment: Json
 
   return (
     <>
+      {/* 表格型页面的保存方式与表单型页面不同：这一页没有「保存」按钮，
+          每一行的编辑确认后立即生效。不说一句，用户会一直找那个按钮。 */}
+      <p className="hint">
+        本页没有单独的「保存」：每一行在弹框里点「确定」后立即生效（只提交设备常量这一段）。
+      </p>
       <DataTable
         tableKey="device-constants"
         columns={columns}
@@ -124,7 +129,13 @@ export function ConstantsTable({ equipment, edit, onMutated }: { equipment: Json
         rowKey={(row) => String(row.index)}
         searchPlaceholder="搜索名称 / ECID"
         searchText={(row) => `${stringField(row.item, 'name')} ${numberField(row.item, 'id') ?? ''}`}
-        emptyText="没有设备常量；没有时主机查询（S2F13）得到空列表、写入（S2F15）被拒绝。点「＋ 新建常量」添加。"
+        emptyTitle="还没有设备常量"
+        emptyHint="没有常量时，主机查询（S2F13）得到空列表、写入（S2F15）被拒绝。"
+        emptyAction={
+          <button type="button" onClick={() => setEditing(null)}>
+            ＋ 新建常量
+          </button>
+        }
         toolbarEnd={
           <button
             type="button"

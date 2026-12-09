@@ -7,7 +7,7 @@ textarea {
   background: var(--surface);
   color: var(--fg);
   padding: 0.34rem 0.55rem;
-  font: 400 calc(12.5px * var(--font-scale))/1.45 var(--font-sans);
+  font: 400 var(--fs-body)/1.45 var(--font-sans);
   transition: border-color var(--fast), box-shadow var(--fast), background var(--fast);
 }
 
@@ -38,6 +38,20 @@ textarea:disabled {
   cursor: not-allowed;
 }
 
+/* 非法输入：保留用户敲的内容并标红。
+   以前失焦会静默回滚成原值，用户以为自己改了、实际什么都没发生。 */
+input[aria-invalid='true'],
+textarea[aria-invalid='true'] {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+input[aria-invalid='true']:focus,
+textarea[aria-invalid='true']:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
 select {
   appearance: none;
   padding-right: 1.65rem;
@@ -52,11 +66,11 @@ select {
 input[type='number'] {
   width: 6rem;
   font-family: var(--font-mono);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-body);
 }
 
 input[type='search'] {
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-body);
 }
 
 input[type='checkbox'] {
@@ -70,7 +84,7 @@ input[type='checkbox'] {
 
 textarea {
   font-family: var(--font-mono);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-body);
   line-height: 1.65;
   tab-size: 2;
 }

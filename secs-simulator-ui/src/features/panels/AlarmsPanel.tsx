@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Panel } from '../../shared/ui/Panel';
+import { ConfirmModal } from '../../shared/ui/ConfirmModal';
 import { ApiError } from '../../api/base';
 import type { ActiveAlarm } from '../../api';
 import type { PanelBaseProps } from './types';
@@ -26,6 +27,10 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
   const [stormCount, setStormCount] = useState('100');
   const [stormInterval, setStormInterval] = useState('0');
   const [stormRunning, setStormRunning] = useState(false);
+  /* 风暴跑到第几条了：跑期间界面只显示"风暴中…"，用户看不出它是在跑还是卡住。 */
+  const [stormProgress, setStormProgress] = useState<{ count: number; sent: number; failed: number } | null>(null);
+  /* 次数超过 100 时先确认：风暴是往主机灌几千条 S5F1，误点一次代价不小。 */
+  const [stormConfirm, setStormConfirm] = useState(false);
   /* 卸载时中止风暴轮询，避免组件卸载后继续打后端、弹提示。
      本面板只有"报警风暴"一个操作，所以一份 controller 就够：
      发送面板那两轮压测才需要各持一份（起一个会把另一个静默掐掉）。 */
@@ -79,6 +84,7 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
       return;
     }
     setStormRunning(true);
+    setStormProgress({ count, sent: 0, failed: 0 });
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -90,21 +96,37 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
         category: alarmCategory,
         count,
         intervalMs: Number.parseInt(stormInterval, 10) || 0,
-      }, controller.signal);
+      }, controller.signal, (progress) => setStormProgress(progress));
       notifier.info(`报警风暴完成:成功 ${stats.sent} / 失败 ${stats.failed}`);
     } catch (error) {
       /* 409 = 后端互斥保护：同一设备已有一轮压测/风暴在跑，不是失败。
          译成可操作的提示，而不是抛 "409 Conflict" 这种资源加载错误。 */
       if ((error as Error).name === 'AbortError') {
-        /* 只有卸载会走到这里（面板没有"取消"按钮），静默退出即可 */
+        /* 用户点了「停止查看」：只停前端轮询，服务端这一轮仍会跑完。
+           说清楚这一点，别让用户以为风暴真的停了。 */
+        notifier.info('已停止查看这一轮风暴', '服务端仍在把这一轮发完；主机侧可能还会收到剩余的报警。');
       } else if (error instanceof ApiError && error.status === 409) {
         notifier.info('已有压测正在进行', '请等当前这一轮结束后再点「报警风暴」');
       } else {
         notifier.error(`报警风暴失败: ${(error as Error).message}`);
       }
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setStormRunning(false);
+      setStormProgress(null);
     }
+  };
+
+  /** 次数超 100 先确认；1..100 直接跑。 */
+  const requestStorm = () => {
+    const count = Number.parseInt(stormCount, 10);
+    if (Number.isFinite(count) && count > 100) {
+      setStormConfirm(true);
+      return;
+    }
+    void runStorm();
   };
 
   /** 置位/清除同一入口：文本先过 ASCII 校验，避免服务端才报错。 */
@@ -179,6 +201,13 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
           </>
         }
       >
+        {/* 禁用原因写在表单上方：按钮全灰时用户最想知道的是"怎么才能点"，
+            悬停 title 要逐个按钮去碰才看得到。 */}
+        {disabled && (
+          <p className="hint" role="status">
+            还没有选中已启动的设备：到设备清单点「启动」后，这里才能置位/清除报警、跑报警风暴。
+          </p>
+        )}
         <div className="preview-controls">
           <label className="field">
             ALID
@@ -227,13 +256,38 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
             type="button"
             className="primary"
             disabled={disabled || stormRunning}
-            onClick={() => void runStorm()}
+            onClick={requestStorm}
             title="在服务端对上面编辑好的报警交替置位/清除,观察主机侧压力"
           >
-            {stormRunning ? '风暴中…' : '报警风暴'}
+            报警风暴
           </button>
+          {stormRunning && (
+            <>
+              <span className="hint-inline" role="status">
+                已发 {stormProgress?.sent ?? 0} / {stormProgress?.count ?? (Number.parseInt(stormCount, 10) || 0)}
+                {(stormProgress?.failed ?? 0) > 0 ? ` · 失败 ${stormProgress?.failed}` : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => abortRef.current?.abort()}
+                title="停止在本页查看这一轮风暴的进度；服务端会把这一轮发完，主机侧仍会收到剩余报警"
+              >
+                停止查看
+              </button>
+            </>
+          )}
         </div>
         </Panel>
+
+      <ConfirmModal
+        open={stormConfirm}
+        title="要发这么多报警吗？"
+        message={`这一轮会向主机发送 ${Number.parseInt(stormCount, 10) || 0} 条 S5F1（交替置位/清除 ALID ${alid}）。主机侧要能承受这个量，误点的话只有等它跑完。`}
+        confirmLabel="开始风暴"
+        danger
+        onConfirm={() => void runStorm()}
+        onClose={() => setStormConfirm(false)}
+      />
     </div>
   );
 }

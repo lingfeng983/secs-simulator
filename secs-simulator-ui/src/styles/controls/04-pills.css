@@ -8,7 +8,7 @@
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--muted);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -91,7 +91,7 @@
   border-radius: 999px;
   background: var(--surface-3);
   color: var(--muted);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-weight: 600;
   line-height: 1.55;
   white-space: nowrap;
@@ -190,7 +190,7 @@
   background: var(--surface-2);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 .chip:hover:not(:disabled) {

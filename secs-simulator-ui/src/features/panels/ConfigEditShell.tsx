@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Panel } from '../../shared/ui/Panel';
 import { ConfirmModal } from '../../shared/ui/ConfirmModal';
+import { MissingSection } from '../../shared/ui/MissingSection';
 import { editDocument, isJsonObject, parseConfigDocument, type JsonObject } from '../editors/templateConfig';
 import { useConfigDraft, type DraftConfirm } from '../../state/useConfigDraft';
 import type { ConfigSectionName } from '../../api';
@@ -42,6 +43,7 @@ export function ConfigEditShell({
   sections,
   confirmOnSave,
   children,
+  footer,
 }: {
   backend: BackendController;
   /** 设备会话 id；缺省用全局 activeSession。 */
@@ -59,6 +61,14 @@ export function ConfigEditShell({
   confirmOnSave?: { title: string; message: string; confirmLabel: string };
   /** 拿到解析后的根对象与编辑函数；非法 JSON 时不会调用。 */
   children: (context: ConfigEditContext) => ReactNode;
+  /**
+   * 面板末尾的保存槽（右下角对齐）。
+   *
+   * <p>以前「保存」各页自己摆：连接配置在表单末尾右下、结构配置与工艺周期挤在
+   * 小标题右侧、设备常量干脆没有按钮（行内确认即落盘）。同一个动作在一套配置页里
+   * 有三种位置，用户每换一页都要重新找。现在表单型页面统一放这里。</p>
+   */
+  footer?: (context: ConfigEditContext) => ReactNode;
 }): JSX.Element {
   const deviceId = sessionId ?? backend.activeSession;
   const draft = useConfigDraft(backend, deviceId, configName, sections, confirmOnSave);
@@ -75,6 +85,12 @@ export function ConfigEditShell({
 
   const save = (): Promise<void> => draft.save();
 
+  /* 读盘期间的 `text` 还是初值 ''，直接解析空串只会得到
+     「配置原文不是合法 JSON：Unexpected end of JSON input」——加载期整屏误报。
+     所以先看 status：还没回来 / 文件读不到都各走自己的分支，
+     只有真的读到了（ready）才谈得上"解析失败"。 */
+  const loading = draft.status === 'idle' || draft.status === 'loading';
+
   return (
     <Panel
       id={panelId}
@@ -90,6 +106,10 @@ export function ConfigEditShell({
       <DraftConfirmModal draft={draft} />
       {draft.configName === '' ? (
         <p className="hint">这台设备没有配置文件来源（演示会话）。可在「全量配置」页新建一份配置后再编辑。</p>
+      ) : loading ? (
+        <p className="hint" role="status">正在读取配置…</p>
+      ) : draft.status === 'missing' ? (
+        <p className="hint">读不到 {draft.configName}，请确认文件是否存在。</p>
       ) : !parsed.ok ? (
         <p className="hint">
           配置原文不是合法 JSON：<code>{parsed.error}</code>。先到「全量配置」页修好原文，表单才能动手。
@@ -102,7 +122,19 @@ export function ConfigEditShell({
               {draft.problems.map((problem, index) => <li key={index}>{problem}</li>)}
             </ul>
           )}
-          {children({ root: parsed.config.root, edit, text: draft.text, save, busy: draft.busy })}
+          {(() => {
+            const context: ConfigEditContext = { root: parsed.config.root, edit, text: draft.text, save, busy: draft.busy };
+            return (
+              <>
+                {children(context)}
+                {/* 保存槽：面板末尾、右下角。表单型页面把「保存」放这里，
+                    不再各自摆在小标题旁边或表单中间。 */}
+                {footer !== undefined && (
+                  <div className="cfg-footer">{footer(context)}</div>
+                )}
+              </>
+            );
+          })()}
         </>
       )}
     </Panel>
@@ -113,21 +145,26 @@ export function ConfigEditShell({
 export function MissingEquipment({ edit }: { edit: Edit }): JSX.Element {
   return (
     <div className="cfg-section">
-      <button
-        type="button"
-        onClick={() => edit((draft) => {
-          if (!isJsonObject(draft.equipment)) {
-            draft.equipment = {
-              name: 'DEV-01',
-              idSpace: { svidBase: 1000, ceidBase: 2000, reportBase: 3000, svidStride: 100, ceidStride: 100, reportStride: 100 },
-              units: [],
-            };
-          }
-        })}
-      >
-        插入 equipment 段
-      </button>
-      <p className="hint">这份配置还没有 equipment 段（设备名、号段、单元）。</p>
+      <MissingSection
+        title="这份配置还没有 equipment 段"
+        detail="设备名、号段与单元都住在这个段里；没有它，参数与事件没有归属的单元。"
+        action={
+          <button
+            type="button"
+            onClick={() => edit((draft) => {
+              if (!isJsonObject(draft.equipment)) {
+                draft.equipment = {
+                  name: 'DEV-01',
+                  idSpace: { svidBase: 1000, ceidBase: 2000, reportBase: 3000, svidStride: 100, ceidStride: 100, reportStride: 100 },
+                  units: [],
+                };
+              }
+            })}
+          >
+            插入 equipment 段
+          </button>
+        }
+      />
     </div>
   );
 }

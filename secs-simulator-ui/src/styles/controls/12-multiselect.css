@@ -17,7 +17,7 @@
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--fg);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-body);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -49,7 +49,7 @@
 /* 浮层：贴着按钮左边缘向下展开，宽一点好放"编号 + 名称" */
 .multi-select-menu {
   position: absolute;
-  z-index: 45;
+  z-index: var(--z-float);
   top: calc(100% + 4px);
   left: 0;
   width: max-content;

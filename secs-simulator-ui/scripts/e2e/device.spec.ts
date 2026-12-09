@@ -39,7 +39,7 @@ test('操作栏带监听端点：地址:端口 | DeviceID', async ({ page }) => 
   await expect(tag).toContainText('| 10');
 });
 
-test('配置区·链接配置：13 个字段，保存要确认重启会话', async ({ page }) => {
+test('配置区·连接配置：13 个字段，保存要确认重启会话', async ({ page }) => {
   const state = await mockApi(page);
   await page.goto('/#/device/line1/config/connection');
 
@@ -60,8 +60,8 @@ test('配置区·链接配置：13 个字段，保存要确认重启会话', asy
   await port.press('Enter');
 
   await panel.getByRole('button', { name: '保存' }).click();
-  /* 设备正跑着，保存链接参数会重建会话，必须先确认再期望成功提示。 */
-  await expect(page.getByRole('dialog')).toContainText('保存链接参数并重启会话');
+  /* 设备正跑着，保存连接参数会重建会话，必须先确认再期望成功提示。 */
+  await expect(page.getByRole('dialog')).toContainText('保存连接参数并重启会话');
   await page.getByRole('dialog').getByRole('button', { name: '保存并重启会话' }).click();
   await expect(page.locator('.toast').first()).toBeVisible();
   await expect.poll(() => state.calls.some((call) => call.startsWith('PUT /api/v1/configs/'))).toBe(true);
@@ -158,6 +158,37 @@ test('设备清单：离线可手动上线，在线可下线（等价 S1F17 / S1
   await row.getByRole('button', { name: '下线' }).click();
   await expect.poll(() => state.sessions.find((item) => item.id === 'line2')?.controlState).toBe('OFFLINE');
   await expect(row.getByRole('button', { name: '上线' })).toHaveCount(0);
+});
+
+test('设备页头的「停止设备」「下线」都要先确认（P1-13 W15c）', async ({ page }) => {
+  const state = await mockApi(page);
+  /* line1 夹具里是 ONLINE：页头会出「停止设备」与「下线」两个危险动作 */
+  await page.goto('/#/device/line1/runtime/plans');
+  await expect(page.locator('#panel-events')).toBeVisible();
+
+  const actions = page.locator('.detail-actions');
+
+  /* 下线：点下去先弹确认，取消则什么都不发生 */
+  await actions.getByRole('button', { name: '下线' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('退出在线状态');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect.poll(() => state.sessions.find((item) => item.id === 'line1')?.controlState).toBe('ONLINE');
+
+  /* 再点一次并确认：真的打到后端 */
+  await actions.getByRole('button', { name: '下线' }).click();
+  await page.getByRole('dialog').locator('.modal-foot').getByRole('button', { name: '下线' }).click();
+  await expect.poll(() => state.sessions.find((item) => item.id === 'line1')?.controlState).toBe('OFFLINE');
+
+  /* 停止设备：同样先确认，取消后端口仍开着 */
+  await actions.getByRole('button', { name: '停止设备' }).click();
+  await expect(page.getByRole('dialog')).toContainText('端口监听会停掉');
+  await page.getByRole('dialog').getByRole('button', { name: '取消' }).click();
+  await expect.poll(() => state.sessions.find((item) => item.id === 'line1')?.state).toBe('OPEN');
+
+  await actions.getByRole('button', { name: '停止设备' }).click();
+  await page.getByRole('dialog').locator('.modal-foot').getByRole('button', { name: '停止设备' }).click();
+  await expect.poll(() => state.sessions.find((item) => item.id === 'line1')?.state).toBe('CLOSED');
 });
 
 test('运行区·事件计划：离线禁用启动（§2.2 门控），上线后启动即运行', async ({ page }) => {
@@ -316,6 +347,35 @@ test('运行区·报警风暴：活动报警 / 置位清除 / 报警风暴', asy
   await expect.poll(() => state.calls.filter((call) => call.includes('/alarm/')).length).toBeGreaterThan(1);
   await alarms.getByRole('button', { name: '报警风暴' }).click();
   await expect(page.locator('.toast').first()).toBeVisible();
+});
+
+test('报警风暴：次数超过 100 先确认，取消则一条都不发（P1-13 W15c）', async ({ page }) => {
+  const state = await mockApi(page);
+  await page.goto('/#/device/line1/runtime/alarms');
+
+  const alarms = page.locator('#panel-alarms');
+  await expect(alarms).toBeVisible();
+  /* 只数 POST：一次风暴 = 1 条 POST 受理 + N 条 GET 轮询，两条都带 /burst */
+  const burstCalls = () =>
+    state.calls.filter((call) => call.startsWith('POST ') && call.includes('/burst')).length;
+
+  /* 默认 100 条：不弹确认，直接跑 */
+  await expect(alarms.getByLabel('风暴次数')).toHaveValue('100');
+  await alarms.getByRole('button', { name: '报警风暴' }).click();
+  await expect.poll(burstCalls).toBe(1);
+
+  /* 改成 500 条：先弹确认，取消后不再发 */
+  await alarms.getByLabel('风暴次数').fill('500');
+  await alarms.getByRole('button', { name: '报警风暴' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('500 条 S5F1');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect.poll(burstCalls).toBe(1);
+
+  /* 确认后才真的发 */
+  await alarms.getByRole('button', { name: '报警风暴' }).click();
+  await page.getByRole('dialog').locator('.modal-foot').getByRole('button', { name: '开始风暴' }).click();
+  await expect.poll(burstCalls).toBe(2);
 });
 
 /* ==================== 两段式骨架 ==================== */

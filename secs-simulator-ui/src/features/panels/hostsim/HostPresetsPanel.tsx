@@ -41,6 +41,8 @@ export function HostPresetsPanel({ hostId }: PanelArgs): JSX.Element {
   const [formError, setFormError] = useState('');
   const [opened, setOpened] = useState<HostPreset | null>(null);
   const [pendingDelete, setPendingDelete] = useState<HostPreset | null>(null);
+  /* 「恢复默认」会清掉全部自定义与删除记录：一次点击不可撤销，先问一句 */
+  const [confirmReset, setConfirmReset] = useState(false);
   const [notice, setNotice] = useState('');
 
   const merged = useMemo(() => mergePresets(store), [store]);
@@ -206,10 +208,7 @@ export function HostPresetsPanel({ hostId }: PanelArgs): JSX.Element {
               {overridden && (
                 <button
                   type="button"
-                  onClick={() => {
-                    commit({ deleted: [], custom: [] });
-                    setNotice('已恢复默认模板');
-                  }}
+                  onClick={() => setConfirmReset(true)}
                   title="清空自定义并恢复内置模板"
                 >
                   恢复默认
@@ -356,6 +355,19 @@ export function HostPresetsPanel({ hostId }: PanelArgs): JSX.Element {
           }
         }}
         onClose={() => setPendingDelete(null)}
+      />
+
+      <ConfirmModal
+        open={confirmReset}
+        title="恢复内置模板？"
+        message={`这会清空 ${store.custom.length} 条自定义模板与 ${store.deleted.length} 条删除记录，之后列表只剩内置模板。自定义内容不会被保留，也无法撤销。`}
+        confirmLabel="恢复默认"
+        danger
+        onConfirm={() => {
+          commit({ deleted: [], custom: [] });
+          setNotice('已恢复默认模板');
+        }}
+        onClose={() => setConfirmReset(false)}
       />
     </>
   );

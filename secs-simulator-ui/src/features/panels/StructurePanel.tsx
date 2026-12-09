@@ -19,14 +19,23 @@ export function StructurePanel({ backend, sessionId, configName }: PanelBaseProp
       panelId="panel-structure"
       title="结构配置"
       sections={['structure', 'throttle']}
+      footer={({ save, busy }) => (
+        <button
+          type="button"
+          className="primary"
+          disabled={busy}
+          title="保存设备全局（号段规划 + 事件发送）与单元改动，只提交这两段；设备启动中保存的重启设备后生效"
+          onClick={() => void save()}
+        >
+          保存
+        </button>
+      )}
     >
-      {({ root, edit, save, busy }) => (
+      {({ root, edit, save }) => (
         <EquipmentForm
           root={root}
           edit={edit}
           onMutated={() => void save()}
-          onSave={() => save()}
-          busy={busy}
         />
       )}
     </ConfigEditShell>

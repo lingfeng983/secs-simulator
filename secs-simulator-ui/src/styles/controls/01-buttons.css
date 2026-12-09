@@ -33,9 +33,33 @@ button:active:not(:disabled) {
   --btn-bg: var(--surface-3);
 }
 
+/* 禁用态：先掉色、再掉不透明度。
+   以前只写 opacity，危险按钮禁用时仍是 --danger 的红，深色下看起来像"可以点的危险操作"。
+   统一掉成中性灰（--faint / --muted），颜色由 --btn-* 驱动，不新增颜色字面量。
+
+   这里必须显式写 color：base.css 的 `.danger { color: var(--danger) }`（0,1,0）
+   特异性高于 `button { color: var(--btn-fg) }`（0,0,1），只改 --btn-fg 的话
+   危险按钮禁用时依然是红的。 */
 button:disabled {
-  opacity: 0.42;
+  --btn-fg: var(--faint);
+  --btn-bg: transparent;
+  --btn-line: var(--line-soft);
+  color: var(--btn-fg);
+  opacity: 0.55;
   cursor: not-allowed;
+}
+
+button.danger:disabled {
+  --btn-fg: var(--muted);
+  color: var(--btn-fg);
+}
+
+button.primary:disabled {
+  --btn-fg: var(--faint);
+  --btn-bg: transparent;
+  --btn-line: var(--line-soft);
+  box-shadow: none;
+  color: var(--btn-fg);
 }
 
 button.primary {
@@ -43,11 +67,11 @@ button.primary {
   --btn-fg: var(--accent-ink);
   --btn-line: transparent;
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 var(--btn-highlight);
 }
 
 [data-theme='dark'] button.primary {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 0 1px rgba(45, 212, 191, 0.2);
+  box-shadow: inset 0 1px 0 var(--btn-highlight), 0 0 0 1px var(--accent-glow);
 }
 
 button.primary:hover:not(:disabled) {
@@ -130,9 +154,11 @@ button.link-button {
   gap: 0.3rem;
 }
 
+/* 行内操作与分页按钮：紧凑、不抢行高。
+   .chip 的字号归 04-pills.css（--fs-aux）：两处都写会让"到底哪一档"取决于
+   导入顺序，改一处看着没效果。 */
 .row-actions button,
-.table-pager button,
-.chip {
+.table-pager button {
   min-height: 26px;
   padding: 0 0.55rem;
   font-size: var(--fs-body);

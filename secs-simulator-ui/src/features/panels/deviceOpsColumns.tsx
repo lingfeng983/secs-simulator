@@ -190,6 +190,8 @@ export function deviceOpsColumns({
     {
       key: 'actions',
       header: '操作',
+      /* 窗口窄到要横向滚时，「操作」钉在右缘：不用先滚到最右才看得见按钮 */
+      sticky: 'end',
       render: (row) => {
         /* 三个动作对应三件事，互不替代：
            「重启」= 按配置文件重新装载（等价于"重载"）；

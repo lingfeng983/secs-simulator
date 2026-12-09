@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useVisibilityInterval } from '../../state/useVisibilityInterval';
 import type { PanelBaseProps } from './types';
 import { Panel } from '../../shared/ui/Panel';
+import { MissingSection } from '../../shared/ui/MissingSection';
 import { ConfigEditShell } from './ConfigEditShell';
 import { DraftPreviewCard } from './DraftPreviewCard';
 import { CycleForm } from '../editors/CycleForm';
@@ -28,9 +29,20 @@ export function CyclePanel(props: PanelBaseProps & { sessionId?: string; configN
       panelId="panel-cycle"
       sections={['cycle']}
       title="周期参数与片内事件"
+      footer={({ save, busy }) => (
+        <button
+          type="button"
+          className="primary"
+          disabled={busy}
+          title="整份周期定义（时长/片数/片内事件）配置完点一次保存，只提交 cycle 段"
+          onClick={() => void save()}
+        >
+          保存
+        </button>
+      )}
     >
-      {({ root, edit, text, save, busy }) => (
-        <CycleEditor root={root} edit={edit} text={text} backend={backend} onSave={() => save()} busy={busy} />
+      {({ root, edit, text }) => (
+        <CycleEditor root={root} edit={edit} text={text} backend={backend} />
       )}
     </ConfigEditShell>
   );
@@ -53,24 +65,15 @@ export function CycleRunCard({ backend, notifier, deviceId }: {
 }): JSX.Element {
   const [cycle, setCycle] = useState<CycleRuntimeView | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const loadedRef = useRef(false);
   const loadingRef = useRef(false);
   /* 代次守卫：切设备/卸载后旧请求的结果不再落 state */
   const generationRef = useRef(0);
 
-  useEffect(() => {
-    generationRef.current += 1;
-    if (deviceId === '') {
-      setLoaded(true);
-      loadedRef.current = true;
-    }
-    return () => { generationRef.current += 1; };
-  }, [deviceId, backend.client]);
-
-  /* N6：1.5 秒轮询走 visibility hook（后台标签页跳过，回页立即补拉一次）。
-     回调走 ref，切设备不重启定时器；cancelled 改由 generationRef 表达。 */
-  useVisibilityInterval(() => {
+  /** 取一帧运行态；首帧与轮询共用同一条路径。 */
+  const load = useCallback(() => {
     if (deviceId === '') {
       return;
     }
@@ -85,22 +88,49 @@ export function CycleRunCard({ backend, notifier, deviceId }: {
         const view = await backend.client?.cycle(deviceId) ?? null;
         if (generationRef.current === generation) {
           setCycle(view);
+          setLoadError('');
           setLoaded(true);
           loadedRef.current = true;
         }
-      } catch {
+      } catch (error) {
         /* 评审 F2：单次轮询失败保留上一帧快照——一次超时不该把运行中的卡片
            打回「设备未启动」；真正的未启动由 client 的 404→null 表达 */
-        if (generationRef.current === generation && !loadedRef.current) {
-          setCycle(null);
-          setLoaded(true);
-          loadedRef.current = true;
+        if (generationRef.current === generation) {
+          if (!loadedRef.current) {
+            setCycle(null);
+            setLoaded(true);
+            loadedRef.current = true;
+          }
+          /* 原始异常只进控制台，界面上给稳定中文原因 + 下一步动作 */
+          console.error('读取周期运行态失败', error);
+          setLoadError('周期运行态没读到，每 1.5 秒会自动重试。');
         }
       } finally {
         loadingRef.current = false;
       }
     })();
-  }, 1_500);
+  }, [deviceId, backend.client]);
+
+  /* 挂载/切设备立刻取一次：以前只靠 1.5 秒轮询，首帧必先显示一段"读取中"空窗。
+     loaded 随 deviceId 重置，不能拿上一台设备的快照冒充这一台。 */
+  useEffect(() => {
+    generationRef.current += 1;
+    loadedRef.current = false;
+    loadingRef.current = false;
+    setCycle(null);
+    setLoadError('');
+    if (deviceId === '') {
+      setLoaded(true);
+      loadedRef.current = true;
+    } else {
+      setLoaded(false);
+      load();
+    }
+    return () => { generationRef.current += 1; };
+  }, [deviceId, backend.client, load]);
+
+  /* N6：1.5 秒轮询走 visibility hook（后台标签页跳过，回页立即补拉一次）。 */
+  useVisibilityInterval(load, 1_500);
 
   const session = backend.sessions.find((item) => item.id === deviceId);
   const online = session !== undefined && session.controlState === 'ONLINE';
@@ -195,14 +225,29 @@ export function CycleRunCard({ backend, notifier, deviceId }: {
         </>
       }
     >
+      {loadError !== '' && (
+        <p className="inline-note danger" role="status">{loadError}</p>
+      )}
       {!loaded ? (
-        <p className="hint">运行态读取中…</p>
-      ) : deviceId === '' || cycle === null ? (
-        <p className="hint">设备未启动：启动设备后这里显示节拍与片内事件的运行态。</p>
+        <p className="hint" role="status">运行态读取中…</p>
+      ) : deviceId === '' ? (
+        <MissingSection
+          title="设备未启动"
+          detail="启动设备后这里显示节拍与片内事件的运行态。"
+        />
+      ) : cycle === null ? (
+        /* 读失败时上面已经说了原因，这里不再补一句误导性的"设备未启动" */
+        loadError === '' ? (
+          <MissingSection
+            title="设备未启动"
+            detail="启动设备后这里显示节拍与片内事件的运行态。"
+          />
+        ) : null
       ) : !cycle.hasCycle ? (
-        <p className="hint">
-          这份配置还没有 cycle 段：到配置区「工艺周期」页插入一个周期并保存（需重启设备）后即可启动。
-        </p>
+        <MissingSection
+          title="这份配置还没有 cycle 段"
+          detail="到配置区「工艺周期」页插入一个周期并保存（需重启设备）后即可启动。"
+        />
       ) : showState ? (
         <p className="cycle-run-state">
           {cycle.state !== 'STOPPED' && <span className="state-pill" data-tone={tone}>{stateLabel}</span>}
@@ -214,17 +259,15 @@ export function CycleRunCard({ backend, notifier, deviceId }: {
 }
 
 /** 周期参数 + 片内事件（编辑走配置草稿）；周期预览只取片内事件标记。 */
-function CycleEditor({ root, edit, text, backend, onSave, busy }: {
+function CycleEditor({ root, edit, text, backend }: {
   root: JsonObject;
   edit: (mutate: (root: JsonObject) => void) => void;
   text: string;
   backend: PanelBaseProps['backend'];
-  onSave: () => Promise<void> | void;
-  busy: boolean;
 }): JSX.Element {
   return (
     <>
-      <CycleForm root={root} edit={edit} onSave={onSave} busy={busy} />
+      <CycleForm root={root} edit={edit} />
       <DraftPreviewCard
         backend={backend}
         root={root}

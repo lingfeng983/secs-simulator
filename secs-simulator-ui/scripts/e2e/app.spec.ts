@@ -741,6 +741,6 @@ test('设备概览与其它配置页共用面板外壳', async ({ page }) => {
   await page.goto('/#/device/line1/config/overview');
   const panel = page.locator('#panel-overview');
   await expect(panel).toBeVisible();
-  await expect(panel).toContainText('会话 id');
+  await expect(panel).toContainText('会话 ID');
   await expect(panel).toContainText('配置文件');
 });

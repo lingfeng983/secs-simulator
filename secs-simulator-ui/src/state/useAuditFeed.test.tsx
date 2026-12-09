@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { useAuditFeed } from './useAuditFeed';
-import { actAsync, flush, renderHook } from '../test/renderHook';
+import { actAsync, actSync, flush, renderHook } from '../test/renderHook';
 import type { AuditEntryView, ApiClient } from '../api';
 import type { Notifier } from './useToasts';
 
@@ -32,6 +32,37 @@ function fakeNotifier(): Notifier {
 function entry(at: number): AuditEntryView {
   return { at, actor: 'op', role: 'admin', action: 'save', target: 'a.json', detail: `d${at}` };
 }
+
+describe('useAuditFeed · 首轮标志', () => {
+  it('首轮未返回时 loaded 为 false；返回后为 true', async () => {
+    let resolve: (value: AuditEntryView[]) => void = () => undefined;
+    const audit = vi.fn(() => new Promise<AuditEntryView[]>((done) => { resolve = done; }));
+    const client = { audit } as unknown as ApiClient;
+
+    const hook = renderHook(() => useAuditFeed(client, fakeNotifier()));
+    /* refresh 由 useBackend 的轮询驱动：挂载本身不会发请求 */
+    let pending!: Promise<void>;
+    actSync(() => { pending = hook.result.current.refresh(); });
+    expect(hook.result.current.loaded).toBe(false);
+
+    await actAsync(async () => { resolve([entry(1)]); await pending; });
+    expect(hook.result.current.loaded).toBe(true);
+    expect(hook.result.current.error).toBe('');
+    hook.unmount();
+  });
+
+  it('首轮失败：loaded 仍转 true，error 有原因（表格走"读取失败"而不是骨架）', async () => {
+    const audit = vi.fn(async () => { throw new Error('连接被拒绝'); });
+    const client = { audit } as unknown as ApiClient;
+
+    const hook = renderHook(() => useAuditFeed(client, fakeNotifier()));
+    await actAsync(() => hook.result.current.refresh());
+
+    expect(hook.result.current.loaded).toBe(true);
+    expect(hook.result.current.error).toContain('连接被拒绝');
+    hook.unmount();
+  });
+});
 
 describe('useAuditFeed · 翻页有上限', () => {
   it('一直点「载入更早」也不会把数组撑爆', async () => {

@@ -2,6 +2,7 @@ import type { PanelBaseProps } from './types';
 import { ConfigEditShell } from './ConfigEditShell';
 import { DraftPreviewCard } from './DraftPreviewCard';
 import { EventsForm } from '../editors/ConfigFormEditor';
+import { MissingSection } from '../../shared/ui/MissingSection';
 import { isJsonObject, type JsonObject } from '../editors/templateConfig';
 
 /**
@@ -53,12 +54,12 @@ export function PlanEditor({ root, edit, text, backend, onMutated }: {
       <EventsForm root={root} edit={edit} onMutated={onMutated} />
 
       {planIds.length === 0 ? (
-        <section className="panel-section block draft-preview" aria-disabled="true" style={{ opacity: 0.6 }}>
+        <section className="panel-section block draft-preview" aria-disabled="true">
           <div className="section-head"><h3>事件计划预览（按草稿）</h3></div>
-          <p className="hint">
-            草稿里还没有事件计划，预览折叠：没有可画的触发标记。先在上面添加一条计划，
-            预览会自动出现；这里不画运行态或工艺周期的事件。
-          </p>
+          <MissingSection
+            title="草稿里还没有事件计划"
+            detail="没有可画的触发标记。先在上面添加一条计划，预览会自动出现；这里不画运行态或工艺周期的事件。"
+          />
         </section>
       ) : (
         <DraftPreviewCard

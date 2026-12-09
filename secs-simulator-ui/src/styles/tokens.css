@@ -26,6 +26,8 @@
   /* —— 侧栏(机箱):跟随主题,浅色不是深色的反相 —— */
   --chrome: #ffffff;
   --chrome-2: #f2f5f9;
+  /* 浅色下的侧栏底：比内容区略冷一点，用分隔线而不是色差划界 */
+  --chrome-soft: #fbfcfe;
   --chrome-fg: #26313f;
   --chrome-muted: #5f6f85;
   --chrome-line: #e4eaf1;
@@ -44,6 +46,9 @@
   --line: #dde4ed;
   --line-strong: #cbd5e1;
   --line-soft: #ebf0f5;
+  /* 滚动条滑块：浅色下沿用线条色；深色下单独给一档（见深色块），
+     直接复用 --line-strong 在深色里偏亮，滚过去像一条发光的条。 */
+  --scroll-thumb: #cbd5e1;
 
   /* —— 信号色：主色 + 由主色推导的一组派生色 —— */
   --accent: #0f766e;
@@ -79,6 +84,20 @@
   --tab-host: #0f8a6a;
   --tab-other: #64748b;
 
+  /* —— 区域色（配置区 / 运行区）：与页签域色同值，但语义独立。
+     区域切换与待生效横幅以前写死 #4457c7 / #0f8a6a 且没有深色覆盖，
+     深色下叠 8% 底色对比度只有 2.8:1。 —— */
+  --zone-config: #4457c7;
+  --zone-runtime: #0f8a6a;
+
+  /* —— 窗口控制按钮的"系统红"：与 --danger 不同族（标题栏上唯一的强色块） —— */
+  --chrome-close: #d13438;
+  --chrome-close-active: #b32b2f;
+  --chrome-close-fg: #ffffff;
+
+  /* —— 遮罩：浮层底下那层暗化 —— */
+  --scrim: color-mix(in srgb, #05090f 52%, transparent);
+
   /* —— 事件区分色：事件预览里每个计划一种颜色 —— */
   --event-1: #c2410c;
   --event-2: #1d4ed8;
@@ -109,7 +128,43 @@
   --shadow-1: 0 1px 2px rgba(12, 20, 32, 0.05);
   --shadow-2: 0 2px 6px rgba(12, 20, 32, 0.06), 0 12px 32px rgba(12, 20, 32, 0.07);
   --shadow-3: 0 24px 64px rgba(12, 20, 32, 0.22);
-  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  /* 卡片 / 抽屉 / 浮层各自的投影：以前在 4 个文件里各写一份 rgba，字面量改不动 */
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.18);
+  --shadow-popover: 0 6px 18px rgba(0, 0, 0, 0.22);
+  --shadow-drawer: -12px 0 32px rgba(15, 23, 42, 0.08);
+  /* 主按钮顶部高光 */
+  --btn-highlight: rgba(255, 255, 255, 0.14);
+  /* 焦点环拆成两半：--ring 是给 box-shadow 用的完整字符串，
+     --ring-color 是纯颜色（给 outline 用）。把 box-shadow 字符串塞进
+     outline-color 会在 computed-value time 失效，整条声明被丢掉——
+     桌面壳的窗口控制按钮就是这样"聚焦了但什么都看不见"的。 */
+  --ring-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  --ring: 0 0 0 3px var(--ring-color);
+
+  /* —— 层级阶梯 ——
+     从低到高：背景装饰 0 < 内容 1 < 内联叠层 2 < 手柄 3 < 气泡 30
+     < 下拉 40 < 抽屉/浮层 45 < 侧栏 50 < 标题栏 60 < 遮罩/右键菜单 80
+     < 弹窗本体 90 < 通知 100。不要在这些档位之间再插数字。 */
+  --z-below: 0;
+  --z-content: 1;
+  --z-inline: 2;
+  --z-handle: 3;
+  --z-tip: 30;
+  --z-dropdown: 40;
+  --z-float: 45;
+  --z-chrome: 50;
+  --z-titlebar: 60;
+  --z-popover: 80;
+  --z-dialog: 90;
+  --z-toast: 100;
+
+  /* —— 断点档位 ——
+     CSS 的 @media 条件不能引用 var()，这里的值是布局文件的唯一口径：
+     responsive.css / layout.css / shell.css 只准用这四档，改档位要同步全改。 */
+  --bp-wide: 1280px;
+  --bp-form: 1180px;
+  --bp-nav: 960px;
+  --bp-narrow: 680px;
 
   /* —— 尺寸 —— */
   --radius-panel: 12px;
@@ -140,12 +195,15 @@
      否则调字号时只有用 rem 的那十几个地方会变。 */
   --font-scale: 1;
   --font: calc(var(--font-base) * var(--font-scale))/1.55 var(--font-sans);
-  /* 字号收敛到五档：11 辅助 / 12 正文 / 13 强调 / 16 区块 / 20 页面。
-     显式字号只从这五档取，且都乘 --font-scale，调字号时整站跟随。 */
+  /* 字号收敛到六档：11 辅助 / 12 正文 / 13 强调 / 16 区块 / 18 引导 / 20 页面。
+     显式字号只从这六档取，且都乘 --font-scale，调字号时整站跟随。
+     守卫见 styles/tokens.test.ts：font-size 只能是上面这六个 --fs 令牌之一或
+     calc(Npx * var(--font-scale))，N ∈ {11,12,13,16,18,20}；不允许 rem。 */
   --fs-aux: calc(11px * var(--font-scale));
   --fs-body: calc(12px * var(--font-scale));
   --fs-strong: calc(13px * var(--font-scale));
   --fs-section: calc(16px * var(--font-scale));
+  --fs-lead: calc(18px * var(--font-scale));
   --fs-page: calc(20px * var(--font-scale));
 
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
@@ -179,6 +237,8 @@
   --line: rgba(148, 170, 196, 0.17);
   --line-strong: rgba(148, 170, 196, 0.3);
   --line-soft: rgba(148, 170, 196, 0.085);
+  /* 深色滚动条压暗一档：复用 --line-strong（0.3）在深底上太抢眼 */
+  --scroll-thumb: rgba(148, 170, 196, 0.16);
 
   --accent: #2dd4bf;
   --accent-bright: #5eead4;
@@ -210,6 +270,16 @@
   --tab-host: #34d399;
   --tab-other: #94a3b8;
 
+  /* —— 区域色（深色）：同色相提亮，激活态对深底 ≥ 4.5:1 —— */
+  --zone-config: #9aa8f7;
+  --zone-runtime: #34d399;
+
+  --chrome-close: #e05256;
+  --chrome-close-active: #c13b3f;
+  --chrome-close-fg: #ffffff;
+
+  --scrim: color-mix(in srgb, #05090f 62%, transparent);
+
   /* —— 事件区分色（深色）：同色相提亮，保证在深底上可读 —— */
   --event-1: #fb923c;
   --event-2: #60a5fa;
@@ -237,7 +307,12 @@
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-2: 0 2px 8px rgba(0, 0, 0, 0.45), 0 16px 40px rgba(0, 0, 0, 0.35);
   --shadow-3: 0 28px 72px rgba(0, 0, 0, 0.6);
-  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-popover: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --shadow-drawer: -12px 0 32px rgba(0, 0, 0, 0.4);
+  --btn-highlight: rgba(255, 255, 255, 0.18);
+  --ring-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  --ring: 0 0 0 3px var(--ring-color);
 }
 
 /* 密度:只动行高;面板间隔/内边距由「通用设置」按密度折算后写内联变量 */
@@ -269,15 +344,19 @@
   --accent-ink: #ffffff;
 }
 
+/* 玫瑰：往品红移（hue 345 → 324），与 --danger（hue 0）拉开 36°。
+   原值 #be123c 只差 15°，"事件执行"激活态与 FAILED 胶囊几乎同色。 */
 [data-accent='rose'] {
-  --accent: #be123c;
-  --accent-bright: #f43f5e;
+  --accent: #a61a6e;
+  --accent-bright: #d9469f;
   --accent-ink: #ffffff;
 }
 
+/* 琥珀：往黄移（hue 26 → 58），与 --warn（hue 26）拉开 32°。
+   原值 #b45309 与 --warn 几乎同色相，主按钮看起来像告警。 */
 [data-accent='amber'] {
-  --accent: #b45309;
-  --accent-bright: #f59e0b;
+  --accent: #76730f;
+  --accent-bright: #bfc93f;
   --accent-ink: #ffffff;
 }
 
@@ -311,16 +390,18 @@
   --accent-ink: #1b062e;
 }
 
-[data-theme='dark'][data-accent='rose'] {
-  --accent: #fb7185;
-  --accent-bright: #fda4af;
-  --accent-ink: #2b0413;
+/* 深色琥珀：原值与深色 --warn（#fbbf24）同值，必须换；往黄绿移（hue 43 → 71），拉开 28° */
+[data-theme='dark'][data-accent='amber'] {
+  --accent: #c5e052;
+  --accent-bright: #d4ea7a;
+  --accent-ink: #1c2004;
 }
 
-[data-theme='dark'][data-accent='amber'] {
-  --accent: #fbbf24;
-  --accent-bright: #fcd34d;
-  --accent-ink: #2a1600;
+/* 深色玫瑰：原值 #fb7185（hue 351）与深色 --danger（hue 0）只差 9°；往品红移，拉开 48° */
+[data-theme='dark'][data-accent='rose'] {
+  --accent: #ec5fd0;
+  --accent-bright: #f7a8e0;
+  --accent-ink: #2b0420;
 }
 
 [data-theme='dark'][data-accent='emerald'] {

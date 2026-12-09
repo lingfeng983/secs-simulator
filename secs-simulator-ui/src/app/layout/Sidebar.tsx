@@ -1,4 +1,5 @@
 import { Icon } from '../../shared/ui/Icon';
+import { DirtyDot } from '../../shared/ui/DirtyDot';
 import type { Route } from '../router';
 import {
   DEVICE_CONFIG_PAGES,
@@ -14,7 +15,7 @@ import {
 import { NAV_GROUPS } from './navigation';
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_REGION, type RegionsState } from '../../state/useRegions';
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { useDragResize } from '../../shared/ui/useDragResize';
 import {
   SIDEBAR_DEFAULT_W,
   SIDEBAR_MAX_W,
@@ -127,93 +128,57 @@ export function Sidebar({
   /** 折叠的区域分组，key 带类型前缀避免设备/主机同名组互相影响。 */
   const [foldedRegions, setFoldedRegions] = useState<ReadonlySet<string>>(new Set());
   /* ===== 宽度拖动 =====
-     指针按下后把移动/抬起交给 handle 自己（pointer capture），
-     这样鼠标划过内容区也不会丢事件；双击恢复默认宽度。 */
-  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
-  const frameRef = useRef<number | null>(null);
-  const pendingWidthRef = useRef<number | null>(null);
-  const [dragging, setDragging] = useState(false);
+     指针拖动 / 双击复位 / 键盘微调统一走共享的 useDragResize（与表格列宽同一套）。 */
+  const resizeHandle = useDragResize({
+    value: width,
+    min: minWidth,
+    max: maxWidth,
+    label: '拖动调整导航宽度',
+    onChange: onResize,
+    onReset: () => onResize(clampSidebarWidth(SIDEBAR_DEFAULT_W, minWidth, maxWidth)),
+    disabled: collapsed,
+    bodyClass: 'sidenav-resizing',
+  });
+  const { dragging } = resizeHandle;
+
+  /* ===== 窄屏导航条的溢出提示 =====
+     ≤960 时侧栏降级成顶部横向导航条，滚动条又被隐藏（responsive.css），
+     右端被裁掉的入口（参数模板、审计）没有任何可见提示，用户不知道还能往右滚。
+     这里量出"还能往哪边滚"，写进 data-overflow，CSS 用 mask-image 做边缘渐隐。 */
+  const navRef = useRef<HTMLElement | null>(null);
+  const [overflow, setOverflow] = useState<'none' | 'start' | 'end' | 'both'>('none');
 
   useEffect(() => {
-    document.body.classList.toggle('sidenav-resizing', dragging);
-    return () => document.body.classList.remove('sidenav-resizing');
-  }, [dragging]);
-
-  useEffect(() => () => {
-    if (frameRef.current !== null) {
-      window.cancelAnimationFrame(frameRef.current);
-    }
-  }, []);
-
-  const scheduleResize = (next: number) => {
-    pendingWidthRef.current = next;
-    if (frameRef.current !== null) {
+    const nav = navRef.current;
+    if (nav === null || typeof ResizeObserver === 'undefined') {
       return;
     }
-    frameRef.current = window.requestAnimationFrame(() => {
-      frameRef.current = null;
-      const width = pendingWidthRef.current;
-      pendingWidthRef.current = null;
-      if (width !== null) {
-        onResize(width);
+    const measure = () => {
+      const maxScroll = nav.scrollWidth - nav.clientWidth;
+      if (maxScroll <= 1) {
+        setOverflow('none');
+        return;
       }
-    });
-  };
-
-  const beginResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (collapsed) {
-      return;
-    }
-    event.preventDefault();
-    dragRef.current = { startX: event.clientX, startWidth: width };
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setDragging(true);
-  };
-
-  const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (drag === null) {
-      return;
-    }
-    scheduleResize(clampSidebarWidth(drag.startWidth + (event.clientX - drag.startX), minWidth, maxWidth));
-  };
-
-  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current === null) {
-      return;
-    }
-    if (frameRef.current !== null) {
-      window.cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
-    }
-    const pending = pendingWidthRef.current;
-    pendingWidthRef.current = null;
-    if (pending !== null) {
-      onResize(pending);
-    }
-
-    dragRef.current = null;
-    setDragging(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
-
-  const resizeByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      onResize(clampSidebarWidth(width - 16, minWidth, maxWidth));
-    } else if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      onResize(clampSidebarWidth(width + 16, minWidth, maxWidth));
-    } else if (event.key === 'Home') {
-      event.preventDefault();
-      onResize(minWidth);
-    } else if (event.key === 'End') {
-      event.preventDefault();
-      onResize(maxWidth);
-    }
-  };
+      const atStart = nav.scrollLeft <= 1;
+      const atEnd = nav.scrollLeft >= maxScroll - 1;
+      setOverflow(atStart ? 'end' : atEnd ? 'start' : 'both');
+    };
+    measure();
+    /* 两条都要：
+       - ResizeObserver 只盯 nav 自身尺寸，而 nav 宽度由 flex 容器定死（恒等于窗口宽），
+         窗口变宽变窄能测到，但"内容异步加载后撑开"测不到；
+       - 设备/主机列表是轮询来的，条目增减会改 scrollWidth，所以再盯 DOM 变化。 */
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    const mutation = new MutationObserver(measure);
+    mutation.observe(nav, { childList: true, subtree: true, characterData: true });
+    nav.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      mutation.disconnect();
+      nav.removeEventListener('scroll', measure);
+    };
+  }, [collapsed]);
 
   const renderGroup = (group: (typeof NAV_GROUPS)[number]) => (
     <div className="nav-group" key={group.id}>
@@ -279,7 +244,9 @@ export function Sidebar({
         onClick={() => toggleSet(setFoldedRegions, key)}
         title={`${name} · ${count} 项`}
       >
-        <span className="nav-region-caret" aria-hidden="true">▸</span>
+        <span className="nav-region-caret" aria-hidden="true">
+          <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} />
+        </span>
         <span className="nav-region-name">{name}</span>
         <span className="nav-region-count">{count}</span>
       </button>
@@ -318,7 +285,7 @@ export function Sidebar({
             )}
             {!collapsed && <span className="nav-label">{device.label}</span>}
             {!collapsed && device.dirty === true && (
-              <span className="nav-dirty" title="还有未保存的配置改动" aria-label="有未保存的配置改动" />
+              <DirtyDot className="nav-dirty" />
             )}
             {!collapsed && <span className={`nav-state tone-${tone}`}>{label}</span>}
           </button>
@@ -330,7 +297,7 @@ export function Sidebar({
               aria-expanded={expanded}
               onClick={() => toggleSet(setExpandedDevices, device.id)}
             >
-              ▸
+              <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={13} />
             </button>
           )}
         </div>
@@ -346,19 +313,22 @@ export function Sidebar({
                   key={`${entry.zone}:${entry.id}`}
                   type="button"
                   className={`nav-subpage${selected ? ' active' : ''}`}
+                  /* aria-current：选中态以前只有 .active 这个视觉类，
+                     读屏念这串子页时听不出"现在在哪一页" */
+                  aria-current={selected ? 'page' : undefined}
                   onClick={() => onNavigate({
                     name: 'device', sessionId: device.id, zone: entry.zone, page: entry.id,
                   })}
                 >
-                  {entry.zone === 'runtime' ? '◉ ' : '▣ '}{entry.label}
+                  <Icon name={entry.zone === 'runtime' ? 'zone-runtime' : 'zone-config'} size={12} />
+                  {entry.label}
                 </button>
               );
             })}
           </div>
         )}
       </div>
-    );
-  };
+    );  };
 
   const renderDeviceTree = () => {
     const groups = groupByRegion(
@@ -450,7 +420,7 @@ export function Sidebar({
                         aria-expanded={expanded}
                         onClick={() => toggleSet(setExpandedHosts, host.id)}
                       >
-                        ▸
+                        <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={13} />
                       </button>
                     </div>
                     {expanded && (
@@ -465,11 +435,13 @@ export function Sidebar({
                               key={`${entry.zone}:${entry.id}`}
                               type="button"
                               className={`nav-subpage${selected ? ' active' : ''}`}
+                              aria-current={selected ? 'page' : undefined}
                               onClick={() => onNavigate({
                                 name: 'host', hostId: host.id, zone: entry.zone, page: entry.id,
                               })}
                             >
-                              {entry.zone === 'runtime' ? '◉ ' : '▣ '}{entry.label}
+                              <Icon name={entry.zone === 'runtime' ? 'zone-runtime' : 'zone-config'} size={12} />
+                              {entry.label}
                             </button>
                           );
                         })}
@@ -490,23 +462,10 @@ export function Sidebar({
       {!collapsed && (
         <div
           className={`sidenav-resizer${dragging ? ' dragging' : ''}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖动调整导航宽度（双击恢复默认）"
-          aria-valuemin={minWidth}
-          aria-valuemax={maxWidth}
-          aria-valuenow={Math.round(width)}
-          tabIndex={0}
-          title="拖动调整宽度，双击恢复默认"
-          onPointerDown={beginResize}
-          onPointerMove={moveResize}
-          onPointerUp={endResize}
-          onPointerCancel={endResize}
-          onDoubleClick={() => onResize(clampSidebarWidth(SIDEBAR_DEFAULT_W, minWidth, maxWidth))}
-          onKeyDown={resizeByKey}
+          {...resizeHandle.props}
         />
       )}
-      <nav className="sidenav-nav">
+      <nav className="sidenav-nav" ref={navRef} data-overflow={overflow}>
         {NAV_GROUPS.map(renderGroup)}
       </nav>
 

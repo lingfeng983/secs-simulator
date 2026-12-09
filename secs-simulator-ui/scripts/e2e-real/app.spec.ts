@@ -24,7 +24,7 @@ test.skip(process.env.E2E_REAL_URL === undefined, '需要 E2E_REAL_URL 指向真
  */
 const DEVICE_CONFIG: ReadonlyArray<[string, string]> = [
   ['概览', 'overview'],
-  ['链接配置', 'connection'],
+  ['连接配置', 'connection'],
   ['结构配置', 'structure'],
   ['设备常量', 'constants-config'],
   ['晶圆属性', 'context-config'],

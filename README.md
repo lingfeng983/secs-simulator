@@ -468,7 +468,7 @@ secs-sim --web-root secs-simulator-ui/dist # 与 API 同源，浏览器直接打
 ```
 
 开发时用 `npm --prefix secs-simulator-ui run dev`（`vite.config.ts` 已把 `/api` 代理到 `127.0.0.1:5000`）。
-单元 / 组件测试用 `npm --prefix secs-simulator-ui test`（Vitest，57 个测试文件）。
+单元 / 组件测试用 `npm --prefix secs-simulator-ui test`（Vitest，66 个测试文件 / 431 条用例）。
 浏览器 E2E 用 Playwright：
 
 ```powershell
@@ -478,7 +478,11 @@ npm run test:e2e
 ```
 
 - **Mock E2E**（`scripts/e2e/`）：Vite preview + Playwright 路由拦截 API，不启动 Java；
-  75 条用例覆盖工作台 / 设备详情 / 主机模拟 / 交互契约 / 视觉细节。
+  87 条用例覆盖工作台 / 设备详情 / 主机模拟 / 交互契约 / 视觉细节。
+- **截图基线**（`scripts/e2e/ui-sheet.spec.ts`）：12 页 × 浅/深 = 24 张，默认跳过、不进日常门禁；
+  改样式前后各跑一次人工对比（不做像素 diff）。需要时
+  `$env:UI_SHEET='1'; npm --prefix secs-simulator-ui run test:e2e -- scripts/e2e/ui-sheet.spec.ts`，
+  截图落在 `test-results/ui-sheet/`（已 gitignore）。
 - **真实后端 E2E**（`scripts/e2e-real/`）：先启动后端，再指向它：
 
 ```powershell
@@ -524,9 +528,11 @@ S1F3 采集 → S2F23/S6F1 Trace，全程只走 HTTP API）。
 - **W 位默认**：系统生成的 primary 与手动 SML 的奇数 function 默认带 W（secondary 不允许带 W）。
   设备的 S6F11/S6F1 配置默认 `true`，S5F1 始终带 W；主机模拟自动回 S1F2/S5F2/S6F12/S6F2/S10F4。
 - **命令面板** `Ctrl+K`：跳页面、打开某台设备/主机的某个子页、执行常用动作。
-- **快捷键**：数字 `1..9`/`0` 跳静态入口，`R` 刷新，`/` 聚焦搜索框，`?` 看快捷键表。
+- **快捷键**：数字 `1..6` 跳导航入口（当前 6 个），`R` 刷新，`/` 聚焦搜索框，`[` 收起/展开导航，
+  `?` 看快捷键表（表里写的是实际键位）。
 - **通用表格**：搜索、点列头排序、拖列宽、导出 CSV；可编辑表另有「导入 CSV」，
-  配置支持导入/导出 JSON，消息支持导入/导出 JSONL。
+  配置支持导入/导出 JSON，消息支持导入/导出 JSONL。首轮数据没回来时显示骨架（不是「暂无数据」），
+  读取失败给「重试」；窄窗口下「操作」列固定在右侧，不横向滚动也能点到。
 - **主题与密度**：浅色 / 深色 / 跟随系统，紧凑 / 宽松两档；主题在首帧前就定好，不会闪白。
 
 曲线预览有三种渲染模式，切换不会重新请求后端：**Canvas**（共享缩放区间，快扫趋势）、

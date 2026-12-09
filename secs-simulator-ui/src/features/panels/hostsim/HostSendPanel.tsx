@@ -38,6 +38,12 @@ export function HostSendPanel({ hostId, hosts }: PanelArgs): JSX.Element {
   return (
     <Panel id="panel-host-send" title="消息发送" headless>
       {error !== '' && <p className="inline-note danger">{error}</p>}
+      {/* 禁用原因写在表单上方：按钮全灰时用户最想知道的是"怎么才能点" */}
+      {!host.open && (
+        <p className="hint" role="status">
+          主机未连接：到主机清单点「连接」，连上设备后这里才能发送报文。
+        </p>
+      )}
       <div className="preview-controls">
         {HOST_PRESETS.filter((preset) => preset.quick).map((preset) => (
           <button key={preset.label} type="button" title={preset.desc}

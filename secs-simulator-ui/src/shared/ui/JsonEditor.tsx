@@ -5,6 +5,8 @@ export interface JsonEditorProps {
   value: string;
   onChange: (next: string) => void;
   ariaLabel: string;
+  /** 读盘期间只读：空编辑器不该能敲字（此时保存会写进一份空配置）。 */
+  readOnly?: boolean;
 }
 
 /**
@@ -14,7 +16,7 @@ export interface JsonEditorProps {
  * textarea 负责，pre 只负责上色；两层共用同一套字体/内边距/滚动位置，
  * 所以缩放、换行、横向滚动都不会错位。</p>
  */
-export function JsonEditor({ value, onChange, ariaLabel }: JsonEditorProps): JSX.Element {
+export function JsonEditor({ value, onChange, ariaLabel, readOnly = false }: JsonEditorProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -118,7 +120,12 @@ export function JsonEditor({ value, onChange, ariaLabel }: JsonEditorProps): JSX
         <span className="hint-inline">JSON · {lineCount} 行</span>
         <span className="spacer" />
         {error !== '' && <span className="danger">{error}</span>}
-        <button type="button" onClick={format} title="按 2 空格缩进重新排版（不合法时保持原文）">
+        <button
+          type="button"
+          onClick={format}
+          disabled={readOnly}
+          title="按 2 空格缩进重新排版（不合法时保持原文）"
+        >
           格式化
         </button>
       </div>
@@ -136,6 +143,7 @@ export function JsonEditor({ value, onChange, ariaLabel }: JsonEditorProps): JSX
           /* 原文已经有自己的草稿仓库（configDraftStore）：输入缓存再存一份，
              既白占 localStorage，又会在回填时和草稿打架 */
           data-draft-skip=""
+          readOnly={readOnly}
           value={value}
           onChange={(event) => {
             setError('');

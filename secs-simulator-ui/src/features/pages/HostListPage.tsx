@@ -237,6 +237,8 @@ export function HostListPage({
     {
       key: 'actions',
       header: '操作',
+      /* 窗口窄到要横向滚时，「操作」钉在右缘：不用先滚到最右才看得见按钮 */
+      sticky: 'end',
       render: (row) => (
         <div className="row-actions">
           {row.open ? (
@@ -295,10 +297,13 @@ export function HostListPage({
         )}
         <DataTable
           tableKey="hosts-v2"
+          tableLabel="主机清单"
           columns={columns}
           rows={visible}
           rowKey={(row) => row.id}
           searchPlaceholder="搜索实例 id / 名称 / 目标"
+          /* 首轮清单还没回来：显示骨架而不是"还没有主机实例"。 */
+          loading={!hosts.loaded}
           emptyText="还没有主机实例。点「＋ 新建主机」填目标地址，可选模板套用方案。"
           toolbar={
             <>

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { Icon } from './Icon';
 
 /** 下拉多选里的一项：name 是明细与摘要都用的人话，meta 是编号（等宽显示）。 */
 export interface MultiSelectOption<T> {
@@ -100,7 +101,7 @@ export function MultiSelect<T extends string | number>({
       >
         <span className="multi-select-label">{label}：</span>
         <span className="multi-select-summary">{summary}</span>
-        <span className="multi-select-caret" aria-hidden="true">▾</span>
+        <span className="multi-select-caret" aria-hidden="true"><Icon name="chevron-down" size={14} /></span>
       </button>
 
       {open && (

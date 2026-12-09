@@ -71,7 +71,7 @@ afterEach(() => {
 describe('AuditPanel 当前视图计数', () => {
   it('默认视图下，脚注说的是表格里的行数', () => {
     renderAudit();
-    expect(footnote()).toContain('当前视图 3');
+    expect(footnote()).toContain('当前视图：3');
   });
 
   it('导入视图下，脚注跟着表格里的导入行数走', async () => {
@@ -88,8 +88,8 @@ describe('AuditPanel 当前视图计数', () => {
     await user.upload(input as HTMLInputElement, file);
 
     /* 导入视图只有 1 行，脚注必须说 1（不是服务端的 3） */
-    expect(footnote()).toContain('当前视图 1');
-    expect(footnote()).not.toContain('当前视图 3');
+    expect(footnote()).toContain('当前视图：1');
+    expect(footnote()).not.toContain('当前视图：3');
   });
 
   it('导入视图下过滤在本地生效：过滤框能点就能筛，不用猜', async () => {
@@ -119,7 +119,7 @@ describe('AuditPanel 当前视图计数', () => {
       ].join('\n'),
     });
     await user.upload(input as HTMLInputElement, file);
-    expect(footnote()).toContain('当前视图 2');
+    expect(footnote()).toContain('当前视图：2');
 
     /* 动作精确过滤：导入视图下要在本地把另一条筛掉 */
     await user.type(screen.getByLabelText('按动作过滤'), 'config-save');
@@ -127,7 +127,7 @@ describe('AuditPanel 当前视图计数', () => {
     /* 真实界面里 setAuditFilter 会触发父级重渲染；这里手动补一次 */
     rerender(<AuditPanel {...props} />);
 
-    expect(footnote()).toContain('当前视图 1');
+    expect(footnote()).toContain('当前视图：1');
     expect(screen.queryByText('device-start')).toBeNull();
     expect(screen.getByText('config-save')).not.toBeNull();
   });

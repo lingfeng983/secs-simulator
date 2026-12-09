@@ -26,7 +26,7 @@
 
 .main-col {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-content);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -50,7 +50,7 @@
   position: absolute;
   top: 0;
   right: 0;
-  z-index: 3;
+  z-index: var(--z-handle);
   width: 7px;
   height: 100%;
   cursor: col-resize;
@@ -89,7 +89,8 @@ body.sidenav-resizing .app-body {
   transition: none;
 }
 
-@media (max-width: 900px) {
+/* 与 --bp-nav 同阈值：侧栏在 960 以下已降级成顶部横条，拖拽手柄再留在屏幕上只会误导 */
+@media (max-width: 960px) {
   .sidenav-resizer {
     display: none;
   }
@@ -99,7 +100,7 @@ body.sidenav-resizing .app-body {
 /* 顶部信息栏是独立一行，侧栏从它下面开始，所以这里不再 sticky 到视口顶端 */
 .sidenav {
   position: relative;
-  z-index: 50;
+  z-index: var(--z-chrome);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -112,7 +113,7 @@ body.sidenav-resizing .app-body {
 
 /* 浅色主题:侧栏与内容区同族,用分隔线而不是色差划界 */
 [data-theme='light'] .sidenav {
-  background: #fbfcfe;
+  background: var(--chrome-soft);
   border-right-color: var(--line);
 }
 
@@ -393,7 +394,7 @@ body.sidenav-resizing .app-body {
    高度固定一行，绝不折行——折行会把下面的侧栏顶下去。 */
 .titlebar {
   position: relative;
-  z-index: 60;
+  z-index: var(--z-titlebar);
   display: flex;
   align-items: center;
   flex: 0 0 auto;
@@ -487,19 +488,20 @@ body.sidenav-resizing .app-body {
 }
 
 .wc-btn:focus-visible {
-  outline: 2px solid var(--ring);
+  /* outline 只接受颜色：--ring 是 box-shadow 字符串，写在这里整条声明会被丢掉 */
+  outline: 2px solid var(--ring-color);
   outline-offset: -2px;
 }
 
-/* 关闭用系统红：这是唯一允许在标题栏上出现的强色块 */
+/* 关闭用系统红：这是唯一允许在标题栏上出现的强色块（与 --danger 不同族） */
 .wc-btn.close:hover:not(:disabled) {
-  background: #d13438;
-  color: #fff;
+  background: var(--chrome-close);
+  color: var(--chrome-close-fg);
 }
 
 .wc-btn.close:active:not(:disabled) {
-  background: #b32b2f;
-  color: #fff;
+  background: var(--chrome-close-active);
+  color: var(--chrome-close-fg);
 }
 
 /* ===== 页面级骨架 ===== */

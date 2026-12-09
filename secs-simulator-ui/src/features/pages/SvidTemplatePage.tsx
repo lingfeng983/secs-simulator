@@ -159,6 +159,7 @@ export function SvidTemplatePage({ backend, notifier }: PanelBaseProps): JSX.Ele
         {error !== '' && <p className="inline-note danger">{error}</p>}
         <DataTable
           tableKey="param-templates"
+          tableLabel="参数模板"
           columns={columns}
           rows={library.entries}
           rowKey={(row) => row.id}

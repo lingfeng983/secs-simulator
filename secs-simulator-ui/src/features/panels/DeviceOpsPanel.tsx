@@ -481,10 +481,16 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
     <Panel id="panel-sessions" title="设备与会话" headless>
       <DataTable
         tableKey="sessions"
+        tableLabel="设备清单"
         columns={columns}
         rows={visible}
         rowKey={(row) => (row.configOnly !== undefined ? `config:${row.configOnly}` : row.id)}
         searchPlaceholder="搜索设备名 / 会话 id / 状态"
+        /* 首轮清单还没回来：显示骨架。轮询刷新期间 sessionsReady 恒为 true，不会闪。 */
+        loading={!backend.sessionsReady}
+        error={backend.sessionsError
+          ? { message: `读不到设备清单：${backend.sessionsError}`, onRetry: () => void backend.refreshSessions() }
+          : undefined}
         /* 会话列已从表格里去掉，但仍要能按会话 id 搜到这台设备：
            搜索文本自己拼，顺带把中文状态（在线/离线…）也纳进来。 */
         searchText={(row) => [

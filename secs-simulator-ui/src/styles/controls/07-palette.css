@@ -1,7 +1,11 @@
 /* ===== 命令面板 ===== */
+/* 命令面板保持靠上：输入框在视口上部，眼睛不用往下找。
+   浮层默认垂直居中（见 06-overlays.css），这里把自己拉回顶部。 */
 .palette {
   width: min(44rem, 100%);
   max-height: 74vh;
+  align-self: flex-start;
+  margin-top: 8vh;
 }
 
 .palette-input {
@@ -12,7 +16,7 @@
   border-radius: 0;
   background: transparent;
   color: var(--ink);
-  font-size: calc(14.5px * var(--font-scale));
+  font-size: var(--fs-section);
 }
 
 .palette-input:focus {
@@ -29,7 +33,7 @@
 .palette-group-title {
   padding: 0.55rem 0.7rem 0.25rem;
   color: var(--faint);
-  font-size: calc(10px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -38,13 +42,15 @@
 .command-item {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.6rem;
   width: 100%;
   min-height: 34px;
   padding: 0.2rem 0.45rem;
   border-radius: var(--radius-sm);
   color: var(--fg);
   text-align: left;
+  /* 整行可点（option 里不能嵌 button），所以指针与内边距挪到行上 */
+  cursor: pointer;
 }
 
 .command-item:hover {
@@ -59,7 +65,7 @@
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-/* 行内主按钮：一行结果的可点主体，分支按钮是它的兄弟节点（不嵌套 button） */
+/* 行内主体：标签 + 说明。整行可点之后这里不再是按钮，只负责排版 */
 .command-main {
   display: flex;
   align-items: center;
@@ -68,12 +74,8 @@
   min-width: 0;
   min-height: 28px;
   padding: 0.15rem 0.25rem;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
   color: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 /* 类型标签：跳转 / 设备 / 主机 / 操作 … */
@@ -84,7 +86,7 @@
   border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
   color: var(--accent);
-  font-size: calc(10px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-weight: 700;
   line-height: 1.5;
   white-space: nowrap;
@@ -104,7 +106,7 @@
   border-radius: 12px;
   background: var(--surface);
   color: var(--muted);
-  font-size: calc(10.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
@@ -122,12 +124,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-strong);
 }
 
 .command-hint {
   color: var(--faint);
-  font: calc(11px * var(--font-scale))/1.4 var(--font-mono);
+  font: var(--fs-aux)/1.4 var(--font-mono);
 }
 
 .command-item.active .command-hint {
@@ -139,7 +141,7 @@
   padding: 1.4rem;
   text-align: center;
   color: var(--muted);
-  font-size: calc(13px * var(--font-scale));
+  font-size: var(--fs-strong);
 }
 
 .palette-foot {
@@ -149,5 +151,5 @@
   border-top: 1px solid var(--line-soft);
   background: var(--surface-2);
   color: var(--faint);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
 }

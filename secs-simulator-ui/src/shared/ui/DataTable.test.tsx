@@ -65,4 +65,56 @@ describe('DataTable', () => {
     expect(withSearch).toContain('type="search"');
     expect(withoutSearch).not.toContain('type="search"');
   });
+
+  it('首轮未返回时渲染骨架，不显示空态（"暂无数据 + 0 条"此时是谎话）', () => {
+    const html = renderToStaticMarkup(
+      <DataTable columns={COLUMNS} rows={[]} rowKey={(row) => row.id} emptyText="什么都没有" loading />,
+    );
+
+    expect(html).toContain('skeleton-row');
+    expect(html).toContain('aria-busy="true"');
+    expect(html).not.toContain('什么都没有');
+  });
+
+  it('已经有行时 loading 不显示骨架（轮询刷新不能闪）', () => {
+    const html = renderToStaticMarkup(
+      <DataTable columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} loading />,
+    );
+
+    expect(html).not.toContain('skeleton-row');
+    expect(html).toContain('beta');
+  });
+
+  it('读取失败时显示原因与「重试」按钮', () => {
+    const html = renderToStaticMarkup(
+      <DataTable
+        columns={COLUMNS}
+        rows={[]}
+        rowKey={(row) => row.id}
+        error={{ message: '读不到设备清单：连接被拒绝', onRetry: () => undefined }}
+      />,
+    );
+
+    expect(html).toContain('读不到设备清单：连接被拒绝');
+    expect(html).toContain('重试');
+    expect(html).not.toContain('暂无数据');
+  });
+
+  it('空态可以拆成标题 + 说明 + 按钮', () => {
+    const html = renderToStaticMarkup(
+      <DataTable
+        columns={COLUMNS}
+        rows={[]}
+        rowKey={(row) => row.id}
+        emptyTitle="还没有设备常量"
+        emptyHint="新建一条后，表格里就能改它的值。"
+        emptyAction={<button type="button">新建常量</button>}
+      />,
+    );
+
+    expect(html).toContain('还没有设备常量');
+    expect(html).toContain('新建一条后，表格里就能改它的值。');
+    expect(html).toContain('新建常量');
+    expect(html).not.toContain('暂无数据');
+  });
 });

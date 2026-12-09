@@ -10,16 +10,36 @@
 }
 
 .cfg-editor h3 {
-  font-size: 0.92rem;
+  font-size: var(--fs-strong);
 }
 
 .cfg-editor h4 {
   margin: 0.9rem 0 0.4rem;
-  font-size: 0.88rem;
+  font-size: var(--fs-strong);
 }
 
 .cfg-section {
   margin-top: 1rem;
+}
+
+/* 保存槽：表单型配置页统一把「保存」放在面板末尾、右下角。
+   与 .editor-foot 同一种观感（左说明右动作），只是这里只有动作，
+   所以右对齐而不是两端撑开。 */
+.cfg-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1.1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.cfg-footer .hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: auto;
 }
 
 .cfg-section > .form-row + .form-row {
@@ -42,7 +62,7 @@
 
 .template-head h3,
 .template-head h4 {
-  font-size: 0.92rem;
+  font-size: var(--fs-strong);
 }
 
 .template-actions {
@@ -80,7 +100,7 @@
   align-items: center;
   gap: 0.4rem;
   color: var(--muted);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   white-space: nowrap;
 }
 
@@ -93,7 +113,7 @@
 .template-output-row input,
 .template-output-row select {
   width: 8rem;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   padding: 0.2rem 0.4rem;
 }
 
@@ -138,13 +158,13 @@
 .template-badge {
   margin-left: auto;
   color: var(--faint);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-family: var(--font-mono);
 }
 
 .template-label {
   color: var(--muted);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-weight: 600;
 }
 
@@ -166,7 +186,7 @@
 
 .template-subhead {
   color: var(--faint);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
@@ -178,7 +198,7 @@
 .template-subrow input,
 .template-subrow select {
   width: 100%;
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   padding: 0.2rem 0.4rem;
 }
 
@@ -275,7 +295,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   font-weight: 600;
 }
 
@@ -334,7 +354,7 @@ textarea.invalid {
   padding: 0.35rem 0.7rem;
   border-bottom: 1px solid var(--line-soft);
   color: var(--muted);
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-body);
 }
 
 .live-event-list li:last-child {
@@ -343,7 +363,7 @@ textarea.invalid {
 
 .live-event-list li .mono {
   color: var(--faint);
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 /* 面板脚注贴住底边:它属于面板"外框",不是正文的一部分 */
@@ -382,7 +402,7 @@ textarea.invalid {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.93rem;
+  font-size: var(--fs-strong);
 }
 
 /* 编辑框下面那一行:左说明右动作 */
@@ -435,7 +455,7 @@ textarea.invalid {
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: var(--accent-soft);
   color: var(--muted);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
 }
 
 /* 外层标题已经声明了 SVID 时,曲线只留画布 + 读数 */

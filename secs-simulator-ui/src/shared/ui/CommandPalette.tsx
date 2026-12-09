@@ -229,22 +229,28 @@ export function CommandPalette({
                     role="option"
                     aria-selected={index === active}
                     onMouseEnter={() => setActive(index)}
+                    /* 整行可点 = 执行主命令。option 里不能再嵌 <button>
+                       （listbox 的 option 只允许非交互内容），所以点击挂在行上。
+                       键盘本来也够不着行内按钮——焦点始终在输入框里，
+                       靠 ↑↓ + Enter 选，见下面的 keydown 处理。 */
+                    onClick={() => runItem(row.primary)}
                   >
-                    <button type="button" className="command-main" onClick={() => runItem(row.primary)}>
-                      <span className="command-type">{row.group}</span>
-                      <span className="command-label">{row.primary.label}</span>
-                      {row.primary.hint !== undefined && <span className="command-hint">{row.primary.hint}</span>}
-                    </button>
+                    <span className="command-type">{row.group}</span>
+                    <span className="command-label">{row.primary.label}</span>
+                    {row.primary.hint !== undefined && <span className="command-hint">{row.primary.hint}</span>}
                     {row.branches.map((branch) => (
-                      <button
+                      <span
                         key={branch.label}
-                        type="button"
                         className="command-branch"
                         title={`${row.primary.label} · ${branch.label}`}
-                        onClick={() => runItem(branch.item)}
+                        onClick={(event) => {
+                          /* 分支走自己的目标，不要连带执行主命令 */
+                          event.stopPropagation();
+                          runItem(branch.item);
+                        }}
                       >
                         {branch.label}
-                      </button>
+                      </span>
                     ))}
                   </div>
                 );

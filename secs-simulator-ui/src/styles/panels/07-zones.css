@@ -30,7 +30,7 @@
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--fg);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   white-space: nowrap;
 }
 
@@ -52,7 +52,7 @@
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--muted);
-  font-size: calc(11.5px * var(--font-scale));
+  font-size: var(--fs-aux);
   white-space: nowrap;
 }
 
@@ -80,7 +80,7 @@
   border-radius: 6px;
   cursor: pointer;
   font: inherit;
-  font-size: calc(12px * var(--font-scale));
+  font-size: var(--fs-body);
   white-space: nowrap;
 }
 
@@ -89,16 +89,16 @@
 }
 
 .zone-switch-btn.config.active {
-  border-color: rgba(68, 87, 199, 0.35);
-  background: rgba(68, 87, 199, 0.08);
-  color: #4457c7;
+  border-color: color-mix(in srgb, var(--zone-config) 35%, transparent);
+  background: color-mix(in srgb, var(--zone-config) 8%, transparent);
+  color: var(--zone-config);
   font-weight: 600;
 }
 
 .zone-switch-btn.runtime.active {
-  border-color: rgba(15, 138, 106, 0.35);
-  background: rgba(15, 138, 106, 0.08);
-  color: #0f8a6a;
+  border-color: color-mix(in srgb, var(--zone-runtime) 35%, transparent);
+  background: color-mix(in srgb, var(--zone-runtime) 8%, transparent);
+  color: var(--zone-runtime);
   font-weight: 600;
 }
 
@@ -120,17 +120,20 @@
   border-radius: 16px;
   cursor: pointer;
   font: inherit;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-body);
 }
 
 .subtab:hover {
   background: var(--surface-2);
 }
 
+/* 激活态显式写主色底：以前靠全站 `button.active:not(...)`（04-events-hostsim.css，
+   特异性更高）顺带染上主色，那条规则收窄后这里就得自己声明，否则子页签激活态
+   会掉回中性灰——那是本包唯一的视觉回退点。 */
 .subtab.active {
-  border-color: var(--line-strong);
-  background: var(--surface);
-  color: var(--fg);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 600;
 }
 
@@ -141,7 +144,7 @@
   height: 5px;
   margin-left: 5px;
   border-radius: 50%;
-  background: var(--warn, #b45309);
+  background: var(--warn);
   vertical-align: middle;
 }
 
@@ -154,17 +157,17 @@
   border: 1px solid;
   border-radius: 8px;
   padding: 8px 12px;
-  font-size: calc(12.5px * var(--font-scale));
+  font-size: var(--fs-body);
 }
 
 .pending-banner.config {
-  border-color: #4457c7;
-  background: rgba(68, 87, 199, 0.06);
+  border-color: var(--zone-config);
+  background: color-mix(in srgb, var(--zone-config) 6%, transparent);
 }
 
 .pending-banner.settings {
-  border-color: #0f8a6a;
-  background: rgba(15, 138, 106, 0.06);
+  border-color: var(--zone-runtime);
+  background: color-mix(in srgb, var(--zone-runtime) 6%, transparent);
 }
 
 .pending-tag {
@@ -172,11 +175,11 @@
 }
 
 .pending-banner.config .pending-tag {
-  color: #4457c7;
+  color: var(--zone-config);
 }
 
 .pending-banner.settings .pending-tag {
-  color: #0f8a6a;
+  color: var(--zone-runtime);
 }
 
 /* ---------- 运行区空态 ---------- */
@@ -194,7 +197,7 @@
 
 /* 侧栏动态组副标题(设备 · n/n) */
 .nav-group-subtitle {
-  font-size: calc(11px * var(--font-scale));
+  font-size: var(--fs-aux);
   color: var(--muted);
   margin: 4px 0 2px;
 }

@@ -4,6 +4,7 @@ import { categorizeMessage, MESSAGE_CATEGORIES } from '../../shared/lib/messageF
 import { formatClock } from '../../shared/lib/format';
 import { usePersistentState } from '../../state/usePersistentState';
 import { DEFAULT_REGION, type RegionsState } from '../../state/useRegions';
+import { Icon } from '../../shared/ui/Icon';
 
 /** 一次最多挂多少行 DOM；全量缓冲 5000 条，全渲染会掉帧。 */
 const MAX_ROWS = 400;
@@ -101,6 +102,11 @@ function hashText(text: string): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return (hash >>> 0).toString(16);
+}
+
+/** 下拉里只露 id 的头尾：ULID 有 26 位，整串塞进选项会把名称挤没。 */
+function shortId(id: string): string {
+  return id.length <= 12 ? id : `${id.slice(0, 6)}…${id.slice(-4)}`;
 }
 
 /**
@@ -364,8 +370,8 @@ export function MessageMonitorDrawer({
               {scopedTargets.some((target) => target.kind === 'device') && (
                 <optgroup label="设备">
                   {scopedTargets.filter((target) => target.kind === 'device').map((target) => (
-                    <option key={targetKey(target)} value={targetKey(target)}>
-                      {target.label}（{target.id}）
+                    <option key={targetKey(target)} value={targetKey(target)} title={`${target.label}（${target.id}）`}>
+                      {target.label}（{shortId(target.id)}）
                     </option>
                   ))}
                 </optgroup>
@@ -373,8 +379,8 @@ export function MessageMonitorDrawer({
               {scopedTargets.some((target) => target.kind === 'host') && (
                 <optgroup label="主机">
                   {scopedTargets.filter((target) => target.kind === 'host').map((target) => (
-                    <option key={targetKey(target)} value={targetKey(target)}>
-                      {target.label}（{target.id}）
+                    <option key={targetKey(target)} value={targetKey(target)} title={`${target.label}（${target.id}）`}>
+                      {target.label}（{shortId(target.id)}）
                     </option>
                   ))}
                 </optgroup>
@@ -388,7 +394,7 @@ export function MessageMonitorDrawer({
             title="收起消息监控"
             aria-label="收起消息监控"
           >
-            ×
+            <Icon name="close" size={15} />
           </button>
         </div>
       </div>
@@ -449,7 +455,9 @@ export function MessageMonitorDrawer({
               }}
             >
               <div className="mm-row-top">
-                <span className="mm-caret" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+                <span className="mm-caret" aria-hidden="true">
+                  <Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={13} />
+                </span>
                 <span className="mono mm-time">{formatClock(message.at)}</span>
                 <span className={`mm-chip ${sent ? 'sent' : 'recv'}`}>{sent ? '发送' : '接收'}</span>
                 <span className="mono mm-sf">S{message.stream}F{message.function}{message.wbit ? ' W' : ''}</span>
