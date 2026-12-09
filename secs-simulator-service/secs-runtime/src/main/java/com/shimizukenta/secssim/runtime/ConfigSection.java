@@ -12,7 +12,7 @@ import java.util.Optional;
  * 自由 JSON path——接口不接受任意指针，杜绝越权改别的段。</p>
  *
  * <p>每段的 {@link Effect} 是它对运行态的影响级别，前端据此显示
- * 「保存会重置什么」。判定依据见 docs/archive/design/config-section-apply-2026-11-18.md。</p>
+ * 「保存会重置什么」：连接参数要断链重建，结构与目录相关的段只重置运行时，其余段保留运行态。</p>
  */
 public enum ConfigSection {
 

@@ -102,16 +102,15 @@ npm --prefix secs-simulator-ui run test:e2e -- scripts/e2e/device.spec.ts
 
 - 活文档：根 `README.md`、`docs/README.md`、`docs/guides/`、`docs/adr/`。
   **代码行为变了就同步它们**，别让 README 描述一个不存在的接口或脚本。
-- 归档：`docs/archive/`（设计稿、里程碑验收、历史评审、QA 产物）。只读——
-  里面的行号、类名、脚本名都是过去的快照，不要照它改今天的代码，也不要往里新增文档。
 - 发版说明：`docs/reports/release-notes-*.md`，只追加不改写（发出去的正文要能对得上）。
-- 新决策写 ADR（`docs/adr/NNNN-title.md`），并在根 README 的 ADR 列表里加一行。
+- 一次性产物（评审报告、QA 截图、脚本输出）**不入库**；要留证据就写进提交信息或发版说明，
+  历史版本看 git 历史。
+- 新决策写 ADR（`docs/adr/NNNN-title.md`），并在 `docs/README.md` 的 ADR 小节里加一行。
 
 ## 9. 不要做的事
 
 - 不要提交构建产物与本地状态：`target/`、`scripts/out/`、`node_modules/`、`dist/`、
   `secs-simulator-gui/src-tauri/resources/`、`.run/`、日志与 `*.jsonl`（`.gitignore` 已覆盖）。
-- 不要改归档文档里的结论去"对齐现状"，现状写进活文档。
 - 不要为了过测试而放宽断言（尤其跨线程顺序、时序相关用例）；
   这类用例的红通常是真 bug 或真实不确定性，先定位再改。
 - 提交与推送由任务明确要求时才做；提交信息用 conventional commits（如 `fix(package): …`）。

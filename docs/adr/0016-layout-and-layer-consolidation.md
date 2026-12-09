@@ -75,7 +75,7 @@
   `NativeRuntimeIT` 2 条通过。
 - 前端：`tsc --noEmit` 无错误；Vitest 17 个文件 119 条通过；Playwright 36 条通过
   （截图回归 37 条按设计跳过）；`vite build` 产出 CSS 68.16 kB / JS 384.56 kB。
-- 详见 [重构验收报告](../reports/refactor-2026-11-09.md)。
+- 重构验收报告已不在库中（见 git 历史）。
 
 ## 后记（2026-11-24）
 

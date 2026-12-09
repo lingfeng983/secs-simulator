@@ -4,7 +4,7 @@ SECS/GEM 多单元设备模拟器:在电脑上模拟出一台(或多台)符合 S
 供主机(Host)程序联调测试。浏览器打开即用,不需要 Spring、不需要安装,一个可执行文件搞定。
 
 本手册面向使用界面的人。配置文件格式(Schema v7)见 [docs/guides/schema-v7.md](schema-v7.md),
-HTTP/SSE API 见 [secs-simulator-service/scripts/openapi.yaml](../secs-simulator-service/scripts/openapi.yaml),架构与模块见 [README.md](../README.md)。
+HTTP/SSE API 见 [secs-simulator-service/scripts/openapi.yaml](../../secs-simulator-service/scripts/openapi.yaml),架构与模块见 [README.md](../README.md)。
 
 ---
 
