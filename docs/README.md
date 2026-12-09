@@ -27,6 +27,7 @@
 ## reports
 
 - [全量评审 2026-12-03](reports/full-review-2026-12-03.md) — 基线 3.5.3/3.5.4：全仓质量复核、测试有效性与发布链路
+- [3.6.1 发布说明](reports/release-notes-3.6.1.md) — 缺陷修复版：UI 全量评审的 2 条 P0、13 条 P1 与 P2 backlog 全部修复，加载/错误态、粘性操作列、图标与键盘可达性补齐
 - [3.6.0 发布说明](reports/release-notes-3.6.0.md) — 功能版：事件流断线回放、运行指标、批量动作端点、区域分组落库、运行时临时改动、schema 迁移框架
 - [3.5.5 发布说明](reports/release-notes-3.5.5.md) — 补发版：修掉两个只在 CI 上暴露的门禁用例，产物内容与 3.5.4 一致
 - [3.5.4 发布说明](reports/release-notes-3.5.4.md) — 缺陷修复版：全量评审 P0/P1 落地、发版改由 GitHub Actions 产出 Windows 与 Linux 两种包
