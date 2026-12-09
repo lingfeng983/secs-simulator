@@ -31,6 +31,7 @@
 
 发版说明，新版本在前；Release 正文取自对应文件。
 
+- [3.6.2](reports/release-notes-3.6.2.md) — 桌面体验：应用图标统一、顶栏显示项目名、托盘直达日志/数据目录；文档精简
 - [3.6.1](reports/release-notes-3.6.1.md) — 缺陷修复版：UI 全量评审的 2 条 P0、13 条 P1 与 P2 backlog 全部修复
 - [3.6.0](reports/release-notes-3.6.0.md) · [3.5.5](reports/release-notes-3.5.5.md) · [3.5.4](reports/release-notes-3.5.4.md) · [3.5.3](reports/release-notes-3.5.3.md)
 - 更早：[3.5.2](reports/release-notes-3.5.2.md) · [3.5.1](reports/release-notes-3.5.1.md) · [3.5.0](reports/release-notes-3.5.0.md) · [3.4.0](reports/release-notes-3.4.0.md) · [3.3.0](reports/release-notes-3.3.0.md) · [3.2.0](reports/release-notes-3.2.0.md) · [3.1.0](reports/release-notes-3.1.0.md) · [3.0.1](reports/release-notes-3.0.1.md) · [3.0.0](reports/release-notes-3.0.0.md) · [2.0.1](reports/release-notes-2.0.1.md) · [2.0.0](reports/release-notes-2.0.0.md)
