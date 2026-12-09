@@ -233,6 +233,9 @@
   }
 
   /* 窄屏顶栏只留图标：命令面板的快捷键提示也收起来 */
+  .titlebar-brand-name {
+    display: none;
+  }
   .titlebar {
     gap: 0.25rem;
     padding-left: 6px;

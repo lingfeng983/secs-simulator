@@ -339,6 +339,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1 -SkipNative -SkipFr
 
 - **Windows**：`scripts/out/SECS Simulator_<版本>_x64-setup.exe`（Tauri NSIS）。桌面壳内嵌前端，并带 `secs-sim.exe`
   （原生镜像）作本机后端；右上角「连接」可切到远程服务端（本机后端自动停止），选择记在 `connection.json`。
+  关闭窗口只最小化到托盘（本机后端继续跑）；托盘右键可「显示窗口 / 打开日志目录 / 打开数据目录 / 退出」。
   构建需要 JDK 25（推荐 GraalVM）+ Node + Rust 工具链。
 - **Linux**：`scripts/out/secs-sim-<版本>-linux-<arch>.tar.gz`，由 `scripts/package-linux-native.sh` 在 Linux 上打
   （"模块 jar + 目标机装 JDK"的包**已下线**）。包内是自包含的 `secs-sim` + `web/` + `start-server.sh`，目标机**不需要 JDK**：

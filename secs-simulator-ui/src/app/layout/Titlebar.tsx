@@ -23,7 +23,7 @@ export interface TitlebarProps {
  * 顶部信息栏（自绘标题栏）。
  *
  * <p>它横跨整个窗口：左侧菜单、内容区、右侧消息监控都从它下方开始，
- * 所以第一行永远只有这一条。只保留两个信息：最左的应用图标、
+ * 所以第一行永远只有这一条。只保留两个信息：最左的应用标记与项目名称、
  * 最右的一组纯图标按钮 + 窗口控制（最小化/最大化/关闭）。
  * 当前页面路径、按钮文字、日志级别、密度开关都不在这里——
  * 路径看页签，日志级别在「通用设置」里。</p>
@@ -45,22 +45,13 @@ export function Titlebar({
 }: TitlebarProps): JSX.Element {
   return (
     <header className="titlebar" data-tauri-drag-region>
-      {/* 最左：GUI 图标区，只有图标 */}
+      {/* 最左：应用标记 + 项目名称 */}
       <div className="titlebar-brand" data-tauri-drag-region>
-        <AppMark size={22} />
+        <AppMark size={22} decorative />
+        <span className="titlebar-brand-name" data-tauri-drag-region>SECS Simulator</span>
       </div>
 
       <div className="titlebar-actions">
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onOpenSettings}
-          title="通用设置：主题、布局、字号、主色、面板间隔、日志级别"
-          aria-label="通用设置"
-        >
-          <Icon name="settings" size={16} />
-        </button>
-
         <button
           type="button"
           className={`icon-btn monitor-toggle${monitorOpen ? ' active' : ''}`}
@@ -113,6 +104,16 @@ export function Titlebar({
           aria-label="切换主题"
         >
           <Icon name={resolvedTheme === 'dark' ? 'sun' : 'moon'} size={16} />
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={onOpenSettings}
+          title="通用设置：主题、布局、字号、主色、面板间隔、日志级别"
+          aria-label="通用设置"
+        >
+          <Icon name="settings" size={16} />
         </button>
 
         <button type="button" className="icon-btn" onClick={onShowHelp} title="快捷键（?）" aria-label="快捷键帮助">

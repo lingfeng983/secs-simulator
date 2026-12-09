@@ -8,17 +8,17 @@
 //! - 远程模式：不启本机后端，API 直连 Linux jar 服务端（全端点 CORS）。
 //!
 //! 界面右上角「连接」可随时切换：留空切回本机，填地址切到远程（会停掉本机后端）。
-//! 关闭窗口只隐藏到托盘（本机后端继续跑）；托盘菜单退出时停后端。
+//! 关闭窗口只隐藏到托盘（本机后端继续跑）；托盘菜单可打开日志/数据目录、退出时停后端。
 
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, State};
 
@@ -142,8 +142,11 @@ fn main() {
             }
 
             let show = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
+            let logs = MenuItem::with_id(app, "open-logs", "打开日志目录", true, None::<&str>)?;
+            let data = MenuItem::with_id(app, "open-data", "打开数据目录", true, None::<&str>)?;
+            let separator = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &logs, &data, &separator, &quit])?;
 
             let tray = TrayIconBuilder::with_id("secs-sim")
                 .icon(app.default_window_icon().cloned().ok_or("missing app icon")?)
@@ -151,6 +154,8 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open-logs" => open_directory(&work_dir(app).join("logs")),
+                    "open-data" => open_directory(&work_dir(app)),
                     "quit" => {
                         if let Some(state) = app.try_state::<AppState>() {
                             state.stop_backend();
@@ -216,6 +221,26 @@ fn data_dir(app: &tauri::AppHandle) -> PathBuf {
 
 fn work_dir(app: &tauri::AppHandle) -> PathBuf {
     data_dir(app).join("SecsSimulator")
+}
+
+/// 在系统文件管理器里打开目录；目录还没建出来时先建（日志要等后端写过才有）。
+fn open_directory(dir: &Path) {
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        eprintln!("创建目录失败 {}: {error}", dir.display());
+        return;
+    }
+
+    #[cfg(target_os = "windows")]
+    let opened = Command::new("explorer").arg(dir).spawn();
+    #[cfg(target_os = "macos")]
+    let opened = Command::new("open").arg(dir).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opened = Command::new("xdg-open").arg(dir).spawn();
+
+    if let Err(error) = opened {
+        // 托盘菜单没有弹窗位置，失败只记 stderr；目录本身已经建好
+        eprintln!("打开目录失败 {}: {error}", dir.display());
+    }
 }
 
 fn config_file(app: &tauri::AppHandle) -> PathBuf {

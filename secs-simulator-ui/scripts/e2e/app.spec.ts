@@ -50,16 +50,16 @@ test('侧栏设备树已精简：筛选 / 模板分组 / 平铺切换全部下�
   await expect(deviceGroup.getByRole('button', { name: /展开 LINE1 的子页/ })).toBeVisible();
 });
 
-test('顶部信息栏只有图标：不显示页面路径，也没有按钮文字', async ({ page }) => {
+test('顶部信息栏：应用标记与名称在左，动作只显示图标', async ({ page }) => {
   await page.goto('/');
   await page.locator('#panel-sessions tbody tr', { hasText: 'LINE1' }).first().click();
   await expect(page.locator('.device-page')).toHaveAttribute('data-device', 'LINE1');
 
-  /* 最左是 GUI 图标区，且只有图标 */
+  /* 最左是 GUI 图标与项目名称，且不显示页面路径 */
   const bar = page.locator('.titlebar');
   await expect(bar).toHaveCount(1);
   await expect(bar.locator('.titlebar-brand .app-mark')).toBeVisible();
-  await expect(bar.locator('.titlebar-brand')).not.toContainText('SECS');
+  await expect(bar.locator('.titlebar-brand')).toContainText('SECS Simulator');
 
   /* 页面路径与按钮文字都下线：顶栏只承担图标动作 */
   await expect(bar.locator('.titlebar-path')).toHaveCount(0);

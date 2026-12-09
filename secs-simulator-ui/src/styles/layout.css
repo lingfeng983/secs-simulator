@@ -428,6 +428,15 @@ body.sidenav-resizing .app-body {
   box-shadow: 0 1px 3px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+/* 图标右侧的项目名：与图标同属拖动区，不单独响应点击 */
+.titlebar-brand-name {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--chrome-fg);
+  white-space: nowrap;
+}
+
 /* 消息监控按钮的开启态：主色描边 + 淡主色底 */
 .monitor-toggle.active {
   color: var(--accent);

@@ -9,17 +9,20 @@ export interface AppMarkProps {
   /** 像素边长，默认 22。 */
   size?: number;
   className?: string;
+  /** 与可见文字同时出现时置为装饰图，避免读屏重复播报同一个名字。 */
+  decorative?: boolean;
 }
 
-export function AppMark({ size = 22, className }: AppMarkProps): JSX.Element {
+export function AppMark({ size = 22, className, decorative = false }: AppMarkProps): JSX.Element {
   return (
     <svg
       className={className === undefined ? 'app-mark' : `app-mark ${className}`}
       width={size}
       height={size}
       viewBox="0 0 32 32"
-      role="img"
-      aria-label="SECS Simulator"
+      role={decorative ? undefined : 'img'}
+      aria-label={decorative ? undefined : 'SECS Simulator'}
+      aria-hidden={decorative ? true : undefined}
       focusable="false"
     >
       <defs>
