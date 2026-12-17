@@ -154,8 +154,12 @@ test('页签右键：关闭其他 / 关闭全部', async ({ page }) => {
 
 test('字号与主色作用到全局：表格正文与表头都跟着变', async ({ page }) => {
   await page.goto('/');
-  const beforeCell = await page.locator('#panel-sessions tbody td').first()
-    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  /* 先等首轮数据落进表格：loading 骨架行会被真实行替换，若量到已卸载的骨架 td，
+     getComputedStyle 返回空串，parseFloat 得到 NaN，CI 上会偶发失败。 */
+  const cell = page.locator('#panel-sessions tbody tr', { hasText: 'LINE1' })
+    .first().locator('td').first();
+  await expect(cell).toBeVisible();
+  const beforeCell = await cell.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
 
   await page.getByRole('button', { name: '通用设置' }).click();
   const dialog = page.getByRole('dialog');
@@ -164,8 +168,7 @@ test('字号与主色作用到全局：表格正文与表头都跟着变', async
   await dialog.getByRole('button', { name: '完成' }).click();
 
   /* 正文与表头（原本是写死的 12.5px / 10.5px）都要跟着放大 */
-  const afterCell = await page.locator('#panel-sessions tbody td').first()
-    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  const afterCell = await cell.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
   const headSize = await page.locator('#panel-sessions thead th').first()
     .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
   expect(afterCell).toBeGreaterThan(beforeCell);
