@@ -30,7 +30,15 @@ try {
         )
         Write-Host ''
         Write-Host "--- $Name ---"
-        & $Action
+        # 外部命令（npm / npx / eslint / playwright）往 stderr 写警告时，PowerShell 会把它当错误记录；
+        # 在 ErrorActionPreference=Stop 下会提前终止脚本，即使退出码是 0。这里只按退出码判断。
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $Action
+        } finally {
+            $ErrorActionPreference = $previous
+        }
         $code = $LASTEXITCODE
         if ($code -ne 0) {
             Write-Host ''

@@ -31,6 +31,7 @@
 
 发版说明，新版本在前；Release 正文取自对应文件。
 
+- [3.7.0](reports/release-notes-3.7.0.md) — 功能版：SECS-I over TCP 会话、主机协议设置、按对象回读磁盘报文历史；工程质量治理
 - [3.6.2](reports/release-notes-3.6.2.md) — 桌面体验：应用图标统一、顶栏显示项目名、托盘直达日志/数据目录；文档精简
 - [3.6.1](reports/release-notes-3.6.1.md) — 缺陷修复版：UI 全量评审的 2 条 P0、13 条 P1 与 P2 backlog 全部修复
 - [3.6.0](reports/release-notes-3.6.0.md) · [3.5.5](reports/release-notes-3.5.5.md) · [3.5.4](reports/release-notes-3.5.4.md) · [3.5.3](reports/release-notes-3.5.3.md)
