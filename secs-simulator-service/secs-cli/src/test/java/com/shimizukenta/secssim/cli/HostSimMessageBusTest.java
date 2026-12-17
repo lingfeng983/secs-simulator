@@ -66,10 +66,8 @@ class HostSimMessageBusTest {
             assertTrue(reply.get("ok").booleanValue(), "远程主机发送失败");
             assertEquals(2, reply.get("replyFunction").intValue(), "远程主机应收到 S1F2");
 
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (System.currentTimeMillis() < deadline && hostEvents(events, "host-r").size() < 2) {
-                Thread.sleep(50L);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("远程主机视角至少有 2 条事件", 5_000,
+                    () -> hostEvents(events, "host-r").size() >= 2);
 
             List<MessageEvent> hostEvents = hostEvents(events, "host-r");
             boolean hasSent = hostEvents.stream()
@@ -115,12 +113,13 @@ class HostSimMessageBusTest {
             JsonHub reply = JsonHub.fromJson(local.sendSml("S1F1 W."));
             assertEquals(2, reply.get("replyFunction").intValue());
 
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (System.currentTimeMillis() < deadline
-                    && events.stream().noneMatch(e -> e.stream() == 1 && e.function() == 2)) {
-                Thread.sleep(50L);
-            }
-            Thread.sleep(300L);
+            com.shimizukenta.secssim.testsupport.Await.until("S1F2 事件到达", 5_000,
+                    () -> events.stream().anyMatch(e -> e.stream() == 1 && e.function() == 2));
+            /* 等双视角各记一份再断言计数：多等一拍让后到的重复事件也能暴露出来 */
+            com.shimizukenta.secssim.testsupport.Await.until("双视角 S1F1 事件到齐", 2_000, () -> events.stream()
+                    .anyMatch(e -> e.stream() == 1 && e.function() == 1 && "device".equals(e.perspective()))
+                    && events.stream()
+                    .anyMatch(e -> e.stream() == 1 && e.function() == 1 && "host".equals(e.perspective())));
 
             /* 3.0 双视角：设备侧一份（device 视角，无 hostId）+ 主机侧一份
                （host 视角，带 hostId），各自恰好一次——同一帧不串视角重复 */

@@ -95,11 +95,9 @@ class SessionAlarmTest {
         }
     }
 
-    private static void awaitAlarms(HsmsSessionRuntime session, long expected) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 5_000L;
-        while (System.currentTimeMillis() < deadline && session.counters().get("alarmsSent") < expected) {
-            Thread.sleep(20L);
-        }
+    private static void awaitAlarms(HsmsSessionRuntime session, long expected) {
+        com.shimizukenta.secssim.testsupport.Await.until("报警发送计数达到 " + expected, 5_000,
+                () -> session.counters().get("alarmsSent") >= expected);
         assertEquals(expected, session.counters().get("alarmsSent"),
                 "收到 S5F2 后才算报警发送成功");
     }

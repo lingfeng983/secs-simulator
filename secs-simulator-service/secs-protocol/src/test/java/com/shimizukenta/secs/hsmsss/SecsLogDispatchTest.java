@@ -55,16 +55,9 @@ class SecsLogDispatchTest {
         }
     }
 
-    private void awaitLogs(int expected, long timeoutMs) throws InterruptedException {
-        final long deadline = System.currentTimeMillis() + timeoutMs;
-
-        while (this.logs.size() < expected) {
-            if (System.currentTimeMillis() > deadline) {
-                fail("日志没有送达（期望 " + expected + " 条，实际 " + this.logs.size()
-                        + " 条）：分发线程把日志吃掉了");
-            }
-            Thread.sleep(25L);
-        }
+    private void awaitLogs(int expected, long timeoutMs) {
+        com.shimizukenta.secs.testsupport.Await.until("日志送达 " + expected + " 条（分发线程不能吃掉日志）",
+                timeoutMs, 25, () -> this.logs.size() >= expected);
 
         assertTrue(this.logs.size() >= expected);
     }

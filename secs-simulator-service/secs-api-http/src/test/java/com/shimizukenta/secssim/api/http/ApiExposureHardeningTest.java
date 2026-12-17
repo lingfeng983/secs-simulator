@@ -118,11 +118,9 @@ class ApiExposureHardeningTest {
      * 关机响应先写出、{@code requestShutdown()} 随后才执行；服务端线程与测试线程的调度
      * 在 Linux 上可能晚一拍，给一个很短的上界等待，避免把"响应已回、回调未到"当成没停机。
      */
-    private void awaitShutdownCalls(int expected) throws InterruptedException {
-        long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
-        while (this.shutdownCalls < expected && System.nanoTime() < deadline) {
-            Thread.sleep(10);
-        }
+    private void awaitShutdownCalls(int expected) {
+        com.shimizukenta.secssim.testsupport.Await.until("shutdown 回调达到 " + expected + " 次",
+                2_000, () -> this.shutdownCalls >= expected);
     }
 
     /* ---------- P0-2：集合端点必须精确匹配路径 ---------- */

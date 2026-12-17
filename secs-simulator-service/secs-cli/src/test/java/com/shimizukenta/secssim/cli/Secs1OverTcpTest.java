@@ -65,11 +65,8 @@ class Secs1OverTcpTest {
             assertTrue(reply.get("ok").booleanValue(), "SECS-I 主机发送失败: " + reply.toJson());
             assertEquals(2, reply.get("replyFunction").intValue(), "应收到 S1F2 应答");
 
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (System.currentTimeMillis() < deadline
-                    && events.stream().noneMatch(e -> e.stream() == 1 && e.function() == 2)) {
-                Thread.sleep(50L);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("SECS-I 会话出现 S1F2 事件", 5_000,
+                    () -> events.stream().anyMatch(e -> e.stream() == 1 && e.function() == 2));
             assertTrue(events.stream().anyMatch(e ->
                             "device".equals(e.perspective()) && e.stream() == 1 && e.function() == 1),
                     () -> "设备侧没看到主机发来的 S1F1: " + describe(events));

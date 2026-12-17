@@ -61,10 +61,8 @@ class SseStallTest {
                是另外一步，两者之间有时间窗。直接断言等于赌时序，应等它出现。
                （本用例要验证的是"卡死会被看门狗踢掉"，不是"登记是原子的"——
                所以这里等就绪，不改变用例意图。） */
-            long registeredBy = System.currentTimeMillis() + 5_000L;
-            while (System.currentTimeMillis() < registeredBy && server.activeStreams() != 1) {
-                Thread.sleep(10L);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("SSE 连接应已登记",
+                    5_000, () -> server.activeStreams() == 1);
             assertEquals(1, server.activeStreams(), "连接应已登记");
 
             /* 用大报文体灌满窗口：2000 字符 × 1200 条 ≈ 2.4MB */
@@ -74,10 +72,8 @@ class SseStallTest {
             }
 
             /* 看门狗每 5 秒巡检一次，给足 20 秒 */
-            long deadline = System.currentTimeMillis() + 20_000L;
-            while (System.currentTimeMillis() < deadline && server.activeStreams() > 0) {
-                Thread.sleep(200L);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("停滞连接应被看门狗清理",
+                    20_000, 50, () -> server.activeStreams() == 0);
 
             assertEquals(0, server.activeStreams(), "停滞的客户端应被看门狗清理");
         } finally {

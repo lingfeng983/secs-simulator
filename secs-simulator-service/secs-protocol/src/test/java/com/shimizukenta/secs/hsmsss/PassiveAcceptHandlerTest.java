@@ -90,17 +90,9 @@ class PassiveAcceptHandlerTest {
 
     /* helpers */
 
-    private static void awaitCallbackCount(AbstractHsmsSsPassiveCommunicator passive, int expected)
-            throws InterruptedException {
-        final long deadline = System.currentTimeMillis() + 10_000L;
-
-        while (passive.acceptedCallbackCount() < expected) {
-            if (System.currentTimeMillis() > deadline) {
-                fail("accept 回调没有返回（期望 " + expected + " 次，实际 "
-                        + passive.acceptedCallbackCount() + " 次）：回调线程被连接生命周期占住了");
-            }
-            Thread.sleep(25L);
-        }
+    private static void awaitCallbackCount(AbstractHsmsSsPassiveCommunicator passive, int expected) {
+        com.shimizukenta.secs.testsupport.Await.until("accept 回调达到 " + expected + " 次（回调线程不能被连接生命周期占住）",
+                10_000, 25, () -> passive.acceptedCallbackCount() >= expected);
     }
 
     private static int freePort() throws IOException {

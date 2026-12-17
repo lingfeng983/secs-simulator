@@ -1,0 +1,91 @@
+# 真实后端 E2E 定时任务：夜间构建产物 + 同源托管 dist，跑 scripts/e2e-real。
+#
+# 与 ci.yml 的分工：CI 的 Playwright 只跑 mock 探针（路由拦截 API），证明组件渲染；
+# 这一条起真实 secs-sim 后端，走真实 HTTP/SSE/数据库，证明前后端契约没掉队。
+# 单独成一条是因为要先 npm build + Maven install（skipTests），比日常 CI 慢。
+name: E2E real nightly
+
+on:
+  schedule:
+    - cron: '0 20 * * *'   # 04:00 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-real-nightly
+  cancel-in-progress: true
+
+jobs:
+  e2e-real:
+    name: 真实后端 E2E（ubuntu-latest）
+    runs-on: ubuntu-latest
+    env:
+      MAVEN_OPTS: >-
+        -Daether.connector.http.retryHandler.count=5
+        -Daether.connector.http.retryHandler.interval=2000
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: secs-simulator-ui/package-lock.json
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: 构建前端产物
+        working-directory: secs-simulator-ui
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+
+      - name: 构建后端（skipTests）
+        working-directory: secs-simulator-service
+        run: mvn -B -ntp -pl secs-cli -am install -DskipTests
+
+      - name: 解析运行时 classpath
+        working-directory: secs-simulator-service
+        run: mvn -B -q -pl secs-cli dependency:build-classpath -Dmdep.outputFile="$PWD/cp.txt" -DincludeScope=runtime
+
+      - name: 启动真实后端并等待就绪
+        run: |
+          set -euo pipefail
+          nohup java -cp "secs-simulator-service/secs-cli/target/classes:$(cat secs-simulator-service/cp.txt)" \
+            com.shimizukenta.secssim.cli.CliMain \
+            --port 5000 \
+            --web-root "$PWD/secs-simulator-ui/dist" \
+            --work-dir "$PWD/.e2e-real-work" \
+            --log-level warn > "$PWD/e2e-real-backend.log" 2>&1 &
+          echo $! > backend.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5000/api/v1/health > /dev/null; then
+              echo "后端已就绪（${i}s）"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "后端 60s 内未就绪，日志尾部："
+          tail -80 e2e-real-backend.log || true
+          exit 1
+
+      - name: 运行真实后端 E2E
+        working-directory: secs-simulator-ui
+        env:
+          E2E_REAL_URL: http://127.0.0.1:5000
+        run: npm run test:e2e:real
+
+      - name: 失败时上传后端日志
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: e2e-real-backend-log
+          path: e2e-real-backend.log
+          if-no-files-found: ignore

@@ -38,6 +38,7 @@
     <junit.version>5.11.4</junit.version>
     <archunit.version>1.5.1</archunit.version>
     <asm.version>9.11</asm.version>
+    <jacoco.version>0.8.15</jacoco.version>
   </properties>
 
   <dependencyManagement>
@@ -106,6 +107,74 @@
           </execution>
         </executions>
       </plugin>
+      <!--
+        覆盖率基线：只出报告、不设阈值（先看清现状，再逐步加门禁）。
+        prepare-agent 把 javaagent 写进 argLine 属性，surefire 用 @{argLine} 延迟取；
+        report 绑在 test 阶段，mvn test 完就能在 target/site/jacoco/index.html 看到。
+      -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>${jacoco.version}</version>
+        <executions>
+          <execution>
+            <id>prepare-agent</id>
+            <goals><goal>prepare-agent</goal></goals>
+          </execution>
+          <execution>
+            <id>report</id>
+            <phase>test</phase>
+            <goals><goal>report</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+      <!--
+        静态检查（告警模式）：Checkstyle 最小规则集 + SpotBugs 高优先级。
+        两者都不让构建失败（先看存量，再逐步收紧），都绑在 test 阶段随日常门禁执行。
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-checkstyle-plugin</artifactId>
+        <version>3.6.0</version>
+        <configuration>
+          <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle.xml</configLocation>
+          <encoding>UTF-8</encoding>
+          <consoleOutput>true</consoleOutput>
+          <logViolationsToConsole>true</logViolationsToConsole>
+          <failsOnError>false</failsOnError>
+          <failOnViolation>false</failOnViolation>
+          <violationSeverity>warning</violationSeverity>
+          <includeTestSourceDirectory>false</includeTestSourceDirectory>
+        </configuration>
+        <executions>
+          <execution>
+            <id>checkstyle</id>
+            <phase>test</phase>
+            <goals><goal>check</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>com.github.spotbugs</groupId>
+        <artifactId>spotbugs-maven-plugin</artifactId>
+        <version>4.9.6.0</version>
+        <configuration>
+          <effort>Min</effort>
+          <threshold>High</threshold>
+          <failOnError>false</failOnError>
+          <failOnViolation>false</failOnViolation>
+          <xmlOutput>false</xmlOutput>
+          <htmlOutput>false</htmlOutput>
+          <includeTests>false</includeTests>
+        </configuration>
+        <executions>
+          <execution>
+            <id>spotbugs</id>
+            <phase>test</phase>
+            <goals><goal>check</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
     </plugins>
 
     <pluginManagement>
@@ -134,7 +203,7 @@
           <artifactId>maven-surefire-plugin</artifactId>
           <version>3.5.2</version>
           <configuration>
-            <argLine>-Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8</argLine>
+            <argLine>@{argLine} -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8</argLine>
             <useModulePath>false</useModulePath>
           </configuration>
         </plugin>

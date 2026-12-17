@@ -50,10 +50,7 @@ class SseMessageTest {
             Future<String> reader = pool.submit(() -> readUntilMessage(stream));
 
             MessageEvent event = new MessageEvent("s1", "in", 1, 3, true, "<L[2] U4 1001>", 123L);
-            for (int i = 0; i < 30 && !reader.isDone(); i++) {
-                bus.publish(event);
-                Thread.sleep(100L);
-            }
+            publishUntil(reader, () -> bus.publish(event));
 
             String text = reader.get(5L, TimeUnit.SECONDS);
 
@@ -88,10 +85,7 @@ class SseMessageTest {
 
             MessageEvent event = MessageEvent.ofHost("host-7", "in",
                     1, 3, true, "<L[1] <U4 1001>>", 123L);
-            for (int i = 0; i < 30 && !reader.isDone(); i++) {
-                bus.publish(event);
-                Thread.sleep(100L);
-            }
+            publishUntil(reader, () -> bus.publish(event));
 
             String text = reader.get(5L, TimeUnit.SECONDS);
             assertTrue(text.contains("\"hostId\":\"host-7\""), text);
@@ -124,10 +118,8 @@ class SseMessageTest {
 
             Future<String> reader = pool.submit(() -> readUntil(stream, "event: alarm"));
 
-            for (int i = 0; i < 30 && !reader.isDone(); i++) {
-                notices.publish(new NoticeEvent("s1", NoticeEvent.ALARM, "[1,2]", 456L));
-                Thread.sleep(100L);
-            }
+            publishUntil(reader, () -> notices.publish(
+                    new NoticeEvent("s1", NoticeEvent.ALARM, "[1,2]", 456L)));
 
             String text = reader.get(5L, TimeUnit.SECONDS);
 
@@ -162,10 +154,8 @@ class SseMessageTest {
 
             Future<String> reader = pool.submit(() -> readUntil(stream, "event: session"));
 
-            for (int i = 0; i < 30 && !reader.isDone(); i++) {
-                notices.publish(new NoticeEvent("s1", NoticeEvent.SESSION, "[]", 789L));
-                Thread.sleep(100L);
-            }
+            publishUntil(reader, () -> notices.publish(
+                    new NoticeEvent("s1", NoticeEvent.SESSION, "[]", 789L)));
 
             String text = reader.get(5L, TimeUnit.SECONDS);
 
@@ -207,15 +197,14 @@ class SseMessageTest {
 
             Future<String> reader = pool.submit(() -> readUntil(stream, "event: config-changed"));
 
-            for (int i = 0; i < 30 && !reader.isDone(); i++) {
+            publishUntil(reader, () -> {
                 notices.publish(new NoticeEvent("s1", NoticeEvent.ALARM,
                         "{\"alid\":1001,\"set\":true}", 111L));
                 notices.publish(new NoticeEvent("host-9", NoticeEvent.HOST_LINK,
                         "{\"hostId\":\"host-9\",\"phase\":\"CONNECTED\"}", 222L));
                 notices.publish(new NoticeEvent("cfg.json", NoticeEvent.CONFIG_CHANGED,
                         "{\"name\":\"cfg.json\",\"action\":\"save\"}", 333L));
-                Thread.sleep(100L);
-            }
+            });
 
             String text = reader.get(5L, TimeUnit.SECONDS);
 
@@ -264,10 +253,8 @@ class SseMessageTest {
 
             Future<String> reader = pool.submit(() -> readUntil(stream, "event: config-changed"));
 
-            for (int i = 0; i < 30 && !reader.isDone(); i++) {
-                notices.publish(new NoticeEvent("cfg.json", NoticeEvent.CONFIG_CHANGED, "", 444L));
-                Thread.sleep(100L);
-            }
+            publishUntil(reader, () -> notices.publish(
+                    new NoticeEvent("cfg.json", NoticeEvent.CONFIG_CHANGED, "", 444L)));
 
             String text = reader.get(5L, TimeUnit.SECONDS);
 
@@ -354,5 +341,14 @@ class SseMessageTest {
         public void requestShutdown() {
             /* 桩 */
         }
+    }
+
+    /** 反复发布直到读取线程收齐（条件轮询，替代固定 100ms 等待）。 */
+    private static void publishUntil(java.util.concurrent.Future<String> reader, Runnable publish) {
+        com.shimizukenta.secssim.testsupport.Await.until("SSE 帧应送达读取线程",
+                5_000, 25, () -> {
+                    publish.run();
+                    return reader.isDone();
+                });
     }
 }

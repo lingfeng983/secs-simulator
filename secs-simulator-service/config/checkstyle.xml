@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC
+    "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+    "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<!--
+  后端最小规则集（告警模式）：先只收低噪声、与项目约定一致的规则。
+  POM 里 failsOnViolation=false，违规只打印不阻断；存量清零后再逐步收紧。
+-->
+<module name="Checker">
+  <property name="charset" value="UTF-8"/>
+  <property name="severity" value="warning"/>
+
+  <module name="TreeWalker">
+    <module name="AvoidStarImport"/>
+    <module name="RedundantImport"/>
+    <module name="NeedBraces"/>
+    <module name="UpperEll"/>
+    <module name="ModifierOrder"/>
+    <module name="SimplifyBooleanExpression"/>
+    <module name="SimplifyBooleanReturn"/>
+  </module>
+</module>

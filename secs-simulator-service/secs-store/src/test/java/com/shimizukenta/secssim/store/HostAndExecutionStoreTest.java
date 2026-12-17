@@ -70,10 +70,9 @@ class HostAndExecutionStoreTest {
                         "dev1", "pl-1", 2001, "dev1|pl-1|" + now + "|" + i,
                         i % 10 == 0, now, now + i, i % 20 == 0 ? "FAILED" : "SENT", "[]", "[]", ""));
             }
-            /* 批量落库是异步的：等 flush 窗口过去 */
-            for (int waited = 0; waited < 30 && repo.query("dev1", null, null, true, 1000).size() < 80; waited++) {
-                Thread.sleep(50);
-            }
+            /* 批量落库是异步的：等 flush 窗口把 80 条写进去 */
+            com.shimizukenta.secssim.testsupport.Await.until("批量落库完成 80 条", 2_000, 50,
+                    () -> repo.query("dev1", null, null, true, 1000).size() >= 80);
             List<PlanExecutionRepository.ExecutionRow> all = repo.query("dev1", null, null, true, 1000);
             assertEquals(80, all.size(), "幂等键互异，全部应落库");
 
@@ -109,10 +108,8 @@ class HostAndExecutionStoreTest {
             repo.appendFire(new PlanExecutionRepository.FireRecord("devF", "pf", true, ""));
             repo.appendFire(new PlanExecutionRepository.FireRecord("devF", "pf", false, "对端超时"));
 
-            for (int waited = 0; waited < 30
-                    && repo.query("devF", null, null, true, 10).isEmpty(); waited++) {
-                Thread.sleep(50);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("devF 执行行落库", 2_000, 50,
+                    () -> !repo.query("devF", null, null, true, 10).isEmpty());
 
             assertEquals(1, repo.query("devF", null, null, true, 10).size());
             List<RuntimeStateRepository.PlanStateRow> states =
@@ -142,9 +139,8 @@ class HostAndExecutionStoreTest {
             /* 在途 fire 计数随后 flush，重建行 */
             repo.appendFire(new PlanExecutionRepository.FireRecord("devGone", "pg", true, ""));
             repo.appendFire(new PlanExecutionRepository.FireRecord("devGone", "pg", false, "x"));
-            for (int waited = 0; waited < 40 && runtime.planStates("devGone").isEmpty(); waited++) {
-                Thread.sleep(50);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("fire flush 重建 devGone 运行态行", 2_500, 50,
+                    () -> !runtime.planStates("devGone").isEmpty());
             List<RuntimeStateRepository.PlanStateRow> rebuilt = runtime.planStates("devGone");
             assertEquals(1, rebuilt.size(), "flush 应重建一行计数");
             assertFalse(rebuilt.get(0).enabled(), "重建行 enabled 必须为 0，不能复活计划");
@@ -163,10 +159,8 @@ class HostAndExecutionStoreTest {
             runtime.savePlanState("devLive", "pl", false, null, "");
 
             repo.appendFire(new PlanExecutionRepository.FireRecord("devLive", "pl", true, ""));
-            for (int waited = 0; waited < 40
-                    && runtime.planStates("devLive").get(0).fireCount() == 0; waited++) {
-                Thread.sleep(50);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("devLive fire 计数落库", 2_500, 50,
+                    () -> runtime.planStates("devLive").get(0).fireCount() >= 1);
             RuntimeStateRepository.PlanStateRow row = runtime.planStates("devLive").get(0);
             assertEquals(1, row.fireCount());
             assertFalse(row.enabled(), "UPDATE 分支不得把已禁用计划改回启用");
@@ -174,10 +168,8 @@ class HostAndExecutionStoreTest {
             /* 启用态行同样不被改动 */
             runtime.savePlanState("devLive", "pl", true, null, "");
             repo.appendFire(new PlanExecutionRepository.FireRecord("devLive", "pl", true, ""));
-            for (int waited = 0; waited < 40
-                    && runtime.planStates("devLive").get(0).fireCount() < 2; waited++) {
-                Thread.sleep(50);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("devLive fire 计数累加到 2", 2_500, 50,
+                    () -> runtime.planStates("devLive").get(0).fireCount() >= 2);
             assertTrue(runtime.planStates("devLive").get(0).enabled());
         }
     }

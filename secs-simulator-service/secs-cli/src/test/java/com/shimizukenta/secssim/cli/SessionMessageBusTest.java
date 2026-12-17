@@ -56,10 +56,7 @@ class SessionMessageBusTest {
             SessionTestSupport.awaitPeer(session);
             client.send(1, 11, true, com.shimizukenta.secs.secs2.Secs2.getBuilder().list());
 
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (System.currentTimeMillis() < deadline && events.size() < 2) {
-                Thread.sleep(50L);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("收发两条事件到齐", 5_000, () -> events.size() >= 2);
         } finally {
             session.close();
         }
@@ -110,10 +107,7 @@ class SessionMessageBusTest {
             JsonHub result = JsonHub.fromJson(session.sendSml("S1F1 W."));
             assertTrue(result.get("ok").booleanValue(), result.toString());
 
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (System.currentTimeMillis() < deadline && !hasIn(events, 1, 2)) {
-                Thread.sleep(50L);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("收到 S1F2 事件", 5_000, () -> hasIn(events, 1, 2));
         } finally {
             session.close();
         }

@@ -154,12 +154,9 @@ class SessionTraceTest {
         }
     }
 
-    private static void awaitTraceFrames(HsmsSessionRuntime session, long expected, long timeoutMs)
-            throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline && session.traceFramesSent() < expected) {
-            Thread.sleep(20L);
-        }
+    private static void awaitTraceFrames(HsmsSessionRuntime session, long expected, long timeoutMs) {
+        com.shimizukenta.secssim.testsupport.Await.until("Trace 帧计数达到 " + expected, timeoutMs,
+                () -> session.traceFramesSent() >= expected);
         assertEquals(expected, session.traceFramesSent(), "收到 S6F2 后才算发送成功");
     }
 

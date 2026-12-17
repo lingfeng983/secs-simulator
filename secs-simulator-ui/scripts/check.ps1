@@ -46,6 +46,8 @@ try {
         Write-Host '--- npm ci: skipped（node_modules 已存在）---'
     }
     Invoke-Step 'npx tsc --noEmit（类型检查）' { & npx tsc --noEmit }
+    # ESLint 告警模式：规则全部为 warn，有告警退出码仍为 0
+    Invoke-Step 'npm run lint（ESLint 告警模式）' { & npm run lint }
     # 文案门禁用子进程跑：它自己会 exit 1，直接 & 会把整个门禁会话一起带走。
     Invoke-Step 'check-ui-words.ps1（界面文案）' {
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-ui-words.ps1')

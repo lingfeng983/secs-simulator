@@ -39,15 +39,9 @@ final class SessionTestSupport {
      * @param expected 期望的发送条数
      * @throws InterruptedException 被中断
      */
-    static void awaitEmitted(HsmsSessionRuntime session, long expected) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + PEER_TIMEOUT_MS;
-
-        while (session.emittedCount() < expected) {
-            if (System.currentTimeMillis() >= deadline) {
-                fail("等待 " + expected + " 条上报超时，实际 " + session.emittedCount());
-            }
-            Thread.sleep(10L);
-        }
+    static void awaitEmitted(HsmsSessionRuntime session, long expected) {
+        com.shimizukenta.secssim.testsupport.Await.until("等待 " + expected + " 条上报（实际 " + session.emittedCount() + "）",
+                PEER_TIMEOUT_MS, () -> session.emittedCount() >= expected);
     }
 
     /**
@@ -56,16 +50,9 @@ final class SessionTestSupport {
      * @param session 设备侧会话
      * @throws InterruptedException 被中断
      */
-    static void awaitPeer(HsmsSessionRuntime session) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + PEER_TIMEOUT_MS;
-
-        while (!session.hasPeer()) {
-            if (System.currentTimeMillis() >= deadline) {
-                assertTrue(session.hasPeer(),
-                        "设备侧在 " + PEER_TIMEOUT_MS + " ms 内没有看到主机上线（lastError="
-                                + session.lastError() + "）");
-            }
-            Thread.sleep(10L);
-        }
+    static void awaitPeer(HsmsSessionRuntime session) {
+        com.shimizukenta.secssim.testsupport.Await.until("设备侧看到主机上线（lastError=" + session.lastError() + "）",
+                PEER_TIMEOUT_MS, session::hasPeer);
+        assertTrue(session.hasPeer(), "设备侧应看到主机上线");
     }
 }

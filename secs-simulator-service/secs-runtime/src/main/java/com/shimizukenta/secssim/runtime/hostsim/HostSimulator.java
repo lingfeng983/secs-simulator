@@ -92,7 +92,7 @@ public final class HostSimulator {
     /** 是否在失败/掉线后自动重连(退避定时器在实例侧)。 */
     private final boolean autoReconnect;
     /** 实例自带变量目录:svid → 条目(名称/单位可自动读取,类型只能声明)。 */
-    private final Map<Integer, CatalogEntry> variableCatalog = new ConcurrentHashMap<>();
+    private final HostVariableCatalog variableCatalog;
     /** 设置版本:保存设置 +1;appliedRevision 追平它 = 设置已生效。 */
     private final AtomicLong settingRevision = new AtomicLong(1);
     private final AtomicLong appliedRevision = new AtomicLong(1);
@@ -157,9 +157,7 @@ public final class HostSimulator {
         this.protocol = protocol == null ? SessionProtocol.HSMS_SS : protocol;
         this.secs1Options = secs1Options == null ? Secs1Options.DEFAULTS : secs1Options;
         this.collectors = new HostCollectors(this, hostId);
-        if (catalog != null) {
-            this.variableCatalog.putAll(catalog);
-        }
+        this.variableCatalog = new HostVariableCatalog(catalog);
     }
 
     /** 兼容旧调用：按 HSMS-SS 建实例。 */
@@ -179,7 +177,7 @@ public final class HostSimulator {
                                          com.shimizukenta.secssim.app.event.EventBus bus) {
         HostSimulator sim = new HostSimulator(view.id(), view.name(),
                 new HsmsConnectionTarget(view.targetHost(), view.targetPort(), view.targetDeviceIdNum()),
-                view.autoReconnect(), parseCatalog(view.variableCatalogJson()),
+                view.autoReconnect(), HostVariableCatalog.parse(view.variableCatalogJson()),
                 parseProtocol(view.protocol()), parseSecs1(view.timeoutsJson()));
         sim.eventBus = bus;
         sim.settingRevision.set(view.settingRevision());
@@ -221,54 +219,14 @@ public final class HostSimulator {
         }
     }
 
-    /** 变量目录 JSON → 映射;坏目录按空目录继续(手动填写形态)。 */
-    private static Map<Integer, CatalogEntry> parseCatalog(String json) {
-        Map<Integer, CatalogEntry> result = new ConcurrentHashMap<>();
-        if (json == null || json.isBlank()) {
-            return result;
-        }
-        try {
-            JsonHub root = JsonHub.fromJson(json);
-            JsonHub svids = root.get("svids");
-            if (svids != null && svids.isArray()) {
-                for (JsonHub item : svids.values()) {
-                    int svid = item.get("svid").optionalInt().orElse(0);
-                    if (svid < 1) {
-                        continue;
-                    }
-                    result.put(svid, new CatalogEntry(
-                            item.get("name") == null ? "" : item.get("name").optionalString().orElse(""),
-                            item.get("unit") == null ? "" : item.get("unit").optionalString().orElse(""),
-                            item.get("type") == null ? "" : item.get("type").optionalString().orElse("")));
-                }
-            }
-        } catch (RuntimeException e) {
-            Log.warn("主机变量目录解析失败（按空目录继续）: " + e);
-        }
-        return result;
-    }
-
     /** 目录 → JSON(持久化用)。 */
     public String catalogJson() {
-        JsonHubBuilder b = JsonHub.getBuilder();
-        List<JsonHub> items = new ArrayList<>();
-        for (Map.Entry<Integer, CatalogEntry> entry : this.variableCatalog.entrySet()) {
-            items.add(b.object(
-                    b.pair("svid", entry.getKey()),
-                    b.pair("name", entry.getValue().name()),
-                    b.pair("unit", entry.getValue().unit()),
-                    b.pair("type", entry.getValue().declaredType())));
-        }
-        return b.object(b.pair("svids", b.array(items))).toJson();
+        return this.variableCatalog.toJson();
     }
 
     /** 声明/更新一个变量的解码类型。 */
     public void declareType(int svid, String type) {
-        CatalogEntry entry = this.variableCatalog.get(svid);
-        String safe = type == null ? "" : type;
-        this.variableCatalog.put(svid, entry == null
-                ? new CatalogEntry("", "", safe)
-                : new CatalogEntry(entry.name(), entry.unit(), safe));
+        this.variableCatalog.declareType(svid, type);
     }
 
     /** 挂相位监听(持久化 + SSE 在装配层接)。 */
@@ -471,44 +429,6 @@ public final class HostSimulator {
         }
     }
 
-    /** 主动方 HSMS-SS 建链（主机侧 {@code isEquip=false}：发出去的报文 R-bit 为 0）。 */
-    private static SecsCommunicator openHsms(HsmsConnectionTarget target) throws IOException {
-        HsmsSsCommunicatorConfig config = new HsmsSsCommunicatorConfig();
-        config.protocol(HsmsSsProtocol.ACTIVE);
-        config.socketAddress(new InetSocketAddress(target.bindHost(), target.port()));
-        config.deviceId(target.deviceId());
-        config.isEquip(false);
-        return HsmsSsCommunicator.open(config);
-    }
-
-    /**
-     * 主动方 SECS-I over TCP 建链。
-     *
-     * <p>主机是「连接方」：连到设备的 SECS-I 接收端口，按 T1/T2/T4 与重试次数跑
-     * ENQ/EOT/ACK/NAK 握手。{@code isEquip(false)} 让 R-bit 为 0（主机发出的报文
-     * 不要求回复），{@code isMaster} 默认 true（线路争用时主机不让出）。</p>
-     */
-    private SecsCommunicator openSecs1(HsmsConnectionTarget target) throws IOException {
-        Secs1Options options = this.secs1Options;
-        com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpCommunicatorConfig config =
-                new com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpCommunicatorConfig();
-        config.socketAddress(new InetSocketAddress(target.bindHost(), target.port()));
-        config.deviceId(target.deviceId());
-        config.isEquip(false);
-        config.isMaster(options.master());
-        config.retry(options.retry());
-        if (options.t1() != null) {
-            config.timeout().t1(options.t1().floatValue());
-        }
-        if (options.t2() != null) {
-            config.timeout().t2(options.t2().floatValue());
-        }
-        if (options.t4() != null) {
-            config.timeout().t4(options.t4().floatValue());
-        }
-        return com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpCommunicator.open(config);
-    }
-
     private void connectLocked() throws IOException {
         if (this.communicator != null) {
             throw new IOException("主机已连接: " + this.hostId);
@@ -521,8 +441,8 @@ public final class HostSimulator {
         SessionProtocol proto = this.protocol;
 
         SecsCommunicator comm = proto.isSecs1()
-                ? openSecs1(current)
-                : openHsms(current);
+                ? HostProtocolOpener.openSecs1(current, this.secs1Options)
+                : HostProtocolOpener.openHsms(current);
         comm.addSecsMessageReceiveListener(this::onPrimary);
         /* 链路相位的事件源（设计 §2.4.2）：communicatable 是唯一权威 */
         comm.addSecsCommunicatableStateChangeListener(communicatable -> {
@@ -799,71 +719,21 @@ public final class HostSimulator {
      * @throws IllegalArgumentException 形状或取值非法
      */
     public void setCollectorConfig(String json) {
-        JsonHub root = parseCollectorJson(json);
-        String planId = JsonFieldReader.stringField(root, "planId");
-        this.applyCollectorConfig(planId, root);
+        HostCollectorConfigs.Parsed parsed = HostCollectorConfigs.parse(
+                HostCollectorConfigs.parseJson(json), this::catalogAccepts);
+        this.collectors.apply(parsed.planId(), parsed.config());
     }
 
-    /** 解析并校验一份配置，落到指定计划（planId 空串 = 默认计划）。 */
-    private void applyCollectorConfig(String planId, JsonHub root) {
-        int startCeid = JsonFieldReader.intField(root, "startCeid");
-        int stopCeid = JsonFieldReader.intField(root, "stopCeid");
-        long intervalMs = JsonFieldReader.longField(root, "intervalMs", 1_000L);
-        JsonHub svidsJson = JsonFieldReader.arrayField(root, "svids");
-
-        List<HostCollectorTypes.CollectorSvid> svids = new ArrayList<>();
-        for (int i = 0; i < svidsJson.length(); i++) {
-            JsonHub item = svidsJson.get(i);
-            int id = JsonFieldReader.intField(item, "id");
-            svids.add(new HostCollectorTypes.CollectorSvid(id,
-                    JsonFieldReader.stringField(item, "name"),
-                    JsonFieldReader.stringField(item, "unit")));
-        }
-
-        HostCollectorTypes.CollectorConfig config = new HostCollectorTypes.CollectorConfig(startCeid, stopCeid, intervalMs, svids);
-
-        /* 变量目录非空时做存在性校验（目录为空 = 手动填写形态，不校验） */
-        if (!this.variableCatalog.isEmpty()) {
-            for (HostCollectorTypes.CollectorSvid svid : svids) {
-                if (!this.variableCatalog.containsKey(svid.id())) {
-                    throw new IllegalArgumentException("采集 SVID " + svid.id() + " 不在变量目录里（可先从目标读取变量）");
-                }
-            }
-        }
-
-        /* 「停旧采集 + 换配置」在采集器内部整体完成：启动由链路线程在 S6F11
-           里触发，两步之间被唤醒会用旧参数启动，之后不再重读。 */
-        this.collectors.apply(planId, config);
+    /** 变量目录非空时才校验 SVID 存在（目录为空 = 手动填写形态）。 */
+    private boolean catalogAccepts(int svid) {
+        return this.variableCatalog.isEmpty() || this.variableCatalog.contains(svid);
     }
 
-    private static JsonHub parseCollectorJson(String json) {
-        try {
-            return JsonHub.fromJson(json);
-        } catch (RuntimeException e) {
-            throw new IllegalArgumentException("采集配置不是合法 JSON: " + e.getMessage(), e);
-        }
-    }
-
-    /**
-     * 从持久行恢复采集配置：兼容两种格式。
-     *
-     * <ul>
-     *   <li>新格式 {@code {"collectors":[{planId,startCeid,...}, ...]}}：逐份恢复；</li>
-     *   <li>老格式（根上直接是 startCeid/stopCeid/svids）：当成默认计划的一份。</li>
-     * </ul>
-     */
+    /** 从持久行恢复采集配置：兼容新格式 collectors 数组与老格式单份。 */
     private void restoreCollectorConfig(String json) {
-        JsonHub root = parseCollectorJson(json);
-        JsonHub list = root.get("collectors");
-        if (list != null && list.isArray()) {
-            for (JsonHub item : list.values()) {
-                String planId = JsonFieldReader.stringField(item, "planId");
-                this.applyCollectorConfig(planId, item);
-            }
-            return;
-        }
-        if (root.get("startCeid") != null) {
-            this.applyCollectorConfig("", root);
+        for (HostCollectorConfigs.Parsed parsed : HostCollectorConfigs.restore(
+                HostCollectorConfigs.parseJson(json), this::catalogAccepts)) {
+            this.collectors.apply(parsed.planId(), parsed.config());
         }
     }
 
@@ -916,66 +786,9 @@ public final class HostSimulator {
         if (comm == null || !this.open.get()) {
             throw new IOException("主机未连接：先连接目标再读取变量");
         }
-        Optional<SecsMessage> reply;
-        try {
-            reply = comm.send(1, 11, true, Secs2.getBuilder().list());
-        } catch (com.shimizukenta.secs.SecsWaitReplyMessageException e) {
-            throw new IOException("目标未响应 S1F11（T3 超时），请手动填写变量");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("读取变量被中断", e);
-        } catch (com.shimizukenta.secs.SecsException e) {
-            throw new IOException("S1F11 发送失败: " + e.getMessage(), e);
-        }
-        if (reply.isEmpty()) {
-            throw new IOException("目标未提供变量清单（S1F0），请手动填写");
-        }
-        Secs2 body = reply.get().secs2();
-        if (body.secs2Item() != Secs2Item.LIST || body.isEmpty()) {
-            throw new IOException("目标返回的 S1F12 为空，请手动填写");
-        }
-
-        Map<Integer, CatalogEntry> read = new ConcurrentHashMap<>();
-        for (int i = 0; i < body.size(); i++) {
-            String svName;
-            String unit;
-            Secs2 item;
-            try {
-                item = body.get(i);
-            } catch (com.shimizukenta.secs.secs2.Secs2Exception e) {
-                continue;
-            }
-            if (item.secs2Item() != Secs2Item.LIST || item.size() < 3) {
-                continue;
-            }
-            int svid;
-            try {
-                svid = Secs2Read.asInt(item.get(0));
-                svName = safeAscii(item.get(1));
-                unit = safeAscii(item.get(2));
-            } catch (com.shimizukenta.secs.secs2.Secs2Exception | RuntimeException e) {
-                continue;
-            }
-            CatalogEntry previous = this.variableCatalog.get(svid);
-            /* 自动获取只覆盖名称与单位，不覆盖使用者已声明的类型 */
-            read.put(svid, new CatalogEntry(svName, unit,
-                    previous == null ? "" : previous.declaredType()));
-        }
-        if (read.isEmpty()) {
-            throw new IOException("目标返回的变量清单为空，请手动填写");
-        }
-        this.variableCatalog.clear();
-        this.variableCatalog.putAll(read);
-        Log.info("主机 " + this.hostId + " 变量目录已读取 " + read.size() + " 项（类型仍需声明）");
-        return read.size();
-    }
-
-    private static String safeAscii(Secs2 item) {
-        try {
-            return item.getAscii();
-        } catch (Exception e) {
-            return "";
-        }
+        int count = this.variableCatalog.refresh(comm);
+        Log.info("主机 " + this.hostId + " 变量目录已读取 " + count + " 项（类型仍需声明）");
+        return count;
     }
 
     /**
@@ -997,55 +810,7 @@ public final class HostSimulator {
      * @throws IOException 发送失败
      */
     public String sendSml(String sml) throws IOException {
-        SecsCommunicator comm = this.communicator;
-        if (comm == null || !this.open.get()) {
-            throw new IllegalStateException("主机模拟器未连接");
-        }
-
-        SmlParser.Message message;
-        try {
-            message = SmlParser.parse(sml);
-        } catch (SmlParseException e) {
-            throw new IllegalArgumentException("SML 解析失败: " + e.getMessage(), e);
-        }
-
-        long startedAt = System.currentTimeMillis();
-        Optional<SecsMessage> reply;
-        boolean waitTimedOut = false;
-        try {
-            reply = comm.send(message.stream(), message.function(), message.wbit(), message.body());
-        } catch (com.shimizukenta.secs.SecsWaitReplyMessageException e) {
-            reply = Optional.empty();
-            waitTimedOut = true;
-        } catch (com.shimizukenta.secs.SecsSendMessageException e) {
-            /* 发送失败常见于设备重载后端口重绑：标记断开，让调用方可重开 */
-            this.lastError = e.toString();
-            this.open.set(false);
-            throw new IOException("发送失败（连接可能已断，可重新打开主机模拟）: " + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("发送被中断", e);
-        } catch (com.shimizukenta.secs.SecsException e) {
-            throw new IOException("发送失败: " + e.getMessage(), e);
-        }
-        long elapsedMs = System.currentTimeMillis() - startedAt;
-
-        String replySml = reply.map(value -> SmlRenderer.render(value.secs2())).orElse(null);
-        String sentSml = message.body().isEmpty() ? "" : SmlRenderer.render(message.body());
-        JsonHubBuilder b = JsonHub.getBuilder();
-        return b.object(
-                b.pair("ok", true),
-                b.pair("stream", message.stream()),
-                b.pair("function", message.function()),
-                b.pair("wbit", message.wbit()),
-                b.pair("sentSml", sentSml),
-                b.pair("timedOut", waitTimedOut || (message.wbit() && reply.isEmpty())),
-                b.pair("replyStream", reply.map(SecsMessage::getStream).orElse(0)),
-                b.pair("replyFunction", reply.map(SecsMessage::getFunction).orElse(0)),
-                b.pair("replyWbit", reply.map(SecsMessage::wbit).orElse(false)),
-                b.pair("replySml", replySml),
-                b.pair("elapsedMs", elapsedMs))
-                .toJson();
+        return HostSmlSender.send(this, sml);
     }
 
     /**
@@ -1084,13 +849,17 @@ public final class HostSimulator {
         this.lastError = message;
     }
 
+    void markClosedAfterSendFailure(String message) {
+        this.lastError = message;
+        this.open.set(false);
+    }
+
     String declaredTypeOf(int svid) {
-        CatalogEntry entry = this.variableCatalog.get(svid);
-        return entry == null ? "" : entry.declaredType();
+        return this.variableCatalog.declaredTypeOf(svid);
     }
 
     boolean catalogContainsSvid(int svid) {
-        return this.variableCatalog.containsKey(svid);
+        return this.variableCatalog.contains(svid);
     }
 
     boolean catalogEmpty() {

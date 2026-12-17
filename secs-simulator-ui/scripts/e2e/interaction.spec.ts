@@ -44,9 +44,10 @@ test('density toggle changes the row height token', async ({ page }) => {
 test('form fields keep the label on the left and the control on the right', async ({ page }) => {
   /* 结构化表单已从「配置」移到「连接」；字段排布规则不变 */
   await page.goto('/#/device/line1/config/connection');
-  await page.waitForTimeout(800);
-
+  /* 等配置表单真正渲染出来再量几何：固定等 800ms 在慢 runner 上不是充分条件 */
   const fields = page.locator('#panel-connection .field');
+  await expect(fields.first()).toBeVisible();
+
   const count = await fields.count();
   expect(count).toBeGreaterThan(3);
 

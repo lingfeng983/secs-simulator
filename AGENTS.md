@@ -9,7 +9,7 @@ README 讲"这是什么、怎么用"，这里讲"改之前要知道什么、改�
 # 后端门禁：mvn -B test + openapi 契约校验（需要 JAVA_HOME 指向 JDK 25）
 powershell -ExecutionPolicy Bypass -File secs-simulator-service/scripts/check.ps1
 
-# 前端门禁：tsc + 界面文案 + Vitest + Playwright（-SkipE2E 可跳过浏览器用例）
+# 前端门禁：tsc + ESLint 告警 + 界面文案 + Vitest + Playwright（-SkipE2E 可跳过浏览器用例）
 powershell -ExecutionPolicy Bypass -File secs-simulator-ui/scripts/check.ps1
 ```
 
@@ -28,6 +28,12 @@ npm --prefix secs-simulator-ui run test:e2e -- scripts/e2e/device.spec.ts
   日常改动不跑；动到 `secs-cli`、native 配置、`resources/` 或发版前必须跑。
 - CI 与本地门禁同源（`.github/workflows/ci.yml`），但 CI 另跑 Windows 腿、`cargo check`
   和契约 job（openapi 快照、`.ps1` BOM、版本一致性）。**单平台绿不算绿**。
+- 静态检查均为**告警模式**（不阻断构建）：后端 `maven-checkstyle-plugin`（`config/checkstyle.xml`）+
+  `spotbugs-maven-plugin` 绑在 `test` 阶段；前端 ESLint（`eslint.config.js`，react-hooks 规则为 warn）。
+- 覆盖率基线：后端 JaCoCo（`mvn test` 后看 `<模块>/target/site/jacoco/index.html`）；
+  前端 `npm run test:coverage`（`secs-simulator-ui/coverage/`）。都只出报告、不设阈值。
+- 真实后端 E2E 走 `.github/workflows/e2e-real-nightly.yml`（每日定时 + 手动触发），
+  本地等价命令见 README §前端。测试等待用条件轮询（`testsupport.Await`），不要新增裸 `Thread.sleep` 固定等待。
 
 ## 2. 硬约束（越界即构建失败或被 CI 拦下）
 
@@ -114,3 +120,18 @@ npm --prefix secs-simulator-ui run test:e2e -- scripts/e2e/device.spec.ts
 - 不要为了过测试而放宽断言（尤其跨线程顺序、时序相关用例）；
   这类用例的红通常是真 bug 或真实不确定性，先定位再改。
 - 提交与推送由任务明确要求时才做；提交信息用 conventional commits（如 `fix(package): …`）。
+
+## 10. 异常处理口径
+
+2026-12-17 全仓空 catch 审计（89 处仅注释/空体）后的分类约定，新增与改动代码一律照此执行：
+
+1. **必须上抛**：领域/配置/存储/协议错误（`ConfigException`、`StoreException`、`IOException`、
+   `Secs*Exception` 等）交给调用方映射成响应或结果；不要在底层转成 `null`/空值吞掉。
+2. **捕获后记录并降级**：日志落盘、监听器回调、后台线程循环、SSE 推送失败——至少记一条
+   `Log.warn/error`（或记入 `lastError` 供状态接口暴露），再继续/降级。
+3. **可忽略（必须写注释说明「为什么没有更安全的去处」）**：`close()` 的二次失败、停机收尾、
+   对端已断开、测试收尾，以及冻结的 `secs-protocol` 既有实现。禁止无注释空 `catch`；
+   `catch (Exception ignored)` 只允许出现在这一类里。
+
+存量例外：`secs-protocol`（冻结模块）的既有空 catch 不因注释缺失而修改；
+其余生产代码仅剩 `AuditLog.rotate` / `MessageLog.rotate` 关闭旧流两处，已注明失败由下一次写入暴露。

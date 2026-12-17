@@ -100,11 +100,8 @@ class SessionAfterEventTest {
         return Secs2Read.asInt(message.secs2().get(1));
     }
 
-    private static void awaitPeer(HsmsSessionRuntime session) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 3_000L;
-        while (!session.hasPeer() && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10L);
-        }
+    private static void awaitPeer(HsmsSessionRuntime session) {
+        com.shimizukenta.secssim.testsupport.Await.until("设备侧应看到主机上线", 3_000, session::hasPeer);
         assertTrue(session.hasPeer(), "设备侧应看到主机上线");
     }
 

@@ -99,17 +99,6 @@ public final class HttpApiServer {
     /** SSE 线程数上限：每个连接一根线程，超出直接 503，而不是无限堆积。 */
     private static final int SSE_THREADS_MAX = 64;
 
-    /**
-     * 已知的静态资源扩展名。
-     *
-     * <p>只有这些扩展名打不中时才回 404；其它带点的路径（客户端路由）
-     * 回落到 index.html 交给前端路由。</p>
-     */
-    private static final java.util.Set<String> ASSET_EXTENSIONS = java.util.Set.of(
-            "js", "mjs", "cjs", "css", "map", "json", "html", "htm", "txt", "xml", "csv",
-            "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "avif",
-            "woff", "woff2", "ttf", "otf", "eot", "wasm", "pdf");
-
     private final HttpServer server;
     private final ExecutorService executor;
 
@@ -356,7 +345,7 @@ public final class HttpApiServer {
                 });
 
         HttpApiServer api = new HttpApiServer(http, pool, context, access, audit,
-                normalizeRoot(webRoot),
+                StaticAssets.normalizeRoot(webRoot),
                 Long.getLong("secssim.sse.stallTimeoutMs", SSE_STALL_TIMEOUT_DEFAULT_MS),
                 new TrustedOrigins(bind == null ? null : bind.getHostString(),
                         mergeTrustedOrigins(extraTrustedOrigins)));
@@ -444,7 +433,7 @@ public final class HttpApiServer {
         /* 根上下文兜底；HttpServer 按最长前缀匹配，因此不会抢走 /api/v1/*。
            没有前端目录（纯 API 模式）时也要注册：否则拼错的路径会落到 JDK
            自带的 HTML 404 页面，调用方拿到一坨 HTML 还得自己猜状态。 */
-        http.createContext("/", withCors(this::handleStatic));
+        http.createContext("/", withCors(ex -> StaticAssets.serve(ex, this.webRoot)));
     }
 
     /** 启动 SSE 看门狗：巡检写停滞的连接。 */
@@ -577,148 +566,6 @@ public final class HttpApiServer {
         audit(ex, "shutdown", "server", "ok");
         respond(ex, 200, "{\"ok\":true,\"shuttingDown\":true}");
         this.context.requestShutdown();
-    }
-
-    /**
-     * 静态资源：托管前端目录。
-     *
-     * <p>找不到文件时回落到 {@code index.html}（给 SPA 用），但只对"没有扩展名"的路径回落：
-     * 打错的 {@code /app.js} 应该老实返回 404，而不是拿一页 HTML 冒充脚本。
-     * 路径先 {@code normalize} 再校验前缀，挡住 {@code ../} 穿越。
-     * </p>
-     */
-    private void handleStatic(HttpExchange ex) throws IOException {
-        /* 读类资源接受 HEAD：探测存在性/大小是标准用法，之前一律 405。
-           405 必须带 Allow 头，否则客户端不知道这个路径支持什么方法。 */
-        boolean head = "HEAD".equalsIgnoreCase(ex.getRequestMethod());
-        if (!"GET".equalsIgnoreCase(ex.getRequestMethod()) && !head) {
-            HttpSupport.respondMethodNotAllowed(ex, "GET, HEAD");
-            return;
-        }
-
-        String path = ex.getRequestURI().getPath();
-        if (path == null || path.isEmpty() || "/".equals(path)) {
-            path = "/index.html";
-        }
-
-        if (this.webRoot == null) {
-            /* 纯 API 模式（没有 --web-root）：任何非 API 路径都按 JSON 404 回 */
-            respond(ex, 404, "{\"ok\":false,\"error\":\"not-found\"}");
-            return;
-        }
-
-        /* /api 下没有注册的路径不能回落到 index.html：客户端把端点拼错了
-           应该看到 JSON 404，而不是 200 + 一页 HTML（那会让调用方以为请求成功）。 */
-        if (path.equals("/api") || path.startsWith("/api/")) {
-            respond(ex, 404, "{\"ok\":false,\"error\":\"not-found\"}");
-            return;
-        }
-
-        Path target;
-        try {
-            target = this.webRoot.resolve(path.substring(1)).normalize();
-        } catch (java.nio.file.InvalidPathException e) {
-            /* 百分号解码后可能留下 NUL 等非法字符（%00）：resolve 直接抛
-               RuntimeException，落到最外层就是 500。这是路径非法，不是服务端故障。 */
-            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-path\"}");
-            return;
-        }
-        if (!target.startsWith(this.webRoot)) {
-            respond(ex, 403, "{\"ok\":false,\"error\":\"forbidden\"}");
-            return;
-        }
-
-        if (!Files.isRegularFile(target)) {
-            if (isAssetPath(path)) {
-                /* 真·静态资源打不中：老实回 404，不能拿一页 HTML 冒充脚本 */
-                respond(ex, 404, "{\"ok\":false,\"error\":\"not-found\"}");
-                return;
-            }
-            /* 客户端路由（如 /device/lot.1）带点：回 index.html 交给前端路由。
-               以前"有点就是静态资源"，这种路由直接 404，界面打不开。 */
-            target = this.webRoot.resolve("index.html");
-        }
-        if (!Files.isRegularFile(target)) {
-            respond(ex, 404, "{\"ok\":false,\"error\":\"not-found\"}");
-            return;
-        }
-
-        FileTime modified = Files.getLastModifiedTime(target);
-        long size = Files.size(target);
-        String etag = "\"" + size + "-" + modified.toMillis() + "\"";
-
-        if (etag.equals(ex.getRequestHeaders().getFirst("If-None-Match"))) {
-            ex.getResponseHeaders().add("ETag", etag);
-            ex.getResponseHeaders().add("Cache-Control", "no-cache");
-            ex.sendResponseHeaders(304, -1);
-            ex.close();
-            return;
-        }
-
-        byte[] body = Files.readAllBytes(target);
-        ex.getResponseHeaders().add("Content-Type", contentType(target));
-        ex.getResponseHeaders().add("Cache-Control", "no-cache");
-        ex.getResponseHeaders().add("ETag", etag);
-        ex.getResponseHeaders().add("X-Content-Type-Options", "nosniff");
-        ex.sendResponseHeaders(200, body.length);
-        try (OutputStream out = ex.getResponseBody()) {
-            out.write(body);
-        }
-    }
-
-    /** 静态资源根目录：转成绝对的真实路径，前缀校验才有意义。 */
-    private static Path normalizeRoot(Path webRoot) throws IOException {
-        if (webRoot == null) {
-            return null;
-        }
-
-        Path root = webRoot.toAbsolutePath().normalize();
-        if (!Files.isDirectory(root)) {
-            throw new IOException("web root is not a directory: " + root);
-        }
-        return root;
-    }
-
-    /**
-     * 路径最后一段是不是已知的静态资源（{@code /a/b.js} 是，{@code /device/lot.1} 不是）。
-     *
-     * <p>只有已知扩展名才当静态资源：客户端路由里带点很常见
-     * （批次号、版本号当路径段），一律当资源就会让这些路由 404。</p>
-     */
-    private static boolean isAssetPath(String path) {
-        int slash = path.lastIndexOf('/');
-        String last = slash >= 0 ? path.substring(slash + 1) : path;
-        int dot = last.lastIndexOf('.');
-        if (dot <= 0) {
-            return false;
-        }
-        return ASSET_EXTENSIONS.contains(last.substring(dot + 1).toLowerCase(Locale.ROOT));
-    }
-
-    /** 静态资源的 Content-Type：按扩展名猜，未知类型按二进制流。 */
-    private static String contentType(Path file) {
-        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        int dot = name.lastIndexOf('.');
-        String ext = dot >= 0 ? name.substring(dot + 1) : "";
-
-        return switch (ext) {
-            case "html", "htm" -> "text/html; charset=utf-8";
-            case "js", "mjs" -> "text/javascript; charset=utf-8";
-            case "css" -> "text/css; charset=utf-8";
-            case "json", "map" -> "application/json; charset=utf-8";
-            case "svg" -> "image/svg+xml";
-            case "png" -> "image/png";
-            case "jpg", "jpeg" -> "image/jpeg";
-            case "gif" -> "image/gif";
-            case "ico" -> "image/x-icon";
-            case "webp" -> "image/webp";
-            case "woff" -> "font/woff";
-            case "woff2" -> "font/woff2";
-            case "ttf" -> "font/ttf";
-            case "txt" -> "text/plain; charset=utf-8";
-            case "wasm" -> "application/wasm";
-            default -> "application/octet-stream";
-        };
     }
 
     /**

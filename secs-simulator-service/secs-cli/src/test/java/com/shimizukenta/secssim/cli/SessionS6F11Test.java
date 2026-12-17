@@ -192,10 +192,7 @@ class SessionS6F11Test {
             session.emitCeid(2001);
             session.emitCeid(2002);
 
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (System.currentTimeMillis() < deadline && ceids.size() < 2) {
-                Thread.sleep(20L);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("两条 S6F11 都到达", 5_000, () -> ceids.size() >= 2);
             assertTrue(ceids.contains(2001), "第一条 CEID 要发出去，实际=" + ceids);
             assertTrue(ceids.contains(2002), "同一毫秒的第二条 CEID 也不能被幂等吞掉，实际=" + ceids);
         } finally {
@@ -221,12 +218,8 @@ class SessionS6F11Test {
         return message.secs2();
     }
 
-    private static void awaitEmitted(HsmsSessionRuntime session, long expected, long timeoutMs)
-            throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline && session.emittedCount() < expected) {
-            Thread.sleep(20L);
-        }
+    private static void awaitEmitted(HsmsSessionRuntime session, long expected, long timeoutMs) {
+        com.shimizukenta.secssim.testsupport.Await.until("上报计数达到 " + expected, timeoutMs, () -> session.emittedCount() >= expected);
         assertEquals(expected, session.emittedCount(), "收到 S6F12 后才算上报成功");
     }
 

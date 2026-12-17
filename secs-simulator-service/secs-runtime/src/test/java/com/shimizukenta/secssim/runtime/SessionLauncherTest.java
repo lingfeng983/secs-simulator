@@ -304,18 +304,17 @@ class SessionLauncherTest {
         try {
             assertEquals(SessionState.OPEN, session.state());
 
-            /* 监听可能晚于 start 返回一拍：用 deadline 轮询，而不是只看第一次 connect */
-            long deadline = System.currentTimeMillis() + 5_000L;
-            boolean listening = false;
-            while (!listening && System.currentTimeMillis() < deadline) {
-                try (java.net.Socket probe = new java.net.Socket()) {
-                    probe.connect(new InetSocketAddress("127.0.0.1", overridePort), 1_000);
-                    listening = true;
-                } catch (IOException retry) {
-                    Thread.sleep(20L);
-                }
-            }
-            assertTrue(listening, "覆盖端口 " + overridePort + " 上必须有监听");
+            /* 监听可能晚于 start 返回一拍：用条件轮询探测端口，而不是只看第一次 connect */
+            int probePort = overridePort;
+            com.shimizukenta.secssim.testsupport.Await.until("覆盖端口 " + probePort + " 上必须有监听",
+                    5_000, 20, () -> {
+                        try (java.net.Socket probe = new java.net.Socket()) {
+                            probe.connect(new InetSocketAddress("127.0.0.1", probePort), 1_000);
+                            return true;
+                        } catch (IOException retry) {
+                            return false;
+                        }
+                    });
 
             assertEquals(before, Files.readString(file, StandardCharsets.UTF_8),
                     "覆盖不能写回配置文件");

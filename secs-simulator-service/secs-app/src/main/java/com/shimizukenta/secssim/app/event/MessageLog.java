@@ -880,6 +880,7 @@ public final class MessageLog implements AutoCloseable {
                 this.out.close();
             }
             catch ( IOException ignore ) {
+                /* 轮转路径：旧输出流关失败不掩盖后续轮转；下一次写入会重新打开文件并暴露真实错误 */
             }
 
             try {

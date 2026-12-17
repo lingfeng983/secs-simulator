@@ -2,6 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 
 test.skip(process.env.E2E_REAL_URL === undefined, '需要 E2E_REAL_URL 指向真实 secs-sim');
 
+/** 本文件自建的种子主机 id：afterAll 删掉，避免影响后续 spec（buttons-host 会断言主机清单条数）。 */
+let seededHostId = '';
+
 /**
  * 真实后端 E2E：页面由 Java 进程同源托管（dist），API 不做任何拦截。
  *
@@ -161,6 +164,17 @@ test.beforeAll(async ({ request }) => {
     await request.post('/api/v2/hosts', {
       data: { name: 'e2e-host', host: '127.0.0.1', port: 5999, deviceId: 10, connect: false },
     });
+    const seeded = await (await request.get('/api/v2/hosts')).json();
+    const seededList = seeded.hosts ?? seeded.items ?? [];
+    seededHostId = (seededList as Array<{ id: string; name?: string }>)
+      .find((item) => item.name === 'e2e-host')?.id ?? '';
+  }
+});
+
+test.afterAll(async ({ request }) => {
+  /* 本 spec 自己建的种子主机用完就删：后面的 buttons-host 按固定主机集合断言条数 */
+  if (seededHostId !== '') {
+    await request.delete(`/api/v2/hosts/${seededHostId}`).catch(() => undefined);
   }
 });
 

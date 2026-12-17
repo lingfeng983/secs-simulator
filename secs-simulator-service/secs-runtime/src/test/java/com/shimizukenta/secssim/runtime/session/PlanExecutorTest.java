@@ -460,10 +460,8 @@ class PlanExecutorTest {
             release.countDown();
             holder.join(3_000);
 
-            for (int waited = 0; waited < 40
-                    && repo.query(DEVICE, null, null, true, 10).isEmpty(); waited++) {
-                Thread.sleep(50);
-            }
+            com.shimizukenta.secssim.testsupport.Await.until("台账最终由写线程落库", 2_000, 50,
+                    () -> !repo.query(DEVICE, null, null, true, 10).isEmpty());
             assertEquals(1, repo.query(DEVICE, null, null, true, 10).size(),
                     "台账最终由写线程落库");
             RuntimeStateRepository states = new RuntimeStateRepository(db);

@@ -44,10 +44,8 @@ class SseReplayTest {
             try (SseStream first = SseStream.open(server.port(), ticket(base), null)) {
                 /* 登记进订阅者是另一条线程上的事，等它出现再发；否则第一条报文
                    可能落在"已连接但还没登记"的窗口里，用例就变成了赌时序 */
-                long deadline = System.currentTimeMillis() + 5_000L;
-                while (System.currentTimeMillis() < deadline && server.activeStreams() == 0) {
-                    Thread.sleep(10L);
-                }
+                com.shimizukenta.secssim.testsupport.Await.until("SSE 连接应已登记",
+                        5_000, () -> server.activeStreams() == 1);
                 assertEquals(1, server.activeStreams(), "连接应已登记");
 
                 bus.publish(message("before-1"));

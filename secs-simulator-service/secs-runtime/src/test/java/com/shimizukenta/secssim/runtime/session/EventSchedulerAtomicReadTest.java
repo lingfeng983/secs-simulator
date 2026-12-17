@@ -75,14 +75,24 @@ class EventSchedulerAtomicReadTest {
     private static void assertBlockedWhileMonitorHeld(EventScheduler scheduler, Runnable action)
             throws Exception {
         AtomicBoolean returned = new AtomicBoolean(false);
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
         Thread reader = new Thread(() -> {
+            started.countDown();
             action.run();
             returned.set(true);
         }, "test-event-reader");
 
         synchronized (scheduler) {
             reader.start();
-            Thread.sleep(200L);
+            try {
+                assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS), "读线程应已启动");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("等待读线程启动被中断", e);
+            }
+            /* 等读线程真的卡在监视器上（BLOCKED），而不是赌固定 200ms 调度窗口 */
+            com.shimizukenta.secssim.testsupport.Await.until("读线程阻塞在调度器监视器上", 2_000,
+                    () -> reader.getState() == Thread.State.BLOCKED);
             assertFalse(returned.get(), "读路径必须与写路径共用同一把锁");
         }
 

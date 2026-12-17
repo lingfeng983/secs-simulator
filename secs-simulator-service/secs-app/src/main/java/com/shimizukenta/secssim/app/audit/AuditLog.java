@@ -167,6 +167,7 @@ public final class AuditLog implements AutoCloseable {
         try {
             this.writer.close();
         } catch ( IOException ignore ) {
+            /* 轮转路径：旧 writer 关失败不掩盖后续轮转；下一次写入会重新打开文件并暴露真实错误 */
         }
 
         try {

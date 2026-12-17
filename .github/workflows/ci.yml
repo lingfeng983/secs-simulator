@@ -63,11 +63,14 @@ jobs:
           cache-dependency-path: secs-simulator-ui/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
+      # ESLint 告警模式：全 warn，不阻断
+      - run: npm run lint
       # 界面文案门禁：与本地 check.ps1 第 3 步同源（该脚本失败时自己 exit 1）
       - name: check-ui-words.ps1（界面文案）
         shell: pwsh
         run: ./scripts/check-ui-words.ps1
-      - run: npm test -- --run
+      # 覆盖率基线：只出报告不设阈值，CI 日志里能看到摘要
+      - run: npm run test:coverage
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
 

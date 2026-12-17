@@ -15,6 +15,7 @@ package/
 # ---- 本机验证残留（临时后端工作目录、冒烟日志）----
 /.verify-work/
 /.live-work/
+/.e2e-real-work/
 
 # ---- native / runtime images ----
 # 只忽略仓库根下的 runtime/（jlink 产物）；不要写成 runtime/，
@@ -38,6 +39,7 @@ dist/
 secs-simulator-ui/test-results/
 secs-simulator-ui/playwright-report/
 secs-simulator-ui/blob-report/
+secs-simulator-ui/coverage/
 # 本地截图（人工/临时 Playwright 脚本产出，不是源码）
 secs-simulator-ui/shots/
 

@@ -164,10 +164,9 @@ class PlanFiredThrottleTest {
         }
     }
 
-    private static void awaitFrames(List<NoticeEvent> frames, int expected) throws InterruptedException {
-        for (int i = 0; i < 80 && frames.size() < expected; i++) {
-            Thread.sleep(25);
-        }
+    private static void awaitFrames(List<NoticeEvent> frames, int expected) {
+        com.shimizukenta.secssim.testsupport.Await.until("通知帧达到 " + expected + " 条（实际 " + frames.size() + "）",
+                2_000, 25, () -> frames.size() >= expected);
     }
 
     private static int count(String text, String token) {

@@ -67,12 +67,16 @@ powershell -ExecutionPolicy Bypass -File secs-simulator-service/scripts/check.ps
 powershell -ExecutionPolicy Bypass -File secs-simulator-ui/scripts/check.ps1        # tsc + 文案 + Vitest + Playwright（-SkipE2E 可跳）
 ```
 
-后端门禁：`mvn -B test` → `check-openapi.py`（装了 Python 才跑）。
-前端门禁：依赖（缺 `node_modules` 时才 `npm ci`）→ `npx tsc --noEmit` → `check-ui-words.ps1` → `npm test` → `npx playwright test`，任一步失败即以该步退出码结束。
+后端门禁：`mvn -B test`（含 JaCoCo 覆盖率报告 `target/site/jacoco/index.html`、Checkstyle/SpotBugs 告警模式、JSON 异常兜底）
+→ `check-openapi.py`（装了 Python 才跑）。
+前端门禁：依赖（缺 `node_modules` 时才 `npm ci`）→ `npx tsc --noEmit` → `npm run lint`（ESLint 告警模式）→
+`check-ui-words.ps1` → `npm test` → `npx playwright test`，任一步失败即以该步退出码结束。
 Playwright 浏览器先装一次：`npx playwright install chromium`。
 
 CI（`.github/workflows/ci.yml`）在每次 push/PR 上跑同一组检查：后端测试在 Linux 与 Windows 双平台矩阵、
-前端 `tsc` + 文案门禁 + Vitest + Playwright，另有 openapi 重复键/path 快照、`.ps1` BOM 与版本一致性契约检查。
+前端 `tsc` + ESLint（告警模式）+ 文案门禁 + Vitest 覆盖率基线 + Playwright，另有 openapi 重复键/path 快照、
+`.ps1` BOM 与版本一致性契约检查。真实后端 E2E 由 `.github/workflows/e2e-real-nightly.yml` 每日定时跑
+（`E2E_REAL_URL` 指向真实后端，不进日常 CI）。
 
 ## 运行
 
@@ -292,7 +296,8 @@ secs-sim --web-root secs-simulator-ui/dist # 与 API 同源，浏览器直接打
 ```
 
 开发时用 `npm --prefix secs-simulator-ui run dev`（`vite.config.ts` 已把 `/api` 代理到 `127.0.0.1:5000`），
-单测用 `npm --prefix secs-simulator-ui test`（Vitest）。
+单测用 `npm --prefix secs-simulator-ui test`（Vitest）；
+覆盖率基线用 `npm --prefix secs-simulator-ui run test:coverage`（报告在 `secs-simulator-ui/coverage/`，只出数不设阈值）。
 
 浏览器 E2E（先 `npx playwright install chromium`）：
 

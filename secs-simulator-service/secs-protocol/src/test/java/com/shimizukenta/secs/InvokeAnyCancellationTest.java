@@ -73,10 +73,7 @@ class InvokeAnyCancellationTest {
             assertTrue(System.currentTimeMillis() - begin < 10_000L,
                     "invokeAny must return as soon as the winner completes");
 
-            long deadline = System.currentTimeMillis() + 10_000L;
-            while ( ! loserInterrupted.get() && System.currentTimeMillis() < deadline ) {
-                Thread.sleep(25L);
-            }
+            com.shimizukenta.secs.testsupport.Await.until("loser 任务应被 invokeAny 中断", 10_000, 25, loserInterrupted::get);
 
             assertTrue(loserInterrupted.get(),
                     "the losing task must be cancelled (interrupted) by invokeAny");

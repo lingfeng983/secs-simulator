@@ -1,19 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import {
-  createClient,
-  readApiBase,
-  saveApiBase,
-  type MessageHistoryPageQuery,
-  type MessagePage,
-  type WireMessage,
-} from '../api';
+import { createClient, readApiBase, saveApiBase } from '../api';
 import { inDesktopShell, tauriInvoke, type ShellConnection } from '../shared/lib/tauri';
-import { mergeMessages } from '../shared/lib/messageFilter';
 import { useBackend } from '../state/useBackend';
 import { usePreferences, type ThemePreference } from '../state/usePreferences';
 import { usePersistentState } from '../state/usePersistentState';
 import { useInputDraftCache } from '../state/useInputDraftCache';
+import { useMessageFeed } from '../state/useMessageFeed';
 import { useVisibilityInterval } from '../state/useVisibilityInterval';
 import { useToasts } from '../state/useToasts';
 import { useEventStream, type NoticeWire } from '../state/useEventStream';
@@ -33,6 +26,7 @@ import { Sidebar, type SidebarDevice } from './layout/Sidebar';
 import { Titlebar } from './layout/Titlebar';
 
 import { parseHash, toHash, useRoute, type DevicePage, type DeviceZone, type HostPage, type HostZone } from './router';
+import { buildCommandItems } from './commandItems';
 import { useHostsV2, hostPhaseLabel, hostPhaseTone } from '../state/useHostsV2';
 import { useRegions } from '../state/useRegions';
 import { TabBar, type TabCloseMode } from './layout/TabBar';
@@ -40,77 +34,22 @@ import { GeneralSettingsModal } from './layout/GeneralSettingsModal';
 import { MONITOR_W_DEFAULT } from './layout/monitorWidth';
 import { DEVICE_STATUS_LABEL, deviceStatus } from '../shared/lib/deviceStatus';
 import { nextTabAfterClose, canonicalizeDeviceTabs, deviceTabLabel, tabIdForRoute, upsertTab, type AppTab } from './layout/tabs';
+import { devicePageLabel, hostPageLabel } from './labels';
 import {
-  DEVICE_CONFIG_PAGES,
-  DEVICE_CONFIG_PAGE_LABELS,
-  DEVICE_RUNTIME_PAGES,
-  DEVICE_RUNTIME_PAGE_LABELS,
-  HOST_CONFIG_PAGES,
-  HOST_CONFIG_PAGE_LABELS,
-  HOST_RUNTIME_PAGES,
-  HOST_RUNTIME_PAGE_LABELS,
-  type DeviceConfigPage,
-  type DeviceRuntimePage,
-  type HostConfigPage,
-  type HostRuntimePage,
-} from './router';
+  DevicePageView,
+  HostDetailPage,
+  HostListPage,
+  HostTemplatePage,
+  PageLoading,
+  SvidTemplatePage,
+  SystemPage,
+  TemplatePage,
+  WorkbenchPage,
+} from './lazyPages';
 import { MessageMonitorDrawer, type MonitorScope, type MonitorTarget } from '../features/panels/MessageMonitorDrawer';
-
-/* 路由解析已保证 page 属于对应 zone 的清单；这里用类型谓词收窄，
-   替代原来的 `as never` 双重断言（评审 2026-11-24 P3-8）。 */
-function devicePageLabel(zone: DeviceZone, page: DevicePage): string {
-  if (zone === 'config') {
-    return DEVICE_CONFIG_PAGES.includes(page as DeviceConfigPage)
-      ? DEVICE_CONFIG_PAGE_LABELS[page as DeviceConfigPage]
-      : '';
-  }
-  return DEVICE_RUNTIME_PAGES.includes(page as DeviceRuntimePage)
-    ? DEVICE_RUNTIME_PAGE_LABELS[page as DeviceRuntimePage]
-    : '';
-}
-
-function hostPageLabel(zone: HostZone, page: HostPage): string {
-  if (zone === 'config') {
-    return HOST_CONFIG_PAGES.includes(page as HostConfigPage)
-      ? HOST_CONFIG_PAGE_LABELS[page as HostConfigPage]
-      : '';
-  }
-  return HOST_RUNTIME_PAGES.includes(page as HostRuntimePage)
-    ? HOST_RUNTIME_PAGE_LABELS[page as HostRuntimePage]
-    : '';
-}
-
-/* ---------- 路由级分包 ----------
-   每个页面按需加载：首屏只带外壳（顶栏 / 导航 / 页签 / 轮询），
-   主机侧面板、模板编辑器、曲线图表这些重量级组件等到真的打开那一页才下载。
-   以前是单包 562 kB，改完之后首屏只剩外壳那一份。 */
-const WorkbenchPage = lazy(() => import('../features/pages/WorkbenchPage')
-  .then((module) => ({ default: module.WorkbenchPage })));
-const DevicePageView = lazy(() => import('../features/pages/DevicePage')
-  .then((module) => ({ default: module.DevicePage })));
-const HostListPage = lazy(() => import('../features/pages/HostListPage')
-  .then((module) => ({ default: module.HostListPage })));
-const HostDetailPage = lazy(() => import('../features/pages/HostDetailPage')
-  .then((module) => ({ default: module.HostDetailPage })));
-const HostTemplatePage = lazy(() => import('../features/pages/HostTemplatePage')
-  .then((module) => ({ default: module.HostTemplatePage })));
-const SystemPage = lazy(() => import('../features/pages/SystemPage')
-  .then((module) => ({ default: module.SystemPage })));
-const TemplatePage = lazy(() => import('../features/pages/TemplatePage')
-  .then((module) => ({ default: module.TemplatePage })));
-const SvidTemplatePage = lazy(() => import('../features/pages/SvidTemplatePage')
-  .then((module) => ({ default: module.SvidTemplatePage })));
-
-/** 分包加载中的占位：外壳与页签都还在，只把内容区留白，不闪整页。 */
-function PageLoading(): JSX.Element {
-  return <p className="hint" style={{ padding: '24px' }}>正在载入页面…</p>;
-}
 
 /** SSE 类型化通知的保留条数(事件流 feed 用)。 */
 const MAX_LIVE_EVENTS = 200;
-
-/** 界面保留的报文条数（消息监视面板用；与后端内存上限 5000 不同，界面只留最近的）。 */
-const MAX_LIVE_MESSAGES = 5_000;
 
 /**
  * 「一页只有一张表」的主页面：设备清单 / 主机清单 / 主机模板 / 设备模板 /
@@ -168,11 +107,6 @@ export function App(): JSX.Element {
   const [monitorOpen, setMonitorOpen] = usePersistentState<boolean>('secs.ui.monitor.open', false);
   const [monitorWidth, setMonitorWidth] = usePersistentState<number>('secs.ui.monitor.width', MONITOR_W_DEFAULT);
   const [liveEvents, setLiveEvents] = useState<NoticeWire[]>([]);
-  /** 实时报文缓冲：SSE 增量 + 历史补拉，消息监视面板消费。 */
-  const [liveMessages, setLiveMessages] = useState<WireMessage[]>([]);
-  /** SSE 报文先攒 150 ms 再合并：高峰期逐条 setState 会让整页每秒重渲染几十次。 */
-  const pendingMessages = useRef<WireMessage[]>([]);
-  const messageFlushTimer = useRef<number | null>(null);
 
   const notifier = useToasts();
   const { preferences, update, resolvedTheme } = usePreferences();
@@ -286,69 +220,8 @@ export function App(): JSX.Element {
     }
   }, [backend.sessionsError]);
 
-  /** 补拉最近报文历史：页面刷新/SSE 重连后，消息监视面板不至于从空白开始。 */
-  const reloadMessageHistory = useCallback(() => {
-    void client
-      .messages('', '', 5_000)
-      .then((page) => {
-        setLiveMessages((previous) => mergeMessages(previous, page.messages, MAX_LIVE_MESSAGES));
-      })
-      .catch(() => {
-        /* 后端不支持/不可达时保持现有缓冲，下一轮 SSE 会继续补 */
-      });
-  }, [client]);
-
-  useEffect(() => {
-    reloadMessageHistory();
-  }, [reloadMessageHistory]);
-
-  /**
-   * 消息监控「加载更早日志」：按当前选中的设备/主机回读磁盘对象日志。
-   *
-   * <p>设备走 {@code session=<设备>}（logs/devices 设备视角文件），主机走
-   * {@code host=<实例>}（logs/hosts 主机视角文件）；收/发方向在两侧语义相反，
-   * 由监控抽屉按视角换算好再传进来。</p>
-   */
-  const loadMessageHistory = useCallback(
-    (target: MonitorTarget, query: MessageHistoryPageQuery): Promise<MessagePage> => {
-      const isHost = target.kind === 'host';
-      return client.messages(isHost ? '' : target.id, query.direction ?? '', query.limit ?? 200, {
-        host: isHost ? target.id : '',
-        perspective: isHost ? 'host' : 'device',
-        history: true,
-        before: query.before,
-        beforeSeq: query.beforeSeq,
-        stream: query.stream,
-        function: query.function,
-      });
-    },
-    [client],
-  );
-
-  /** SSE 报文批量入缓冲：150 ms 合并一次，避免高吞吐时整页跟着每条报文重渲染。 */
-  const enqueueMessages = useCallback((batch: WireMessage[]) => {
-    pendingMessages.current.push(...batch);
-    /* 极端情况下（后台标签页）也不让待合并队列无限长 */
-    if (pendingMessages.current.length > 4000) {
-      pendingMessages.current = pendingMessages.current.slice(-4000);
-    }
-    if (messageFlushTimer.current !== null) {
-      return;
-    }
-    messageFlushTimer.current = window.setTimeout(() => {
-      messageFlushTimer.current = null;
-      const pending = pendingMessages.current;
-      pendingMessages.current = [];
-      setLiveMessages((previous) => mergeMessages(previous, pending, MAX_LIVE_MESSAGES));
-    }, 150);
-  }, []);
-
-  useEffect(() => () => {
-    if (messageFlushTimer.current !== null) {
-      window.clearTimeout(messageFlushTimer.current);
-      messageFlushTimer.current = null;
-    }
-  }, []);
+  const { liveMessages, reloadMessageHistory, loadMessageHistory, enqueueMessages } =
+    useMessageFeed(client);
 
   /* 事件流:报文进 liveMessages（消息监视面板），类型化通知进 liveEvents。 */
   const readConfigRef = useRef(backend.readConfig);
@@ -614,128 +487,23 @@ export function App(): JSX.Element {
 
   /* ---------- 命令面板 ---------- */
 
-  const commands = useMemo<CommandItem[]>(() => {
-    const items: CommandItem[] = [];
-
-    for (const tab of NAV_ITEMS) {
-      items.push({
-        id: `tab:${tab.id}`,
-        label: `前往 ${tab.label}`,
-        group: '跳转',
-        keywords: [tab.id, tab.label],
-        run: () => goTo(tab.id),
-      });
-    }
-
-    for (const session of backend.sessions) {
-      items.push({
-        id: `device:${session.id}`,
-        label: `打开设备 ${session.device}（${session.id}）`,
-        group: '设备',
-        /* 状态用界面上同一套中文四态（停止 / 启动 / 离线 / 在线）：
-           以前这里直接显示后端的 controlState（"ONLINE"），是全应用唯一一处
-           冒英文状态的地方，用户在清单里看「在线」、在命令面板里看 "ONLINE"。 */
-        hint: DEVICE_STATUS_LABEL[deviceStatus(session)],
-        keywords: ['device', session.id, session.device],
-        run: () => goTo(`device-open:${session.id}`),
-      });
-      items.push({
-        id: `device-page:${session.id}:config`,
-        label: `${session.id} · 配置区`,
-        group: '设备',
-        keywords: [session.id, 'config'],
-        /* 「配置区」就要落到配置区：以前这里复用 `device-open:`（默认落运行区），
-           按文案点进来却是运行区，是最容易被当成"页面坏了"的那种错位。 */
-        run: () => goTo(`device-zone:${session.id}:config`),
-      });
-      items.push({
-        id: `device-page:${session.id}:runtime`,
-        label: `${session.id} · 运行区`,
-        group: '设备',
-        keywords: [session.id, 'runtime'],
-        run: () => goTo(`device-zone:${session.id}:runtime`),
-      });
-    }
-
-    for (const host of hostV2.hosts) {
-      items.push({
-        id: `host:${host.id}`,
-        label: `打开主机 ${host.name}（${host.id}）`,
-        group: '主机',
-        hint: hostPhaseLabel(host.phase),
-        keywords: ['host', host.id, host.name],
-        run: () => goTo(`host-open:${host.id}`),
-      });
-    }
-
-    items.push(
-      {
-        id: 'action:refresh',
-        label: '刷新全部数据',
-        group: '操作',
-        hint: 'R',
-        run: () => void backend.refreshAll(),
-      },
-      {
-        id: 'action:theme',
-        label: '切换主题（浅色 / 深色 / 跟随系统）',
-        group: '操作',
-        hint: resolvedTheme === 'dark' ? '当前深色' : '当前浅色',
-        run: () => {
-          const order: ThemePreference[] = ['light', 'dark', 'system'];
-          const next = order[(order.indexOf(preferences.theme) + 1) % order.length];
-          update({ theme: next });
-        },
-      },
-      {
-        id: 'action:density',
-        label: '切换表格密度（紧凑 / 宽松）',
-        group: '操作',
-        hint: preferences.density === 'compact' ? '当前紧凑' : '当前宽松',
-        run: () => {
-          update({ density: preferences.density === 'compact' ? 'comfortable' : 'compact' });
-        },
-      },
-      {
-        id: 'action:sidebar',
-        label: '收起 / 展开导航栏',
-        group: '操作',
-        hint: '[',
-        run: () => update({ sidebarCollapsed: !preferences.sidebarCollapsed }),
-      },
-      {
-        id: 'action:shortcuts',
-        label: '查看快捷键',
-        group: '操作',
-        hint: '?',
-        run: () => setHelpOpen(true),
-      },
-    );
-
-    /* 目录里的 SVID 直接变成命令：不用先找设备再翻目录。
-       CEID 那条命令已删：它只把值写进 `backend.ceid`，而那个全局状态在
-       事件编排改版后就没有任何界面在读——点了等于什么都没发生。 */
-    for (const svid of backend.catalog?.svids ?? []) {
-      items.push({
-        id: `svid:${svid.svid}`,
-        label: `查看 SVID ${svid.svid}${svid.slot ? ` · ${svid.slot}` : ''}`,
-        group: '设备目录',
-        hint: svid.unit,
-        keywords: ['svid', String(svid.svid), svid.slot ?? ''],
-        run: () => {
-          const sessionId = backend.activeSession;
-          if (sessionId === '') {
-            goTo('workbench');
-            return;
-          }
-          /* 以前落到 `catalog`，映射表把它指到「事件与报告」——SVID 要去变量配置页 */
-          goTo(`device-page:${sessionId}:config:svids`);
-        },
-      });
-    }
-
-    return items;
-  }, [backend, goTo, preferences.density, preferences.sidebarCollapsed, preferences.theme, resolvedTheme, update]);
+  const commands = useMemo<CommandItem[]>(() => buildCommandItems({
+    sessions: backend.sessions,
+    hosts: hostV2.hosts,
+    catalog: backend.catalog,
+    activeSession: backend.activeSession,
+    refreshAll: backend.refreshAll,
+    goTo,
+    resolvedTheme,
+    preferences: {
+      theme: preferences.theme,
+      density: preferences.density,
+      sidebarCollapsed: preferences.sidebarCollapsed,
+    },
+    update,
+    openShortcuts: () => setHelpOpen(true),
+  }), [backend, hostV2.hosts, goTo, preferences.density, preferences.sidebarCollapsed,
+    preferences.theme, resolvedTheme, update]);
 
   /* ---------- 快捷键 ---------- */
 

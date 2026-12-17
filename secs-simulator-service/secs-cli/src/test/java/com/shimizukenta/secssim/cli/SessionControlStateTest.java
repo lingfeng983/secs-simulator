@@ -262,19 +262,10 @@ class SessionControlStateTest {
          * @param expected 期望的已发条数
          */
         void awaitEmitted(long expected) {
-            long deadline = System.currentTimeMillis() + 5_000L;
-            while (System.currentTimeMillis() < deadline) {
+            com.shimizukenta.secssim.testsupport.Await.until("emitted=" + expected, 5_000, () -> {
                 Long value = this.session.counters().get("emitted");
-                if (value != null && value == expected) {
-                    return;
-                }
-                try {
-                    Thread.sleep(10L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
+                return value != null && value == expected;
+            });
             assertEquals(expected, this.session.counters().get("emitted"),
                     "等待 emitted=" + expected + " 超时");
         }
