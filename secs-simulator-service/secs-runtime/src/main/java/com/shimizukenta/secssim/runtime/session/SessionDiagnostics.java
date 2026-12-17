@@ -51,7 +51,7 @@ final class SessionDiagnostics {
      * 记下一条会话级错误（含协议层日志里的异常）。
      *
      * <p>协议层把 bind 失败、连接被拒、超时等都塞进日志队列；没有监听者时这些信息
-     * 会直接消失。HsmsConnector 把其中的 Throwable 转到这里，界面与 lastError 才看得见。</p>
+     * 会直接消失。SessionConnector 把其中的 Throwable 转到这里，界面与 lastError 才看得见。</p>
      *
      * <p>对端超时(W 位等 T3/T5 没等到回复)不算会话故障——报文已发出,
      * 只是主机没回;把它钉在 lastError 上,设备页会一直飘着一行红色,

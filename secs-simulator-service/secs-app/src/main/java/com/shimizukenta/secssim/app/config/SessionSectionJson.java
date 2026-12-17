@@ -7,6 +7,8 @@ import com.shimizukenta.jsonhub.JsonHub;
 import com.shimizukenta.jsonhub.JsonHubBuilder;
 import com.shimizukenta.jsonhub.JsonObjectPair;
 import com.shimizukenta.secssim.app.session.HsmsTimeouts;
+import com.shimizukenta.secssim.app.session.Secs1Options;
+import com.shimizukenta.secssim.app.session.SessionProtocol;
 import com.shimizukenta.secssim.app.session.SessionSpec;
 import com.shimizukenta.secssim.app.session.TraceLimits;
 import com.shimizukenta.secssim.core.domain.EquipmentSpec;
@@ -61,8 +63,42 @@ final class SessionSectionJson {
     static SessionSpec toSpec(SessionBasics basics, JsonHub session, String sessionPath, EquipmentSpec equipment) {
         HsmsTimeouts timeouts = parseTimeouts(session, sessionPath);
         TraceLimits traceLimits = parseTraceLimits(session, sessionPath);
+        SessionProtocol protocol = parseProtocol(session, sessionPath);
+        Secs1Options secs1 = parseSecs1(session, sessionPath);
         return new SessionSpec(basics.id(), basics.passive(), basics.bindHost(), basics.port(),
-                basics.deviceId(), basics.seed(), equipment, timeouts, traceLimits);
+                basics.deviceId(), basics.seed(), equipment, timeouts, traceLimits, protocol, secs1);
+    }
+
+    /**
+     * 读 session.protocol（可选）：传输协议，缺省 HSMS-SS。
+     *
+     * <p>取值 {@code hsms-ss}（E37.1）或 {@code secs1-tcp}（E4 跑在 TCP 上）。</p>
+     */
+    private static SessionProtocol parseProtocol(JsonHub session, String path) {
+        String raw = JsonAccess.optionalString(session, "protocol", path).orElse("");
+        try {
+            return SessionProtocol.parse(raw);
+        } catch (IllegalArgumentException e) {
+            throw new ConfigException(path + ".protocol", e.getMessage());
+        }
+    }
+
+    /**
+     * 读 session.secs1 段（可选）：SECS-I 专属参数。
+     *
+     * <p>形如 {@code "secs1": {"master": false, "retry": 5, "t1": 1, "t2": 15, "t4": 45}}；
+     * 没写的键用协议层默认。只在 {@code protocol=secs1-tcp} 时生效。</p>
+     */
+    private static Secs1Options parseSecs1(JsonHub session, String path) {
+        if (!session.containsKey("secs1")) {
+            return Secs1Options.DEFAULTS;
+        }
+        JsonHub secs1 = JsonAccess.object(session, "secs1", path + ".secs1");
+        try {
+            return Secs1Options.fromJson(secs1);
+        } catch (IllegalArgumentException e) {
+            throw new ConfigException(path + ".secs1", e.getMessage());
+        }
     }
 
     /**
@@ -150,9 +186,24 @@ final class SessionSectionJson {
         pairs.add(b.pair("port", spec.port()));
         pairs.add(b.pair("deviceId", spec.deviceId()));
         pairs.add(b.pair("seed", spec.seed()));
+        /* 只写非默认值：默认 HSMS-SS 的配置保持原样，旧配置文件往返不引入噪音 */
+        if (spec.protocol() != null && spec.protocol() != SessionProtocol.HSMS_SS) {
+            pairs.add(b.pair("protocol", spec.protocol().id()));
+        }
+        addSecs1(pairs, spec.secs1(), b);
         addTimeouts(pairs, spec.timeouts(), b);
         addTraceLimits(pairs, spec.traceLimits(), b);
         return b.object(pairs);
+    }
+
+    /**
+     * 把 SECS-I 专属参数写回 session 段（只写显式给过的键）。
+     */
+    private static void addSecs1(List<JsonObjectPair> pairs, Secs1Options secs1, JsonHubBuilder b) {
+        if (secs1 == null || secs1.isDefault()) {
+            return;
+        }
+        pairs.add(b.pair("secs1", JsonHub.fromJson(secs1.toJson())));
     }
 
     /**

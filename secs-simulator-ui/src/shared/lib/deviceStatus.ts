@@ -37,6 +37,8 @@ export interface DeviceStatusSource {
   state?: string;
   /** 控制状态：OFFLINE / COMMUNICATING / ONLINE。 */
   controlState?: string;
+  /** 是否已与主机建链（SELECTED）。用于区分「还没连上」与「连上后被下线」。 */
+  hasPeer?: boolean;
 }
 
 /** 判定四态：先看端口，再看链路，最后看 GEM 控制状态。 */
@@ -53,6 +55,11 @@ export function deviceStatus(source: DeviceStatusSource): DeviceStatus {
     return 'online';
   }
   if (control === 'COMMUNICATING') {
+    return 'offline';
+  }
+  /* 已建链但被手动下线（controlState 回到 OFFLINE）同样是「离线」：
+     否则会掉到「启动」，页头不再给「上线」入口。 */
+  if (control === 'OFFLINE' && source.hasPeer === true) {
     return 'offline';
   }
   return 'started';

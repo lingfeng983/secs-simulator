@@ -74,13 +74,21 @@ public final class ConfigStore {
     public List<Entry> list() {
         List<Entry> entries = new ArrayList<>();
         for (ConfigRepository.DeviceView device : this.repository.listDevices()) {
-            String body = this.repository.readDocument(device.name())
+            java.util.Optional<ConfigRepository.DocumentView> document =
+                    this.repository.readDocument(device.name());
+            String body = document
                     .map(ConfigRepository.DocumentView::body)
                     .orElse("");
+            /* modifiedMs 取 config_document.updated_at，与 If-Match 在 saveDocument 里比对的
+               是同一列；device.updated_at 由 touchDevice 单独取时间戳写，与正文的 updated_at
+               不保证相等（同毫秒时可能小 1ms），列表页的 modifiedMs 若取它，客户端把目录里的值
+               当 If-Match 带回来就会被判成冲突。没有正文时退回 device.updated_at。 */
+            long modifiedMs = document.map(ConfigRepository.DocumentView::updatedAt)
+                    .orElse(device.updatedAt());
             String name = device.name() + CONFIG_SUFFIX;
             entries.add(new Entry(name, body.getBytes(StandardCharsets.UTF_8).length,
-                    device.updatedAt(), device.templateId() == null ? "" : device.templateId(),
-                    portOf(name, body, device.updatedAt()), device.revision()));
+                    modifiedMs, device.templateId() == null ? "" : device.templateId(),
+                    portOf(name, body, modifiedMs), device.revision()));
         }
         entries.sort(Comparator.comparing(Entry::name));
         return entries;
@@ -715,8 +723,12 @@ public final class ConfigStore {
      * 回滚到某一历史版本。
      *
      * <p>语义是「把那一版的正文当作一次新的保存」：产生新版本、不删除历史，
-     * 所以回滚本身也能再被回滚。走 {@link #save} 意味着仍然要过编译校验，
-     * 历史版本如果已不符合当前 schema，会以 422 拒绝而不是把坏配置写进去。</p>
+     * 所以回滚本身也能再被回滚。走 {@link #revertToRevision}（最终落到
+     * {@link ConfigRepository#revertDocument}）而不是 {@link #save}：后者在
+     * 「正文与当前逐字节相同」时会幂等短路，那样回滚到与当前同文的版本不会
+     * 升版本、也不会留快照，界面却已经提示成功；回滚必须总留下新版本。
+     * 新正文仍然要过编译校验，历史版本如果已不符合当前 schema，会以 422
+     * 拒绝而不是把坏配置写进去。</p>
      *
      * @param name               文件名
      * @param revision           目标版本
@@ -737,7 +749,27 @@ public final class ConfigStore {
         if (body.isEmpty()) {
             return ConfigResult.notFound("版本不存在: v" + revision);
         }
-        return this.save(name, body.get(), expectedModifiedMs, "回滚到 v" + revision);
+        return this.revertToRevision(key, name, body.get(), revision, expectedModifiedMs);
+    }
+
+    /** 回滚写正文：校验 → revertDocument（强制升版本）→ 落日志/结果映射。 */
+    private ConfigResult revertToRevision(String key, String name, String text, long revision,
+                                          Long expectedModifiedMs) {
+        List<String> problems = validate(text);
+        if (!problems.isEmpty()) {
+            return ConfigResult.invalid(problems);
+        }
+        try {
+            this.repository.revertDocument(key, text, expectedModifiedMs, "ui", "回滚到 v" + revision);
+            Log.info("配置已回滚: " + name + " -> v" + revision);
+            return ConfigResult.ok();
+        } catch (StoreException e) {
+            if (e.kind() == StoreException.Kind.CONFLICT) {
+                return ConfigResult.conflict(e.getMessage());
+            }
+            Log.error("配置回滚失败: " + name, e);
+            return ConfigResult.failed(e.getMessage());
+        }
     }
 
     /**

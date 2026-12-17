@@ -29,9 +29,10 @@ class HostAndExecutionStoreTest {
             assertEquals(1, hosts.list().size());
             assertEquals(1, hosts.find(id).get().settingRevision());
 
-            long v2 = hosts.save(id, "产线 A 改", "192.168.8.30", 7000, 5, "{}", false, "");
+            long v2 = hosts.save(id, "产线 A 改", "192.168.8.30", 7000, 5, "{}", false, "", "hsms-ss");
             assertEquals(2, v2, "保存设置应使 setting_revision +1");
             assertEquals("192.168.8.30", hosts.find(id).get().targetHost());
+            assertEquals("hsms-ss", hosts.find(id).get().protocol());
 
             hosts.saveVariableCatalog(id, "{\"svids\":[]}");
             assertEquals("{\"svids\":[]}", hosts.find(id).get().variableCatalogJson());

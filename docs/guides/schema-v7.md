@@ -43,6 +43,27 @@ S1F3 到达        → 读这一刻的值
 | `cycle` | 否 | 没有这一段＝不按片重复，曲线按绝对时间走 |
 | `events` | 否 | 手写事件计划；周期内事件写在 `cycle.events` |
 
+## 零、会话（`session`）
+
+必填 `id` / `passive` / `port` / `deviceId`，可选 `bindHost`（默认 `127.0.0.1`）、`seed`。
+连接协议由 `protocol` 选，缺省 `hsms-ss`：
+
+- `"hsms-ss"`：HSMS-SS（SEMI E37.1），超时写在 `session.timeouts{t3,t5,t6,t7,t8}`；
+- `"secs1-tcp"`：SECS-I over TCP（SEMI E4），额外支持
+  `session.secs1{master,retry,t1,t2,t4}`（缺省主站 / 重试 3 次 / 协议层超时），
+  `session.timeouts` 里只用到 `t3`。
+
+```jsonc
+"session": {
+  "id": "etch-01", "passive": true, "bindHost": "0.0.0.0", "port": 15730, "deviceId": 10,
+  "protocol": "secs1-tcp",
+  "secs1": { "master": true, "retry": 3, "t1": 1.0, "t2": 15.0, "t4": 45.0 }
+}
+```
+
+主机实例的协议存在 `config.db` 的 `host.protocol` 列（默认 `hsms-ss`），
+通过 `POST /api/v2/hosts` 与 `PUT /api/v2/hosts/{hostId}` 的 `protocol` 字段设置。
+
 ## 一、三类数据
 
 ### 1.1 晶圆属性（`context`）

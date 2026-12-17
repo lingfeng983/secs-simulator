@@ -2,6 +2,7 @@ package com.shimizukenta.secssim.app.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -57,12 +58,14 @@ class MessageLogTest {
     }
 
     @Test
-    void splitsDeviceAndHostLogsPerSession() throws Exception {
+    void splitsDeviceAndHostLogsPerObject() throws Exception {
         try (MessageLog log = MessageLog.open(this.temp)) {
             log.append(new MessageEvent("line1", "in", 1, 3, true, "<A \"REQ\">", 1_000L));
             log.append(new MessageEvent("line1", "out", 1, 4, false, "<A \"ACK\">", 1_100L));
             log.append(new MessageEvent("line2", "in", 6, 11, false, "<L>", 1_200L));
             log.append(new MessageEvent("a/b", "out", 2, 17, false, "<L>", 1_300L));
+            log.append(MessageEvent.ofHost("host-9", "in", 1, 3, true, "<A \"REQ\">", 1_400L));
+            log.append(MessageEvent.ofHost("host-9", "out", 1, 4, false, "<A \"ACK\">", 1_500L));
         }
 
         Path devices = this.temp.resolve("logs").resolve("devices");
@@ -71,17 +74,126 @@ class MessageLogTest {
         String deviceLine1 = Files.readString(devices.resolve("line1.jsonl"), StandardCharsets.UTF_8);
         assertEquals(2, deviceLine1.lines().count(), "设备文件只含本会话的进出报文");
         assertTrue(deviceLine1.contains("\"sessionId\":\"line1\""), deviceLine1);
+        assertTrue(deviceLine1.contains("\"perspective\":\"device\""), deviceLine1);
 
-        String hostLine1 = Files.readString(hosts.resolve("line1.jsonl"), StandardCharsets.UTF_8);
-        assertEquals(2, hostLine1.lines().count());
-        assertTrue(hostLine1.contains("\"perspective\":\"host\""), hostLine1);
-        /* 设备侧 in = 主机侧 out，方向必须翻过来 */
-        assertTrue(hostLine1.contains("\"direction\":\"out\""), hostLine1);
-        assertTrue(hostLine1.contains("\"direction\":\"in\""), hostLine1);
+        /* 主机的详细日志按实例 id 落盘：远程主机没有会话 id，旧实现会整段丢掉 */
+        String host9 = Files.readString(hosts.resolve("host-9.jsonl"), StandardCharsets.UTF_8);
+        assertEquals(2, host9.lines().count(), "主机文件只含本实例的收发报文");
+        assertTrue(host9.contains("\"perspective\":\"host\""), host9);
+        assertTrue(host9.contains("\"hostId\":\"host-9\""), host9);
+        /* 主文件按设备视角记（in = 设备收到），主机文件要翻成主机视角 */
+        assertTrue(host9.contains("\"direction\":\"out\""), host9);
+        assertTrue(host9.contains("\"direction\":\"in\""), host9);
 
         assertEquals(1, Files.readString(devices.resolve("line2.jsonl"), StandardCharsets.UTF_8)
                 .lines().count(), "另一台设备的文件不串");
         assertTrue(Files.isRegularFile(devices.resolve("a_b.jsonl")), "非法字符要转义成安全文件名");
+        /* 设备报文不再被翻成「主机视角」塞进 hosts/<会话>.jsonl：主机已是独立实体 */
+        assertFalse(Files.exists(hosts.resolve("line1.jsonl")),
+                "设备会话不该再生成主机视角的拆分文件");
+    }
+
+    @Test
+    void historyReadsObjectLogsBeyondTheMemoryRing() throws Exception {
+        try (MessageLog log = MessageLog.open(this.temp, 3)) {
+            for (int i = 0; i < 20; i++) {
+                log.append(new MessageEvent("dev-1", i % 2 == 0 ? "in" : "out",
+                        1, i, false, "b-" + i, 1_000L + i));
+            }
+            log.append(MessageEvent.ofHost("host-1", "in", 2, 17, false, "h-0", 2_000L));
+            log.append(MessageEvent.ofHost("host-1", "out", 2, 18, false, "h-1", 2_001L));
+            log.append(new MessageEvent("dev-2", "in", 1, 1, false, "other", 3_000L));
+        }
+
+        try (MessageLog log = MessageLog.open(this.temp, 3)) {
+            /* 内存环只有 3 条，但磁盘上的设备日志有 20 条 */
+            JsonHub page1 = JsonHub.fromJson(log.historyJson("dev-1", "", "", 0L, 0L, null, null, 5));
+            assertEquals(5, page1.get("messages").length());
+            assertEquals("file", page1.get("source").optionalString().orElse(""));
+            assertTrue(page1.get("hasMore").booleanValue(), "还有更早的记录");
+            assertEquals("b-15", page1.get("messages").get(0).get("body").optionalString().orElse(""),
+                    "返回按时间正序：本页第一条是最旧的那条");
+            assertEquals("b-19", page1.get("messages").get(4).get("body").optionalString().orElse(""));
+
+            long nextBefore = page1.get("nextBefore").longValue();
+            long nextSeq = page1.get("nextSeq").longValue();
+            JsonHub page2 = JsonHub.fromJson(log.historyJson("dev-1", "", "", nextBefore, nextSeq,
+                    null, null, 5));
+            assertEquals(5, page2.get("messages").length());
+            assertEquals("b-10", page2.get("messages").get(0).get("body").optionalString().orElse(""));
+            assertEquals("b-14", page2.get("messages").get(4).get("body").optionalString().orElse(""));
+
+            /* 方向过滤按对象自己的视角：设备 in = 设备收到 */
+            JsonHub inbound = JsonHub.fromJson(log.historyJson("dev-1", "", "in", 0L, 0L, null, null, 50));
+            assertEquals(10, inbound.get("messages").length());
+            assertFalse(inbound.get("hasMore").booleanValue());
+
+            /* 主机文件是主机视角：host 发出记 out */
+            JsonHub hostPage = JsonHub.fromJson(log.historyJson("", "host-1", "", 0L, 0L, null, null, 10));
+            assertEquals(2, hostPage.get("messages").length());
+            assertEquals("out", hostPage.get("messages").get(0).get("direction").optionalString().orElse(""));
+            assertEquals("host", hostPage.get("messages").get(0).get("perspective").optionalString().orElse(""));
+            assertEquals("h-0", hostPage.get("messages").get(0).get("body").optionalString().orElse(""));
+
+            /* 别的设备的报文不会串进来 */
+            JsonHub other = JsonHub.fromJson(log.historyJson("dev-2", "", "", 0L, 0L, null, null, 10));
+            assertEquals(1, other.get("messages").length());
+
+            /* 没有目标对象：不猜，交给调用方判 400 */
+            assertNull(log.historyJson("", "", "", 0L, 0L, null, null, 10));
+        }
+    }
+
+    @Test
+    void historyPagesWithinTheSameMillisecond() throws Exception {
+        try (MessageLog log = MessageLog.open(this.temp, 2)) {
+            for (int i = 0; i < 6; i++) {
+                log.append(new MessageEvent("dev-1", "in", 1, 1, false, "same-ms-" + i, 9_000L));
+            }
+        }
+        try (MessageLog log = MessageLog.open(this.temp, 2)) {
+            JsonHub page1 = JsonHub.fromJson(log.historyJson("dev-1", "", "", 0L, 0L, null, null, 2));
+            assertEquals(2, page1.get("messages").length());
+            assertEquals("same-ms-4", page1.get("messages").get(0).get("body").optionalString().orElse(""));
+            assertTrue(page1.get("hasMore").booleanValue());
+
+            JsonHub page2 = JsonHub.fromJson(log.historyJson("dev-1", "", "",
+                    page1.get("nextBefore").longValue(), page1.get("nextSeq").longValue(),
+                    null, null, 2));
+            assertEquals("same-ms-2", page2.get("messages").get(0).get("body").optionalString().orElse(""));
+            assertEquals("same-ms-3", page2.get("messages").get(1).get("body").optionalString().orElse(""));
+
+            JsonHub page3 = JsonHub.fromJson(log.historyJson("dev-1", "", "",
+                    page2.get("nextBefore").longValue(), page2.get("nextSeq").longValue(),
+                    null, null, 2));
+            assertEquals("same-ms-0", page3.get("messages").get(0).get("body").optionalString().orElse(""));
+            assertEquals("same-ms-1", page3.get("messages").get(1).get("body").optionalString().orElse(""));
+            assertFalse(page3.get("hasMore").booleanValue(), "翻到底了");
+        }
+    }
+
+    @Test
+    void historyFollowsRotatedFiles() throws Exception {
+        System.setProperty("secssim.messages.maxBytes", "1024");
+        try {
+            try (MessageLog log = MessageLog.open(this.temp, 2)) {
+                for (int i = 0; i < 80; i++) {
+                    log.append(new MessageEvent("dev-1", "in", 1, 3, false,
+                            "payload-" + i + "-" + "x".repeat(40), 1_000L + i));
+                }
+            }
+        }
+        finally {
+            System.clearProperty("secssim.messages.maxBytes");
+        }
+        assertTrue(Files.isRegularFile(this.temp.resolve("logs").resolve("devices").resolve("dev-1.jsonl.1")),
+                "对象日志也要轮转");
+
+        try (MessageLog log = MessageLog.open(this.temp, 2)) {
+            JsonHub page = JsonHub.fromJson(log.historyJson("dev-1", "", "", 0L, 0L, null, null, 5));
+            assertEquals(5, page.get("messages").length());
+            assertEquals("payload-75", page.get("messages").get(0).get("body").optionalString().orElse("").substring(0, 10));
+        }
     }
 
     @Test

@@ -15,7 +15,8 @@ import type { PanelArgs } from './hostPanelShared';
 export function HostSendPanel({ hostId, hosts }: PanelArgs): JSX.Element {
   const host = hosts.find(hostId);
   const [storedDraft, setDraft] = useHostSendDraft(hostId, 'send');
-  const draft = storedDraft === '' ? 'S1F13 W' : storedDraft;
+  /* 只有从未存过草稿（null）才给默认报文；清空后的空串要原样保留 */
+  const draft = storedDraft ?? 'S1F13 W';
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SentMessageResult | null>(null);
   const [error, setError] = useState('');

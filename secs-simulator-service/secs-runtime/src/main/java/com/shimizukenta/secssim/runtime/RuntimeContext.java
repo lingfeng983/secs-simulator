@@ -221,6 +221,16 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
     }
 
     @Override
+    public String messagesJson(com.shimizukenta.secssim.api.http.MessageQuery query) {
+        return this.api.messagesJson(query);
+    }
+
+    @Override
+    public String messagesJsonl(com.shimizukenta.secssim.api.http.MessageQuery query) {
+        return this.api.messagesJsonl(query);
+    }
+
+    @Override
     public String auditJson(int limit) {
         return this.api.auditJson(limit);
     }
@@ -549,6 +559,12 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
     }
 
     @Override
+    public HostOpenResult openHostV2(String name, String host, int port, int deviceId,
+                                     boolean autoReconnect, boolean connect, String protocol) {
+        return this.hostV2.openHostV2(name, host, port, deviceId, autoReconnect, connect, protocol);
+    }
+
+    @Override
     public SessionOutcome saveHostV2(String hostId, String name, String host, int port, int deviceId) {
         return this.hostV2.saveHostV2(hostId, name, host, port, deviceId);
     }
@@ -556,7 +572,14 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
     @Override
     public ApiContext.HostSaveResult saveHostSettingsV2(String hostId, String name, String host,
             int port, int deviceId) {
-        HostV2Delegates.SettingsSave save = this.hostV2.saveSettingsV2(hostId, name, host, port, deviceId);
+        return this.saveHostSettingsV2(hostId, name, host, port, deviceId, null);
+    }
+
+    @Override
+    public ApiContext.HostSaveResult saveHostSettingsV2(String hostId, String name, String host,
+            int port, int deviceId, String protocol) {
+        HostV2Delegates.SettingsSave save = this.hostV2.saveSettingsV2(
+                hostId, name, host, port, deviceId, protocol);
         if (save.outcome() == SessionOutcome.UNKNOWN_SESSION) {
             return new ApiContext.HostSaveResult(404, "{\"ok\":false,\"error\":\"host-not-found\"}");
         }

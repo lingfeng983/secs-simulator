@@ -29,6 +29,8 @@ export interface CreateHostRequest {
   autoReconnect?: boolean;
   /** 「立即连接」开关：缺省 true；false 时只建实例，之后手动点「连接」。 */
   connect?: boolean;
+  /** 协议：hsms-ss（缺省）或 secs1-tcp（SECS-I over TCP）。 */
+  protocol?: string;
   /** 可选：新建后立刻把这套方案复制进新主机的配置区。 */
   template?: HostTemplate;
 }
@@ -64,19 +66,34 @@ export function useHostsV2(client: ApiClient | null) {
    */
   const refreshSeq = useRef(0);
 
+  /**
+   * SSE 相位更新的序号与最新相位。
+   *
+   * <p>相位事件与列表刷新并发时不能把整份列表丢掉——列表里还有 open /
+   * 设置版本 / 最后错误等 SSE 不带的字段（例如断开后 open 变 false，按钮
+   * 才会从「断开」变回「连接」）。这里只按主机记下比本次刷新更新的相位，
+   * 列表回来时用它覆盖旧相位，其余字段照常采用。</p>
+   */
+  const phaseSeq = useRef(0);
+  const latestPhases = useRef(new Map<string, { phase: HostV2['phase']; seq: number }>());
+
   const refresh = useCallback(async () => {
     if (client === null) {
       return;
     }
     const seq = ++refreshSeq.current;
+    const phaseAtStart = phaseSeq.current;
     setLoading(true);
     try {
       const [list, rows] = await Promise.all([client.hostsV2(), client.hostTemplatesV2()]);
       if (seq !== refreshSeq.current) {
-        /* 已经有更新的请求发出（或 SSE 就地改过）：这份快照已经过期，丢弃 */
+        /* 已经有更新的请求发出：这份快照已经过期，丢弃 */
         return;
       }
-      setHosts(list);
+      setHosts(list.map((host) => {
+        const sse = latestPhases.current.get(host.id);
+        return sse !== undefined && sse.seq > phaseAtStart ? { ...host, phase: sse.phase } : host;
+      }));
       const builtinIds = new Set(BUILTIN_HOST_TEMPLATES.map((item) => item.id));
       setTemplates([
         ...BUILTIN_HOST_TEMPLATES,
@@ -115,8 +132,8 @@ export function useHostsV2(client: ApiClient | null) {
     if (!isHostPhase(phase)) {
       return;
     }
-    /* 作废在途的列表快照：它是在这次相位变化之前发出的，回来会把相位盖回去 */
-    refreshSeq.current += 1;
+    /* 记下这次 SSE 相位（带序号），刷新回来时据此覆盖旧相位，不再作废整份列表 */
+    latestPhases.current.set(hostId, { phase, seq: ++phaseSeq.current });
     setHosts((previous) => {
       const index = previous.findIndex((host) => host.id === hostId);
       /* 找不到或相位没变：返回原数组，避免无谓重渲染 */
@@ -202,7 +219,7 @@ export function useHostsV2(client: ApiClient | null) {
    * 页面据此显示「设置待生效」横幅，而不是每次保存都提示一遍。</p>
    */
   const saveSettings = useCallback(
-    async (hostId: string, request: { name: string; host: string; port: number; deviceId: number }) => {
+    async (hostId: string, request: { name: string; host: string; port: number; deviceId: number; protocol?: string }) => {
       if (client === null) {
         throw new Error('后端未就绪');
       }

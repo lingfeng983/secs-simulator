@@ -535,7 +535,8 @@ public final class SessionLauncher {
         int port = overrides.port() != null ? overrides.port() : configured.port();
         int deviceId = overrides.deviceId() != null ? overrides.deviceId() : configured.deviceId();
         SessionSpec spec = new SessionSpec(sessionId, configured.passive(), bindHost, port, deviceId,
-                configured.seed(), configured.equipment(), configured.timeouts());
+                configured.seed(), configured.equipment(), configured.timeouts(),
+                configured.traceLimits(), configured.protocol(), configured.secs1());
 
         /* 生命周期周期时钟：值求值与工艺周期状态机的共享实例（2026-11-16 设计 §5.2）。
            有 cycle 段初态 STOPPED（待手动启动）；没有则自动 RUNNING、锚 = 时钟零点（D12）。 */

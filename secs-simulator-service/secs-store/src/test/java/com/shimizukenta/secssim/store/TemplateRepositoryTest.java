@@ -55,4 +55,24 @@ class TemplateRepositoryTest {
                 () -> this.repo.createCustom("t-1", "乙", "", "{}"));
         assertEquals(StoreException.Kind.CONFLICT, e.kind());
     }
+
+    /** 软删后同 id 重新创建：复活删除记录（清 deleted_at）并写入新正文，而不是撞主键回 409。 */
+    @Test
+    void softDeletedTemplateCanBeRecreatedWithSameId() {
+        setUp();
+
+        this.repo.createCustom("t-re", "旧名", "旧说明", "{\"a\":1}");
+        this.repo.deleteCustom("t-re");
+        assertTrue(this.repo.find("t-re").isEmpty(), "软删后不可见");
+
+        this.repo.createCustom("t-re", "新名", "新说明", "{\"b\":2}");
+        var view = this.repo.find("t-re").orElseThrow();
+        assertEquals("新名", view.label());
+        assertEquals("新说明", view.description());
+        assertEquals("custom", view.source());
+        assertFalse(view.readonly());
+        assertEquals("{\"b\":2}", this.repo.body("t-re").orElseThrow());
+        assertTrue(this.repo.list().stream().anyMatch((item) -> item.id().equals("t-re")),
+                "复活后列表里应重新出现");
+    }
 }

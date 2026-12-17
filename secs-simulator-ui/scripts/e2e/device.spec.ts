@@ -39,17 +39,19 @@ test('操作栏带监听端点：地址:端口 | DeviceID', async ({ page }) => 
   await expect(tag).toContainText('| 10');
 });
 
-test('配置区·连接配置：13 个字段，保存要确认重启会话', async ({ page }) => {
+test('配置区·连接配置：14 个字段，保存要确认重启会话', async ({ page }) => {
   const state = await mockApi(page);
   await page.goto('/#/device/line1/config/connection');
 
   const panel = page.locator('#panel-connection');
   await expect(panel).toBeVisible();
   /* 3.2 起一行一个配置项用 .modal-field：标题列对齐，说明收进标题悬浮气泡（默认隐藏但要挂在 DOM 上）。
-     3.3 起 T3–T8 与 Trace 容量收进「高级」；2026-11-21 起高级段不再折叠，13 个字段直接平铺。 */
+     3.3 起 T3–T8 与 Trace 容量收进「高级」；2026-11-21 起高级段不再折叠，字段直接平铺；
+     2026-12-15 起新增「协议」下拉（HSMS-SS / SECS-I over TCP），共 14 个字段。 */
   await expect(panel.locator('.modal-field-label', { hasText: '会话 id' })).toBeVisible();
+  await expect(panel.getByLabel('协议', { exact: true })).toHaveValue('hsms-ss');
   await expect(panel.locator('.field-tip', { hasText: '唯一标识' })).toBeAttached();
-  await expect(panel.locator('.modal-field')).toHaveCount(13);
+  await expect(panel.locator('.modal-field')).toHaveCount(14);
   /* 2026-11-20 起顶部只留「保存」（重新载入/校验已删），未保存与否看页签小圆点 */
   await expect(panel.getByRole('button', { name: '重新载入' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: '校验' })).toHaveCount(0);

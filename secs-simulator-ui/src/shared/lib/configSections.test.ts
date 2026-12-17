@@ -50,6 +50,23 @@ describe('sectionPayload', () => {
     expect((payload.reports as { units: unknown[] }).units).toHaveLength(2);
   });
 
+  it('ceids 段带上全局 CEID，否则本页改动判不出来', () => {
+    const withGlobal = {
+      ...root,
+      equipment: {
+        ...root.equipment,
+        globalCeids: [{ id: 1001, name: 'GLOBAL_START', reports: ['CH1.PROCESS_DATA'] }],
+      },
+    };
+    const payload = sectionPayload(['ceids'], withGlobal) as {
+      ceids: { units: unknown[]; globalCeids?: unknown };
+    };
+    expect(payload.ceids.globalCeids).toEqual(withGlobal.equipment.globalCeids);
+    /* 没有全局 CEID 时不带键（undefined 在 JSON 序列化时省略，后端不补空字段） */
+    const plain = sectionPayload(['ceids'], root) as { ceids: { globalCeids?: unknown } };
+    expect(plain.ceids.globalCeids).toBeUndefined();
+  });
+
   it('周期段删掉时提交 null（表示删除该段），不是省略键', () => {
     const payload = sectionPayload(['cycle'], { ...root, cycle: undefined });
     expect(payload).toHaveProperty('cycle');

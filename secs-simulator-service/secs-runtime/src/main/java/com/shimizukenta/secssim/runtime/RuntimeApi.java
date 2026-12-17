@@ -206,6 +206,24 @@ final class RuntimeApi {
         return this.messages == null ? null : this.messages.recentJson(limit, sessionId, direction, beforeMs, stream, function);
     }
 
+    /**
+     * 报文历史（按查询条件）：内存环，或回读磁盘上的对象日志。
+     *
+     * @param query 查询条件
+     * @return JSON 文本；报文日志不可用时返回 {@code null}
+     */
+    String messagesJson(com.shimizukenta.secssim.api.http.MessageQuery query) {
+        if (this.messages == null) {
+            return null;
+        }
+        if (query.history()) {
+            return this.messages.historyJson(query.sessionId(), query.hostId(), query.direction(),
+                    query.beforeMs(), query.beforeSeq(), query.stream(), query.function(), query.limit());
+        }
+        return this.messages.recentJson(query.limit(), query.sessionId(), query.direction(),
+                query.beforeMs(), query.stream(), query.function(), query.hostId(), query.perspective());
+    }
+
     String messagesJsonl(int limit, String sessionId, String direction) {
         return this.messagesJsonl(limit, sessionId, direction, 0L, null, null);
     }
@@ -213,6 +231,24 @@ final class RuntimeApi {
     String messagesJsonl(int limit, String sessionId, String direction,
                          long beforeMs, Integer stream, Integer function) {
         return this.messages == null ? null : this.messages.recentJsonl(limit, sessionId, direction, beforeMs, stream, function);
+    }
+
+    /**
+     * 报文历史（JSON Lines，按查询条件）。
+     *
+     * @param query 查询条件
+     * @return 每行一个 JSON 对象；报文日志不可用时返回 {@code null}
+     */
+    String messagesJsonl(com.shimizukenta.secssim.api.http.MessageQuery query) {
+        if (this.messages == null) {
+            return null;
+        }
+        if (query.history()) {
+            return this.messages.historyJsonl(query.sessionId(), query.hostId(), query.direction(),
+                    query.beforeMs(), query.beforeSeq(), query.stream(), query.function(), query.limit());
+        }
+        return this.messages.recentJsonl(query.limit(), query.sessionId(), query.direction(),
+                query.beforeMs(), query.stream(), query.function(), query.hostId(), query.perspective());
     }
 
     String auditJson(int limit) {
@@ -266,7 +302,7 @@ final class RuntimeApi {
         if (!session.removeEventPlan(planId)) {
             return 404;
         }
-        this.persister.planOverride(sessionId, planId, "remove", "{}");
+        this.persister.planOverride(sessionId, planId, "delete", "{}");
         return 200;
     }
 
@@ -330,7 +366,7 @@ final class RuntimeApi {
         if (!session.removeCeid(ceid)) {
             return 404;
         }
-        this.persister.catalogEdit(sessionId, "ceid", ceid, "remove", "{}");
+        this.persister.catalogEdit(sessionId, "ceid", ceid, "delete", "{}");
         return 200;
     }
 
@@ -342,7 +378,7 @@ final class RuntimeApi {
         if (!session.removeReport(rptid)) {
             return 404;
         }
-        this.persister.catalogEdit(sessionId, "report", rptid, "remove", "{}");
+        this.persister.catalogEdit(sessionId, "report", rptid, "delete", "{}");
         return 200;
     }
 
@@ -380,7 +416,7 @@ final class RuntimeApi {
         if (!session.removeSvid(svid)) {
             return 404;
         }
-        this.persister.catalogEdit(sessionId, "svid", svid, "remove", "{}");
+        this.persister.catalogEdit(sessionId, "svid", svid, "delete", "{}");
         return 200;
     }
 

@@ -83,13 +83,28 @@ final class HostSimRegistry {
      */
     synchronized CreateResult open(String name, HsmsConnectionTarget target, boolean autoReconnect,
                                    boolean connect) {
+        return open(name, target, autoReconnect, connect, "hsms-ss");
+    }
+
+    /**
+     * 新建主机实例并指定协议。
+     *
+     * @param name          显示名
+     * @param target        连接目标
+     * @param autoReconnect 失败后是否自动重连
+     * @param connect       是否立即连接
+     * @param protocol      传输协议（{@code hsms-ss} / {@code secs1-tcp}）
+     * @return 新实例 id；冲突/失败经 SessionOutcome 表达
+     */
+    synchronized CreateResult open(String name, HsmsConnectionTarget target, boolean autoReconnect,
+                                   boolean connect, String protocol) {
         if (this.hostSims.size() >= MAX_HOST_INSTANCES) {
             /* 先拒再建：持久行也不写，避免留下一个永远装不回来的孤儿实例 */
             Log.warn("主机实例已达上限 " + MAX_HOST_INSTANCES + "，拒绝新建: " + name);
             return new CreateResult(null, SessionOutcome.FAILED);
         }
         String id = this.hosts.create(name, target.bindHost(), target.port(), target.deviceId(),
-                "{}", autoReconnect, "");
+                "{}", autoReconnect, "", protocol);
         HostSimulator sim = attach(id);
         if (sim == null) {
             return new CreateResult(id, SessionOutcome.FAILED);
@@ -100,13 +115,15 @@ final class HostSimRegistry {
         try {
             sim.connect();
         } catch (IOException e) {
-            /* 连接失败：实例留在注册表（FAILED 终态可重连），如实报告 */
-            return new CreateResult(id, SessionOutcome.FAILED);
+            /* 创建即连接失败：回滚这次创建（内存实例 + 持久行）。留下一个同名半成品
+               会挡住用户改完地址/端口后的重试——新建弹框按清单判重名，会直接禁用「创建」。 */
+            this.destroyById(id);
+            return new CreateResult(null, SessionOutcome.FAILED);
         }
         return new CreateResult(id, SessionOutcome.OK);
     }
 
-    /** 打开结果：实例 id + 结果码（FAILED 时实例已存在但停在 FAILED）。 */
+    /** 打开结果：实例 id + 结果码（失败时 id 为空，实例不保留）。 */
     record CreateResult(String hostId, SessionOutcome outcome) {
     }
 
@@ -325,7 +342,7 @@ final class HostSimRegistry {
             this.hosts.find(hostId).ifPresent(view ->
                     this.hosts.save(hostId, view.name(), view.targetHost(), view.targetPort(),
                             view.targetDeviceIdNum(), sim.collectorConfigJson(),
-                            view.autoReconnect(), view.note()));
+                            view.autoReconnect(), view.note(), view.protocol()));
             return CollectorResult.ok();
         } catch (IllegalArgumentException e) {
             return CollectorResult.invalid(e.getMessage());
@@ -372,7 +389,7 @@ final class HostSimRegistry {
         this.hosts.find(hostId).ifPresent(view ->
                 this.hosts.save(hostId, view.name(), view.targetHost(), view.targetPort(),
                         view.targetDeviceIdNum(), sim.collectorConfigJson(),
-                        view.autoReconnect(), view.note()));
+                        view.autoReconnect(), view.note(), view.protocol()));
     }
 
     /** 启停采集；"没有配置"是状态冲突（409），不是请求非法。 */

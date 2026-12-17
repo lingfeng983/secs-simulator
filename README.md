@@ -154,7 +154,7 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 | `POST /api/v1/ticket` | 换取一次性 SSE 票据（30 秒有效、只能用一次） |
 | `GET /api/v1/events?ticket=` | SSE 事件流；`lastEventId` 可增量回放断线期间的帧（窗口滑过时收到 `gap`） |
 | `GET/PUT /api/v1/log-level` | 读取 / 运行时切换日志级别（切换记审计） |
-| `GET /api/v1/messages` | 最近报文历史（`session`/`direction`/`limit`/`before`/类型过滤；`format=jsonl` 下载） |
+| `GET /api/v1/messages` | 报文历史（`session`/`host`/`perspective`/`direction`/`limit`/`before`/`beforeSeq`/类型过滤；`history=1` 回读对象日志；`format=jsonl` 下载） |
 | `GET /api/v1/audit` | 审计记录（`limit` 默认 200、最大 1000；支持 `action`/`actor` 过滤） |
 | `GET /api/v1/metrics` | 运行指标：线程数、会话数、SSE 连接/待发帧/丢帧、运行态落库失败累计 |
 | `GET /api/v1/preview` | 曲线预览：`session/from/to/buckets`，返回分桶 min/max/avg + `svidTotal`/`truncated` |
@@ -231,8 +231,8 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 
 | 端点 | 说明 |
 |---|---|
-| `GET/POST /api/v2/hosts` | 主机实例列表（主机是与设备无关的独立实体）/ 新建实例 |
-| `GET/DELETE /api/v2/hosts/{hostId}` | 单主机状态（相位 / 设置版本 / 收发错误）/ 删除实例 |
+| `GET/POST /api/v2/hosts` | 主机实例列表（主机是与设备无关的独立实体）/ 新建实例（可带 `protocol`：`hsms-ss` / `secs1-tcp`） |
+| `GET/PUT/DELETE /api/v2/hosts/{hostId}` | 单主机状态（相位 / 设置版本 / 收发错误）/ 保存设置（含 `protocol`）/ 删除实例 |
 | `POST /api/v2/hosts/{hostId}/connect` | 建链 |
 | `POST /api/v2/hosts/{hostId}/disconnect` | 只断链（实例与设置保留） |
 | `POST /api/v2/hosts/{hostId}/apply` | 使设置生效（按最新设置重连） |
@@ -257,9 +257,14 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
   再 `POST /api/v2/devices/{id}/apply-sections` 切运行态。改配置不会让已在跑的会话自动改变，存完要「重载」或「应用分段」。
 - **断开 ≠ 销毁**：`link/disconnect` 只断链路（会话、端口、运行态都留着），`DELETE /api/v2/devices/{id}` 才释放端口并清运行态；
   设备实体与配置**永不**被链路操作删除。
-- **报文日志**：追加到 `<work-dir>/logs/messages.jsonl`，并按会话拆成 `logs/devices/<会话>.jsonl` 与
-  `logs/hosts/<会话>.jsonl`（方向翻转，带 `perspective:"host"`）。内存保留 5000 条，启动只回读文件最后 4 MiB；
-  主文件与拆分文件各自 16 MiB 轮转、保留 3 份。写日志失败不影响设备运行（历史接口回 503）。
+- **报文日志**：全量追加到 `<work-dir>/logs/messages.jsonl`（方向统一按设备视角记），并按**对象**拆成两份：
+  每台设备一份 `logs/devices/<会话>.jsonl`（设备视角，`in` = 设备收到），
+  每台主机一份 `logs/hosts/<主机实例>.jsonl`（主机视角，方向翻转、带 `perspective:"host"`）。
+  这两份文件就是「查某台设备/主机详细进出日志」的权威来源，内存保留 5000 条只是实时尾巴；
+  启动只回读主文件最后 4 MiB。主文件与拆分文件各自 16 MiB 轮转、保留 3 份。
+  `GET /api/v1/messages?session=<设备>` 或 `?host=<主机>` 查最近，加 `history=1` 回读磁盘上的对象日志
+  （`before`/`beforeSeq` 翻页，响应带 `hasMore`/`nextBefore`/`nextSeq`），能翻到内存环之外。
+  写日志失败不影响设备运行（历史接口回 503）。
 - **审计**：`<work-dir>/logs/audit.jsonl`，字段 `at/actor/role/action/target/detail`；覆盖配置保存、会话启停、
   手动 SML、计划与周期启停、钉值、停机等；8 MiB 轮转、保留 3 份，写失败不影响业务。
 - **计划**：定义在配置 `events.plans`，启用态与执行结果在 `runtime.db`；禁用会清掉条件去抖与延迟队列，禁用期间不补发；

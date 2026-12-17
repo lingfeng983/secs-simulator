@@ -169,6 +169,46 @@ class SchemaVersionTest {
         }
     }
 
+    /**
+     * v4 → v5：host 表补 {@code protocol} 列，老主机按 HSMS-SS 继续用。
+     *
+     * <p>迁移走生产清单（{@code Schema.apply(connection, true, dbFile, false)}），
+     * 不是测试自造的迁移，验的是「老库升级路径真的通」。</p>
+     */
+    @Test
+    void v4ConfigDatabaseGainsHostProtocolColumn() throws Exception {
+        Path dbFile = this.workDir.resolve("config-v4.db").toAbsolutePath();
+        try (Connection connection = open(dbFile);
+             Statement st = connection.createStatement()) {
+            st.executeUpdate("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            st.executeUpdate("INSERT INTO meta(key, value) VALUES('schema_version', '4')");
+            st.executeUpdate("CREATE TABLE host ("
+                    + "id TEXT PRIMARY KEY, name TEXT NOT NULL, target_host TEXT NOT NULL, "
+                    + "target_port INTEGER NOT NULL, "
+                    + "target_device_id_num INTEGER NOT NULL DEFAULT 0, "
+                    + "timeouts_json TEXT NOT NULL DEFAULT '{}', "
+                    + "collector_json TEXT NOT NULL DEFAULT '{}', "
+                    + "variable_catalog_json TEXT NOT NULL DEFAULT '{}', "
+                    + "auto_reconnect INTEGER NOT NULL DEFAULT 0, "
+                    + "note TEXT NOT NULL DEFAULT '', "
+                    + "setting_revision INTEGER NOT NULL DEFAULT 1, "
+                    + "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)");
+            st.executeUpdate("INSERT INTO host(id, name, target_host, target_port, created_at, updated_at) "
+                    + "VALUES('host_old', '老主机', '127.0.0.1', 5000, 1, 1)");
+        }
+
+        try (Connection connection = open(dbFile)) {
+            Schema.apply(connection, true, dbFile, false);
+            assertEquals(Schema.VERSION, Schema.readVersion(connection));
+            assertTrue(columnsOf(connection, "host").contains("protocol"), "迁移必须补出 protocol 列");
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT protocol FROM host WHERE id='host_old'")) {
+                assertTrue(rs.next());
+                assertEquals("hsms-ss", rs.getString(1), "老主机默认仍是 HSMS-SS");
+            }
+        }
+    }
+
     /* ---------- 工具 ---------- */
 
     private Connection open(Path dbFile) throws Exception {

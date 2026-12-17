@@ -1,6 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { createClient, readApiBase, saveApiBase, type WireMessage } from '../api';
+import {
+  createClient,
+  readApiBase,
+  saveApiBase,
+  type MessageHistoryPageQuery,
+  type MessagePage,
+  type WireMessage,
+} from '../api';
 import { inDesktopShell, tauriInvoke, type ShellConnection } from '../shared/lib/tauri';
 import { mergeMessages } from '../shared/lib/messageFilter';
 import { useBackend } from '../state/useBackend';
@@ -185,6 +192,9 @@ export function App(): JSX.Element {
      相位变化另有 SSE 就地更新（applyPhase），这里补的是列表里的其余字段。 */
   const refreshHosts = hostV2.refresh;
   useVisibilityInterval(() => void refreshHosts(), 2_000, route.name === 'host');
+  /* 列表页也要兜底轮询：SSE 丢失/相位事件与动作刷新交错时，按钮状态
+     （open 决定「连接 / 断开」）只能靠重拉列表收敛 */
+  useVisibilityInterval(() => void refreshHosts(), 5_000, route.name === 'hosts');
   const regions = useRegions();
 
   /* 哪些配置还有未保存改动：标签页、侧栏、关闭确认都要用同一份判据。
@@ -291,6 +301,29 @@ export function App(): JSX.Element {
   useEffect(() => {
     reloadMessageHistory();
   }, [reloadMessageHistory]);
+
+  /**
+   * 消息监控「加载更早日志」：按当前选中的设备/主机回读磁盘对象日志。
+   *
+   * <p>设备走 {@code session=<设备>}（logs/devices 设备视角文件），主机走
+   * {@code host=<实例>}（logs/hosts 主机视角文件）；收/发方向在两侧语义相反，
+   * 由监控抽屉按视角换算好再传进来。</p>
+   */
+  const loadMessageHistory = useCallback(
+    (target: MonitorTarget, query: MessageHistoryPageQuery): Promise<MessagePage> => {
+      const isHost = target.kind === 'host';
+      return client.messages(isHost ? '' : target.id, query.direction ?? '', query.limit ?? 200, {
+        host: isHost ? target.id : '',
+        perspective: isHost ? 'host' : 'device',
+        history: true,
+        before: query.before,
+        beforeSeq: query.beforeSeq,
+        stream: query.stream,
+        function: query.function,
+      });
+    },
+    [client],
+  );
 
   /** SSE 报文批量入缓冲：150 ms 合并一次，避免高吞吐时整页跟着每条报文重渲染。 */
   const enqueueMessages = useCallback((batch: WireMessage[]) => {
@@ -1059,6 +1092,7 @@ export function App(): JSX.Element {
         minWidth={preferences.monitorMinW}
         maxWidth={preferences.monitorMaxW}
         onWidthChange={setMonitorWidth}
+        onLoadHistory={loadMessageHistory}
       />
 
       <ToastHost toasts={notifier.toasts} onDismiss={notifier.dismiss} onDismissAll={notifier.dismissAll} />

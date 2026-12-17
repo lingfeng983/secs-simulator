@@ -139,11 +139,39 @@ export function SessionForm({ root, edit }: { root: JsonObject; edit: Edit }): J
     });
   };
 
+  /* 协议：缺省 hsms-ss；选回默认值时删掉键，保持配置文件干净 */
+  const protocol = stringField(session, 'protocol', 'hsms-ss') === 'secs1-tcp' ? 'secs1-tcp' : 'hsms-ss';
+  const isSecs1 = protocol === 'secs1-tcp';
+  const setProtocol = (next: string) => {
+    edit((draft) => {
+      const target = objectField(draft, 'session');
+      if (next === 'hsms-ss') {
+        delete target.protocol;
+      } else {
+        target.protocol = next;
+      }
+    });
+  };
+
   return (
     <div className="cfg-section session-form">
       {/* 两列栅格：短数字字段成对占一格，会话 id / 绑定地址这种长文本跨满一行，
           右边不再空着一大片；一屏就能看完全部常用参数。 */}
       <div className="session-fields" style={TWO_COL_GRID}>
+        <SessionField
+          label="协议"
+          span={2}
+          help="HSMS-SS（SEMI E37.1，默认，TCP 长连接）或 SECS-I over TCP（SEMI E4 串行协议跑在 TCP 上，带握手与分块校验）。设备与主机两侧必须一致，改动保存后重启会话生效。"
+        >
+          <select
+            value={protocol}
+            onChange={(event) => setProtocol(event.target.value)}
+            aria-label="协议"
+          >
+            <option value="hsms-ss">HSMS-SS（SEMI E37.1）</option>
+            <option value="secs1-tcp">SECS-I over TCP（SEMI E4）</option>
+          </select>
+        </SessionField>
         <SessionField
           label="会话 ID"
           span={2}
@@ -152,8 +180,10 @@ export function SessionForm({ root, edit }: { root: JsonObject; edit: Edit }): J
           <TextField value={stringField(session, 'id')} onCommit={(next) => set('id', next)} />
         </SessionField>
         <SessionField
-          label="HSMS 端口"
-          help="必填 TCP 端口（1–65535，模板常用 5010）：被动监听端口，必须与主机连接的目标端口一致，且不能与其他会话冲突。"
+          label={isSecs1 ? 'SECS-I 端口' : 'HSMS 端口'}
+          help={isSecs1
+            ? '必填 TCP 端口（1–65535）：被动时监听等主机连入，主动时是主机地址的端口；必须与对端一致，且不能与其他会话冲突。'
+            : '必填 TCP 端口（1–65535，模板常用 5010）：被动监听端口，必须与主机连接的目标端口一致，且不能与其他会话冲突。'}
         >
           <NumberField
             value={numberField(session, 'port')}
@@ -166,7 +196,12 @@ export function SessionForm({ root, edit }: { root: JsonObject; edit: Edit }): J
             }}
           />
         </SessionField>
-        <SessionField label="Device ID" help="HSMS Device ID（整数，0–32767；模板常用 10），主机按它区分设备，两侧必须一致。">
+        <SessionField
+          label="Device ID"
+          help={isSecs1
+            ? 'SECS-I Device ID（整数，0–32767；模板常用 10），主机按它区分设备，两侧必须一致。'
+            : 'HSMS Device ID（整数，0–32767；模板常用 10），主机按它区分设备，两侧必须一致。'}
+        >
           <NumberField value={numberField(session, 'deviceId')} integer onCommit={(next) => set('deviceId', next)} />
         </SessionField>
         <SessionField
@@ -196,9 +231,19 @@ export function SessionForm({ root, edit }: { root: JsonObject; edit: Edit }): J
       </div>
 
       {/* 2026-11-21 用户要求：高级项不再折叠，直接平铺展示。两组之间用一条分隔线区分。 */}
+      {isSecs1 && (
+        <div style={{ borderTop: '1px solid var(--line)', marginTop: '1rem', paddingTop: '0.9rem' }}>
+          <h3 className="session-subhead" style={{ marginTop: 0 }}>
+            SECS-I 参数（留空用默认：主站 / 重试 3 次 / 协议层超时）
+          </h3>
+          <Secs1Fields session={session} set={set} />
+        </div>
+      )}
       <div style={{ borderTop: '1px solid var(--line)', marginTop: '1rem', paddingTop: '0.9rem' }}>
-        <h3 className="session-subhead" style={{ marginTop: 0 }}>HSMS 超时（秒，留空用协议默认）</h3>
-        <TimeoutFields session={session} set={set} />
+        <h3 className="session-subhead" style={{ marginTop: 0 }}>
+          {isSecs1 ? '回复超时（秒，留空用协议默认）' : 'HSMS 超时（秒，留空用协议默认）'}
+        </h3>
+        <TimeoutFields session={session} set={set} only={isSecs1 ? ['t3'] : undefined} />
       </div>
       <div style={{ borderTop: '1px solid var(--line)', marginTop: '0.75rem', paddingTop: '0.75rem' }}>
         <h3 className="session-subhead" style={{ marginTop: 0 }}>Trace 容量（留空用默认：同时 1 条 / 每条 ≤10 SVID）</h3>
@@ -208,16 +253,103 @@ export function SessionForm({ root, edit }: { root: JsonObject; edit: Edit }): J
   );
 }
 
+/**
+ * SECS-I over TCP 专属参数（session.secs1）：主从位、重试次数与 T1/T2/T4。
+ *
+ * <p>清空/回到默认值时删键，后端按默认值（主站、重试 3 次、协议层超时）处理。</p>
+ */
+function Secs1Fields({ session, set }: { session: JsonObject; set: (key: string, value: unknown) => void }): JSX.Element {
+  const secs1 = isJsonObject(session.secs1) ? session.secs1 : {};
+  const master = booleanField(secs1, 'master', true);
+
+  const commit = (key: string, value: number | undefined) => {
+    const next: JsonObject = { ...secs1 };
+    if (value === undefined) {
+      delete next[key];
+    } else {
+      next[key] = value;
+    }
+    set('secs1', Object.keys(next).length === 0 ? undefined : next);
+  };
+
+  return (
+    <div className="session-fields" style={TWO_COL_GRID}>
+      <SessionField
+        label="主从模式"
+        help="默认勾选：本端是主站，主动发 ENQ 发起每一笔传输；取消则从站，只在被主站点名时应答。两侧只能一侧为主。"
+      >
+        <label className="check-inline">
+          <input
+            type="checkbox"
+            checked={master}
+            onChange={(event) => {
+              const next: JsonObject = { ...secs1 };
+              if (event.target.checked) {
+                delete next.master;
+              } else {
+                next.master = false;
+              }
+              set('secs1', Object.keys(next).length === 0 ? undefined : next);
+            }}
+          />
+          {master ? '主站（默认）' : '从站'}
+        </label>
+      </SessionField>
+      <SessionField label="重试次数" help="整数，默认 3；握手（ENQ/EOT）或分块传输失败后重发的最大次数，超出记为一次失败。">
+        <NumberField
+          value={numberField(secs1, 'retry')}
+          integer
+          onClear={() => commit('retry', undefined)}
+          onCommit={(next) => commit('retry', next)}
+        />
+      </SessionField>
+      <SessionField label="T1 字符间" help="单位秒；同一分块内相邻字节允许的最大间隔，留空用协议默认。">
+        <NumberField
+          value={numberField(secs1, 't1')}
+          onClear={() => commit('t1', undefined)}
+          onCommit={(next) => commit('t1', next)}
+        />
+      </SessionField>
+      <SessionField label="T2 协议超时" help="单位秒；发出 ENQ 后等对端 EOT/NAK 的上限，留空用协议默认。">
+        <NumberField
+          value={numberField(secs1, 't2')}
+          onClear={() => commit('t2', undefined)}
+          onCommit={(next) => commit('t2', next)}
+        />
+      </SessionField>
+      <SessionField label="T4 分块间" help="单位秒；两个分块之间允许的最大间隔，留空用协议默认。">
+        <NumberField
+          value={numberField(secs1, 't4')}
+          onClear={() => commit('t4', undefined)}
+          onCommit={(next) => commit('t4', next)}
+        />
+      </SessionField>
+    </div>
+  );
+}
+
 /** HSMS 超时（秒，可选）：写进 session.timeouts；清空删除键，用协议层默认。 */
-function TimeoutFields({ session, set }: { session: JsonObject; set: (key: string, value: unknown) => void }): JSX.Element {
+function TimeoutFields({
+  session,
+  set,
+  only,
+}: {
+  session: JsonObject;
+  set: (key: string, value: unknown) => void;
+  /** 只展示这几个键（SECS-I 只用到 T3）；缺省展示全部 HSMS 超时。 */
+  only?: readonly string[];
+}): JSX.Element {
   const timeouts = isJsonObject(session.timeouts) ? session.timeouts : {};
-  const fields: ReadonlyArray<{ key: string; label: string; help: string }> = [
+  const allFields: ReadonlyArray<{ key: string; label: string; help: string }> = [
     { key: 't3', label: 'T3 回复', help: '单位秒；发出 W 位报文后等回复的上限，默认用协议层值；超时记为失败。' },
     { key: 't5', label: 'T5 重连', help: '单位秒；连接断开后再次尝试建连的间隔，留空用协议默认，过小会刷屏重连。' },
     { key: 't6', label: 'T6 多段交互', help: '单位秒；一次多段交互（Sx+Fy 带多个数据块）从第一块到收尾的整体上限，留空用协议默认。' },
     { key: 't7', label: 'T7 选择', help: '单位秒；连接建立后等待 Select/控制状态切换的超时，留空用协议默认。' },
     { key: 't8', label: 'T8 字符间', help: '单位秒；单条报文内相邻字节允许的最大间隔，留空用协议默认，过小会误判断帧。' },
   ];
+  const fields = only === undefined
+    ? allFields
+    : allFields.filter((field) => only.includes(field.key));
 
   const commit = (key: string, value: number | undefined) => {
     editTimeout(set, timeouts, key, value);

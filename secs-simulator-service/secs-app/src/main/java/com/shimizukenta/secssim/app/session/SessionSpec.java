@@ -16,26 +16,39 @@ import com.shimizukenta.secssim.core.domain.EquipmentSpec;
  * @param equipment   设备配置
  * @param timeouts    HSMS 超时；null 用协议层默认
  * @param traceLimits Trace（S2F23）容量限制；null 用内置默认
+ * @param protocol    传输协议；null 按 HSMS-SS
+ * @param secs1       SECS-I 专属参数；null 用默认（仅在 {@code protocol} 为 SECS-I 时生效）
  */
 public record SessionSpec(String id, boolean passive, String bindHost, int port, int deviceId,
                           long seed, EquipmentSpec equipment, HsmsTimeouts timeouts,
-                          TraceLimits traceLimits) {
+                          TraceLimits traceLimits, SessionProtocol protocol, Secs1Options secs1) {
 
     /**
-     * 便捷构造：超时与 Trace 容量用默认值。
+     * 便捷构造：超时、Trace 容量、协议全部用默认值。
      */
     public SessionSpec(String id, boolean passive, String bindHost, int port, int deviceId,
                        long seed, EquipmentSpec equipment) {
         this(id, passive, bindHost, port, deviceId, seed, equipment, HsmsTimeouts.DEFAULTS,
-                TraceLimits.DEFAULTS);
+                TraceLimits.DEFAULTS, SessionProtocol.HSMS_SS, Secs1Options.DEFAULTS);
     }
 
     /**
-     * 便捷构造：Trace 容量用默认值。
+     * 便捷构造：Trace 容量与协议用默认值。
      */
     public SessionSpec(String id, boolean passive, String bindHost, int port, int deviceId,
                        long seed, EquipmentSpec equipment, HsmsTimeouts timeouts) {
-        this(id, passive, bindHost, port, deviceId, seed, equipment, timeouts, TraceLimits.DEFAULTS);
+        this(id, passive, bindHost, port, deviceId, seed, equipment, timeouts,
+                TraceLimits.DEFAULTS, SessionProtocol.HSMS_SS, Secs1Options.DEFAULTS);
+    }
+
+    /**
+     * 便捷构造：协议用默认值（HSMS-SS）。
+     */
+    public SessionSpec(String id, boolean passive, String bindHost, int port, int deviceId,
+                       long seed, EquipmentSpec equipment, HsmsTimeouts timeouts,
+                       TraceLimits traceLimits) {
+        this(id, passive, bindHost, port, deviceId, seed, equipment, timeouts, traceLimits,
+                SessionProtocol.HSMS_SS, Secs1Options.DEFAULTS);
     }
 
     /**
@@ -63,6 +76,8 @@ public record SessionSpec(String id, boolean passive, String bindHost, int port,
         }
         timeouts = timeouts == null ? HsmsTimeouts.DEFAULTS : timeouts;
         traceLimits = traceLimits == null ? TraceLimits.DEFAULTS : traceLimits;
+        protocol = protocol == null ? SessionProtocol.HSMS_SS : protocol;
+        secs1 = secs1 == null ? Secs1Options.DEFAULTS : secs1;
     }
 
     /**

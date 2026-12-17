@@ -20,6 +20,7 @@ export function HostOverviewPanel({ hostId, hosts, readOnly, client }: PanelArgs
   const [host_, setHost_] = useState('');
   const [port, setPort] = useState('5000');
   const [deviceId, setDeviceId] = useState('0');
+  const [protocol, setProtocol] = useState('hsms-ss');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -35,6 +36,7 @@ export function HostOverviewPanel({ hostId, hosts, readOnly, client }: PanelArgs
       setHost_(host.target.split(':')[0] ?? '');
       setPort(String(host.port));
       setDeviceId(String(host.deviceId));
+      setProtocol(host.protocol === 'secs1-tcp' ? 'secs1-tcp' : 'hsms-ss');
     }
   }, [host, loadedFor]);
 
@@ -68,10 +70,12 @@ export function HostOverviewPanel({ hostId, hosts, readOnly, client }: PanelArgs
 
   /* 目标地址在 host.target 里是 "host:port"，地址部分单独比 */
   const currentHost = host.target.split(':')[0] ?? '';
+  const currentProtocol = host.protocol === 'secs1-tcp' ? 'secs1-tcp' : 'hsms-ss';
   const nameDirty = name.trim() !== host.name && name.trim() !== '';
   const targetDirty = host_ !== currentHost
     || Number(port) !== host.port
-    || (Number(deviceId) || 0) !== host.deviceId;
+    || (Number(deviceId) || 0) !== host.deviceId
+    || protocol !== currentProtocol;
   /* 设置版本没追平 = 有目标改动还没生效 */
   const pendingApply = host.settingRevision > host.appliedRevision;
 
@@ -88,6 +92,7 @@ export function HostOverviewPanel({ hostId, hosts, readOnly, client }: PanelArgs
       host: host_.trim(),
       port: Number(port),
       deviceId: Number(deviceId) || 0,
+      protocol,
     })
       .then((result) => {
         if (result.changed.length === 0) {
@@ -203,17 +208,25 @@ export function HostOverviewPanel({ hostId, hosts, readOnly, client }: PanelArgs
               onChange={(event) => setName(event.target.value)} />
           </label>
           <label className="field modal-field">
-            <FieldLabel text="目标地址" help="设备 HSMS 服务器的 IP / 主机名；改动保存后要点「使设置生效」重建链路（正在跑的 Trace / 采集会中断）。" />
+            <FieldLabel text="协议" help="与设备通信的协议：HSMS-SS（SEMI E37.1，默认）或 SECS-I over TCP（SEMI E4）；须与设备侧一致，改动保存后要点「使设置生效」重建链路。" />
+            <select value={protocol} disabled={readOnly} aria-label="协议"
+              onChange={(event) => setProtocol(event.target.value)}>
+              <option value="hsms-ss">HSMS-SS（SEMI E37.1）</option>
+              <option value="secs1-tcp">SECS-I over TCP（SEMI E4）</option>
+            </select>
+          </label>
+          <label className="field modal-field">
+            <FieldLabel text="目标地址" help="设备的 IP / 主机名；改动保存后要点「使设置生效」重建链路（正在跑的 Trace / 采集会中断）。" />
             <input value={host_} disabled={readOnly} aria-label="目标地址"
               onChange={(event) => setHost_(event.target.value)} />
           </label>
           <label className="field modal-field">
-            <FieldLabel text="端口" help="设备 HSMS 监听端口（1-65535）；改动保存后要点「使设置生效」重建链路。" />
+            <FieldLabel text="端口" help="设备监听端口（1-65535，HSMS / SECS-I 都走这个 TCP 端口）；改动保存后要点「使设置生效」重建链路。" />
             <input type="number" min={1} max={65535} value={port} disabled={readOnly} aria-label="端口"
               onChange={(event) => setPort(event.target.value)} />
           </label>
           <label className="field modal-field">
-            <FieldLabel text="Device ID" help="会话级 Device ID，须与设备侧一致；改动保存后要点「使设置生效」重建链路。" />
+            <FieldLabel text="Device ID" help="会话级 Device ID（HSMS / SECS-I 通用），须与设备侧一致；改动保存后要点「使设置生效」重建链路。" />
             <input type="number" min={0} value={deviceId} disabled={readOnly} aria-label="Device ID"
               onChange={(event) => setDeviceId(event.target.value)} />
           </label>

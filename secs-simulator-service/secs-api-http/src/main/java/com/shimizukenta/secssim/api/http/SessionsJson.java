@@ -36,6 +36,8 @@ public final class SessionsJson {
                     b.pair("id", session.id()),
                     b.pair("state", session.state().name()),
                     b.pair("controlState", session.controlState().name()),
+                    /* 是否已与主机建链（SELECTED）：区分「没连上」与「连上后被下线」 */
+                    b.pair("hasPeer", session.hasPeer()),
                     b.pair("device", session.deviceName()),
                     b.pair("config", session.configName()),
                     /* 运行中的配置版本：与目录里的最新版本比对，就能说清"改了还没生效" */

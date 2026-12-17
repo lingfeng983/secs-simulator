@@ -315,6 +315,19 @@ final class HostSimHandler extends HttpSupport {
         return "trace".equals(kind) || "collect".equals(kind);
     }
 
+    /** 协议取值校验：空白表示"不指定/不改"，有值必须是已知协议。 */
+    private static boolean isKnownProtocol(String text) {
+        if (text == null || text.isBlank()) {
+            return true;
+        }
+        try {
+            com.shimizukenta.secssim.app.session.SessionProtocol.parse(text);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     /** 读一个查询参数；缺失返回空串。 */
     private static String queryParam(HttpExchange ex, String name) {
         String value = parseQuery(ex.getRequestURI().getQuery()).get(name);
@@ -354,6 +367,7 @@ final class HostSimHandler extends HttpSupport {
         int deviceId;
         boolean autoReconnect;
         boolean connect;
+        String protocol;
         try {
             name = str(request, "name");
             host = str(request, "host");
@@ -365,6 +379,10 @@ final class HostSimHandler extends HttpSupport {
             /* 「立即连接」开关：缺省 true，保持旧客户端创建即连接的行为 */
             connect = !request.containsKey("connect")
                     || request.get("connect").optionalBoolean().orElse(true);
+            /* 协议：缺省 HSMS-SS（旧客户端不带这个字段） */
+            protocol = request.containsKey("protocol")
+                    ? request.get("protocol").optionalString().orElse("")
+                    : "";
         } catch (RuntimeException e) {
             /* 字段存在但类型不对（{"name":[]}）同样是请求体非法 */
             respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
@@ -374,7 +392,12 @@ final class HostSimHandler extends HttpSupport {
             respond(ex, 400, "{\"ok\":false,\"error\":\"bad-target\"}");
             return;
         }
-        ApiContext.HostOpenResult result = this.context.openHostV2(name, host, port, deviceId, autoReconnect, connect);
+        if (!isKnownProtocol(protocol)) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-protocol\"}");
+            return;
+        }
+        ApiContext.HostOpenResult result = this.context.openHostV2(name, host, port, deviceId,
+                autoReconnect, connect, protocol);
         audit(ex, "host-v2-open", host + ":" + port, "outcome=" + result.outcome());
         if (result.ok()) {
             respond(ex, 201, "{\"ok\":true,\"hostId\":\"" + json(result.hostId()) + "\"}");
@@ -420,11 +443,15 @@ final class HostSimHandler extends HttpSupport {
             String host;
             int port;
             int deviceId;
+            String protocol;
             try {
                 name = str(request, "name");
                 host = str(request, "host");
                 port = num(request, "port");
                 deviceId = num(request, "deviceId");
+                protocol = request.containsKey("protocol")
+                        ? request.get("protocol").optionalString().orElse("")
+                        : "";
             } catch (RuntimeException e) {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
                 return;
@@ -433,7 +460,12 @@ final class HostSimHandler extends HttpSupport {
                 respond(ex, 400, "{\"ok\":false,\"error\":\"bad-target\"}");
                 return;
             }
-            ApiContextHostOps.HostSaveResult result = this.context.saveHostSettingsV2(hostId, name, host, port, deviceId);
+            if (!isKnownProtocol(protocol)) {
+                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-protocol\"}");
+                return;
+            }
+            ApiContextHostOps.HostSaveResult result = this.context.saveHostSettingsV2(
+                    hostId, name, host, port, deviceId, protocol);
             audit(ex, "host-v2-save", hostId, "status=" + result.status());
             /* 写库失败以前一律报 404「主机不存在」，用户会去重建一个已经存在的实例 */
             respond(ex, result.status(), result.json());

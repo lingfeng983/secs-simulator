@@ -22,7 +22,20 @@ public final class HostRepository {
     public record HostView(String id, String name, String targetHost, int targetPort,
                            int targetDeviceIdNum, String timeoutsJson, String collectorJson,
                            String variableCatalogJson, boolean autoReconnect, String note,
-                           long settingRevision, long createdAt, long updatedAt) {
+                           long settingRevision, long createdAt, long updatedAt,
+                           String protocol) {
+
+        /**
+         * 兼容旧调用方：不带协议列的视图按 HSMS-SS。
+         */
+        public HostView(String id, String name, String targetHost, int targetPort,
+                        int targetDeviceIdNum, String timeoutsJson, String collectorJson,
+                        String variableCatalogJson, boolean autoReconnect, String note,
+                        long settingRevision, long createdAt, long updatedAt) {
+            this(id, name, targetHost, targetPort, targetDeviceIdNum, timeoutsJson, collectorJson,
+                    variableCatalogJson, autoReconnect, note, settingRevision, createdAt, updatedAt,
+                    "hsms-ss");
+        }
     }
 
     /** 主机模板视图。 */
@@ -41,7 +54,7 @@ public final class HostRepository {
     /* ---------- host ---------- */
 
     /**
-     * 新建主机。
+     * 新建主机（协议默认 HSMS-SS）。
      *
      * @param name           显示名
      * @param targetHost     目标地址（任意可达地址，不查询设备）
@@ -54,13 +67,32 @@ public final class HostRepository {
      */
     public String create(String name, String targetHost, int targetPort, int deviceIdNum,
                          String collectorJson, boolean autoReconnect, String note) {
+        return this.create(name, targetHost, targetPort, deviceIdNum, collectorJson,
+                autoReconnect, note, "hsms-ss");
+    }
+
+    /**
+     * 新建主机并指定协议。
+     *
+     * @param name           显示名
+     * @param targetHost     目标地址
+     * @param targetPort     目标端口
+     * @param deviceIdNum    SECS 报文头 Device ID 号
+     * @param collectorJson  采集配置（可空 JSON）
+     * @param autoReconnect  失败后是否自动重连
+     * @param note           备注
+     * @param protocol       传输协议（{@code hsms-ss} / {@code secs1-tcp}）
+     * @return 新主机 id
+     */
+    public String create(String name, String targetHost, int targetPort, int deviceIdNum,
+                         String collectorJson, boolean autoReconnect, String note, String protocol) {
         String id = Ids.nextHost();
         long now = System.currentTimeMillis();
         this.db.writeConfig(connection -> {
             try (PreparedStatement st = connection.prepareStatement(
                     "INSERT INTO host(id, name, target_host, target_port, target_device_id_num, "
-                            + "collector_json, auto_reconnect, note, created_at, updated_at) "
-                            + "VALUES(?,?,?,?,?,?,?,?,?,?)")) {
+                            + "collector_json, auto_reconnect, protocol, note, created_at, updated_at) "
+                            + "VALUES(?,?,?,?,?,?,?,?,?,?,?)")) {
                 st.setString(1, id);
                 st.setString(2, name);
                 st.setString(3, targetHost);
@@ -68,9 +100,10 @@ public final class HostRepository {
                 st.setInt(5, deviceIdNum);
                 st.setString(6, collectorJson == null ? "{}" : collectorJson);
                 st.setInt(7, autoReconnect ? 1 : 0);
-                st.setString(8, note == null ? "" : note);
-                st.setLong(9, now);
+                st.setString(8, protocol == null || protocol.isBlank() ? "hsms-ss" : protocol);
+                st.setString(9, note == null ? "" : note);
                 st.setLong(10, now);
+                st.setLong(11, now);
                 st.executeUpdate();
             } catch (SQLException e) {
                 throw new StoreException("新建主机失败: " + e.getMessage(), e);
@@ -86,7 +119,7 @@ public final class HostRepository {
              PreparedStatement st = connection.prepareStatement(
                      "SELECT id, name, target_host, target_port, target_device_id_num, timeouts_json, "
                              + "collector_json, variable_catalog_json, auto_reconnect, note, "
-                             + "setting_revision, created_at, updated_at FROM host "
+                             + "setting_revision, created_at, updated_at, protocol FROM host "
                              + "WHERE id=? AND deleted_at IS NULL")) {
             st.setString(1, hostId);
             try (ResultSet rs = st.executeQuery()) {
@@ -103,7 +136,7 @@ public final class HostRepository {
              PreparedStatement st = connection.prepareStatement(
                      "SELECT id, name, target_host, target_port, target_device_id_num, timeouts_json, "
                              + "collector_json, variable_catalog_json, auto_reconnect, note, "
-                             + "setting_revision, created_at, updated_at FROM host "
+                             + "setting_revision, created_at, updated_at, protocol FROM host "
                              + "WHERE deleted_at IS NULL ORDER BY created_at, id")) {
             try (ResultSet rs = st.executeQuery()) {
                 List<HostView> result = new ArrayList<>();
@@ -118,7 +151,7 @@ public final class HostRepository {
     }
 
     /**
-     * 保存主机设置：target / 采集 / 自动重连 / 名称 / 备注；setting_revision +1。
+     * 保存主机设置：target / 采集 / 自动重连 / 名称 / 备注 / 协议；setting_revision +1。
      *
      * @param hostId        主机 id
      * @param name          显示名
@@ -128,15 +161,18 @@ public final class HostRepository {
      * @param collectorJson 采集配置
      * @param autoReconnect 自动重连
      * @param note          备注
+     * @param protocol      传输协议（{@code hsms-ss} / {@code secs1-tcp}）
      * @return 新的 setting_revision
      */
     public long save(String hostId, String name, String targetHost, int targetPort,
-                     int deviceIdNum, String collectorJson, boolean autoReconnect, String note) {
+                     int deviceIdNum, String collectorJson, boolean autoReconnect, String note,
+                     String protocol) {
         Objects.requireNonNull(name, "name");
         return this.db.writeConfig(connection -> {
             try (PreparedStatement st = connection.prepareStatement(
                     "UPDATE host SET name=?, target_host=?, target_port=?, target_device_id_num=?, "
-                            + "collector_json=?, auto_reconnect=?, note=?, setting_revision=setting_revision+1, "
+                            + "collector_json=?, auto_reconnect=?, protocol=?, note=?, "
+                            + "setting_revision=setting_revision+1, "
                             + "updated_at=? WHERE id=? AND deleted_at IS NULL")) {
                 st.setString(1, name);
                 st.setString(2, targetHost);
@@ -144,9 +180,10 @@ public final class HostRepository {
                 st.setInt(4, deviceIdNum);
                 st.setString(5, collectorJson == null ? "{}" : collectorJson);
                 st.setInt(6, autoReconnect ? 1 : 0);
-                st.setString(7, note == null ? "" : note);
-                st.setLong(8, System.currentTimeMillis());
-                st.setString(9, hostId);
+                st.setString(7, protocol == null || protocol.isBlank() ? "hsms-ss" : protocol);
+                st.setString(8, note == null ? "" : note);
+                st.setLong(9, System.currentTimeMillis());
+                st.setString(10, hostId);
                 if (st.executeUpdate() == 0) {
                     throw StoreException.notFound("主机不存在: " + hostId);
                 }
@@ -205,7 +242,8 @@ public final class HostRepository {
     private static HostView toView(ResultSet rs) throws SQLException {
         return new HostView(rs.getString(1), rs.getString(2), rs.getString(3), rs.getInt(4),
                 rs.getInt(5), rs.getString(6), rs.getString(7), rs.getString(8),
-                rs.getInt(9) == 1, rs.getString(10), rs.getLong(11), rs.getLong(12), rs.getLong(13));
+                rs.getInt(9) == 1, rs.getString(10), rs.getLong(11), rs.getLong(12), rs.getLong(13),
+                rs.getString(14));
     }
 
     /* ---------- host_template（第三轮修订 12） ---------- */

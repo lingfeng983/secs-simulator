@@ -77,4 +77,19 @@ final class DeviceSessions {
         HsmsSessionRuntime session = this.sessionOf(deviceId);
         return session == null ? Optional.empty() : Optional.of(session.id());
     }
+
+    /**
+     * 会话 id / 设备 id / 配置名 → 该设备当前会话装载的配置文件名（带 {@code .json}）。
+     *
+     * <p>不能直接用 {@code SessionRuntime.configName()}：HSMS 会话没有覆盖那个默认值，
+     * 恒为空串。会话与配置名的对应关系只记在启动器的 {@code sources} 里，经
+     * {@link SessionLauncher#sourceOf(String)} 查。没在运行或没有来源时返回空串。</p>
+     *
+     * @param key 会话 id、设备 id 或配置名
+     * @return 配置文件名；认不出返回 {@code ""}
+     */
+    String configNameOf(String key) {
+        HsmsSessionRuntime session = this.sessionOf(key);
+        return session == null ? "" : this.launcher.sourceOf(session.id()).orElse("");
+    }
 }

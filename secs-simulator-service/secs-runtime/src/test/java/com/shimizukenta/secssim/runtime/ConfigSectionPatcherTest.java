@@ -126,6 +126,31 @@ class ConfigSectionPatcherTest {
     }
 
     @Test
+    void 全局CEID随ceids段一起保存与删除() {
+        /* 全局 CEID 属于「事件与报告」页的 ceids 段：新建后磁盘出现、指纹归到 CEIDS */
+        String added = ConfigSectionPatcher.apply(CONFIG, payload("""
+                {"ceids":{"units":[
+                  {"unitId":1,"ceids":[{"offset":1,"slot":"PROCESS_START","reports":["PROCESS_DATA"]}]}
+                ],"globalCeids":[{"id":1001,"name":"GLOBAL_START","reports":["PROCESS_DATA"]}]}}
+                """));
+        assertTrue(added.contains("GLOBAL_START"));
+        Map<ConfigSection, String> before = ConfigSectionPatcher.fingerprints(CONFIG);
+        Map<ConfigSection, String> after = ConfigSectionPatcher.fingerprints(added);
+        assertEquals(List.of(ConfigSection.CEIDS), ConfigSectionPatcher.changed(before, after));
+
+        /* 传 null 表示清空全局 CEID 字段（只改 ceids 段） */
+        String cleared = ConfigSectionPatcher.apply(added, payload("""
+                {"ceids":{"units":[
+                  {"unitId":1,"ceids":[{"offset":1,"slot":"PROCESS_START","reports":["PROCESS_DATA"]}]}
+                ],"globalCeids":null}}
+                """));
+        assertFalse(cleared.contains("GLOBAL_START"));
+        assertFalse(cleared.contains("\"globalCeids\""));
+        assertEquals(List.of(ConfigSection.CEIDS),
+                ConfigSectionPatcher.changed(after, ConfigSectionPatcher.fingerprints(cleared)));
+    }
+
+    @Test
     void 提交未知单元直接报错() {
         assertThrows(IllegalArgumentException.class, () -> ConfigSectionPatcher.apply(CONFIG, payload("""
                 {"svids":{"units":[{"unitId":9,"svids":[]}]}}

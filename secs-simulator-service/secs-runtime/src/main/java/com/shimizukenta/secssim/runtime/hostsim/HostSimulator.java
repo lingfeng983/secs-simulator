@@ -1,6 +1,8 @@
 package com.shimizukenta.secssim.runtime.hostsim;
 
 import com.shimizukenta.secssim.app.session.HsmsConnectionTarget;
+import com.shimizukenta.secssim.app.session.Secs1Options;
+import com.shimizukenta.secssim.app.session.SessionProtocol;
 import com.shimizukenta.secssim.app.session.SessionRuntime;
 import com.shimizukenta.secssim.app.sml.SmlParser;
 import com.shimizukenta.secssim.app.sml.SmlParseException;
@@ -83,6 +85,10 @@ public final class HostSimulator {
     /** 显示名。 */
     private volatile String name;
     private volatile HsmsConnectionTarget target;
+    /** 传输协议：HSMS-SS（默认）或 SECS-I over TCP。 */
+    private volatile SessionProtocol protocol = SessionProtocol.HSMS_SS;
+    /** SECS-I 专属参数（T1/T2/T4、主从位、重试次数）；HSMS 会话忽略。 */
+    private volatile Secs1Options secs1Options = Secs1Options.DEFAULTS;
     /** 是否在失败/掉线后自动重连(退避定时器在实例侧)。 */
     private final boolean autoReconnect;
     /** 实例自带变量目录:svid → 条目(名称/单位可自动读取,类型只能声明)。 */
@@ -142,15 +148,24 @@ public final class HostSimulator {
     }
 
     private HostSimulator(String hostId, String name, HsmsConnectionTarget target,
-                          boolean autoReconnect, Map<Integer, CatalogEntry> catalog) {
+                          boolean autoReconnect, Map<Integer, CatalogEntry> catalog,
+                          SessionProtocol protocol, Secs1Options secs1Options) {
         this.hostId = hostId;
         this.name = name;
         this.target = target;
         this.autoReconnect = autoReconnect;
+        this.protocol = protocol == null ? SessionProtocol.HSMS_SS : protocol;
+        this.secs1Options = secs1Options == null ? Secs1Options.DEFAULTS : secs1Options;
         this.collectors = new HostCollectors(this, hostId);
         if (catalog != null) {
             this.variableCatalog.putAll(catalog);
         }
+    }
+
+    /** 兼容旧调用：按 HSMS-SS 建实例。 */
+    private HostSimulator(String hostId, String name, HsmsConnectionTarget target,
+                          boolean autoReconnect, Map<Integer, CatalogEntry> catalog) {
+        this(hostId, name, target, autoReconnect, catalog, SessionProtocol.HSMS_SS, Secs1Options.DEFAULTS);
     }
 
     /**
@@ -164,7 +179,8 @@ public final class HostSimulator {
                                          com.shimizukenta.secssim.app.event.EventBus bus) {
         HostSimulator sim = new HostSimulator(view.id(), view.name(),
                 new HsmsConnectionTarget(view.targetHost(), view.targetPort(), view.targetDeviceIdNum()),
-                view.autoReconnect(), parseCatalog(view.variableCatalogJson()));
+                view.autoReconnect(), parseCatalog(view.variableCatalogJson()),
+                parseProtocol(view.protocol()), parseSecs1(view.timeoutsJson()));
         sim.eventBus = bus;
         sim.settingRevision.set(view.settingRevision());
         /* 采集配置随实例持久化：进程重启 / 主机重连后启停 CEID 判定必须还在，
@@ -180,6 +196,29 @@ public final class HostSimulator {
             }
         }
         return sim;
+    }
+
+    /** 协议列 → 枚举；历史/非法取值退回 HSMS-SS（不能因为一行坏数据连不上）。 */
+    private static SessionProtocol parseProtocol(String value) {
+        try {
+            return SessionProtocol.parse(value);
+        } catch (IllegalArgumentException e) {
+            Log.warn("主机协议取值非法（按 hsms-ss 处理）: " + value);
+            return SessionProtocol.HSMS_SS;
+        }
+    }
+
+    /** SECS-I 参数列（存在 timeouts_json 里）→ 值对象；坏 JSON 按默认。 */
+    private static Secs1Options parseSecs1(String json) {
+        if (json == null || json.isBlank() || "{}".equals(json.trim())) {
+            return Secs1Options.DEFAULTS;
+        }
+        try {
+            return Secs1Options.fromJson(com.shimizukenta.jsonhub.JsonHub.fromJson(json));
+        } catch (RuntimeException e) {
+            Log.warn("主机 SECS-I 参数解析失败（按默认处理）: " + e.getMessage());
+            return Secs1Options.DEFAULTS;
+        }
     }
 
     /** 变量目录 JSON → 映射;坏目录按空目录继续(手动填写形态)。 */
@@ -280,13 +319,42 @@ public final class HostSimulator {
      * @param newTarget 新目标;null 不改
      */
     public void saveSettings(String name, HsmsConnectionTarget newTarget) {
+        this.saveSettings(name, newTarget, null, null);
+    }
+
+    /**
+     * 保存设置（名称/目标/协议）：settingRevision +1，下次连接生效。
+     *
+     * @param name      新名称；null 不改
+     * @param newTarget 新目标；null 不改
+     * @param protocol  新协议；null 不改
+     * @param secs1     新的 SECS-I 参数；null 不改
+     */
+    public void saveSettings(String name, HsmsConnectionTarget newTarget,
+                             SessionProtocol protocol, Secs1Options secs1) {
         if (name != null && !name.isBlank()) {
             this.name = name;
         }
         if (newTarget != null) {
             this.target = newTarget;
         }
+        if (protocol != null) {
+            this.protocol = protocol;
+        }
+        if (secs1 != null) {
+            this.secs1Options = secs1;
+        }
         this.settingRevision.incrementAndGet();
+    }
+
+    /** 当前协议。 */
+    public SessionProtocol protocol() {
+        return this.protocol;
+    }
+
+    /** 当前 SECS-I 参数。 */
+    public Secs1Options secs1Options() {
+        return this.secs1Options;
     }
 
     /**
@@ -403,6 +471,44 @@ public final class HostSimulator {
         }
     }
 
+    /** 主动方 HSMS-SS 建链（主机侧 {@code isEquip=false}：发出去的报文 R-bit 为 0）。 */
+    private static SecsCommunicator openHsms(HsmsConnectionTarget target) throws IOException {
+        HsmsSsCommunicatorConfig config = new HsmsSsCommunicatorConfig();
+        config.protocol(HsmsSsProtocol.ACTIVE);
+        config.socketAddress(new InetSocketAddress(target.bindHost(), target.port()));
+        config.deviceId(target.deviceId());
+        config.isEquip(false);
+        return HsmsSsCommunicator.open(config);
+    }
+
+    /**
+     * 主动方 SECS-I over TCP 建链。
+     *
+     * <p>主机是「连接方」：连到设备的 SECS-I 接收端口，按 T1/T2/T4 与重试次数跑
+     * ENQ/EOT/ACK/NAK 握手。{@code isEquip(false)} 让 R-bit 为 0（主机发出的报文
+     * 不要求回复），{@code isMaster} 默认 true（线路争用时主机不让出）。</p>
+     */
+    private SecsCommunicator openSecs1(HsmsConnectionTarget target) throws IOException {
+        Secs1Options options = this.secs1Options;
+        com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpCommunicatorConfig config =
+                new com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpCommunicatorConfig();
+        config.socketAddress(new InetSocketAddress(target.bindHost(), target.port()));
+        config.deviceId(target.deviceId());
+        config.isEquip(false);
+        config.isMaster(options.master());
+        config.retry(options.retry());
+        if (options.t1() != null) {
+            config.timeout().t1(options.t1().floatValue());
+        }
+        if (options.t2() != null) {
+            config.timeout().t2(options.t2().floatValue());
+        }
+        if (options.t4() != null) {
+            config.timeout().t4(options.t4().floatValue());
+        }
+        return com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpCommunicator.open(config);
+    }
+
     private void connectLocked() throws IOException {
         if (this.communicator != null) {
             throw new IOException("主机已连接: " + this.hostId);
@@ -412,14 +518,11 @@ public final class HostSimulator {
         this.lastError = "";
         this.changePhase(HostLinkPhase.CONNECTING);
         HsmsConnectionTarget current = this.target;
+        SessionProtocol proto = this.protocol;
 
-        HsmsSsCommunicatorConfig config = new HsmsSsCommunicatorConfig();
-        config.protocol(HsmsSsProtocol.ACTIVE);
-        config.socketAddress(new InetSocketAddress(current.bindHost(), current.port()));
-        config.deviceId(current.deviceId());
-        config.isEquip(false);
-
-        SecsCommunicator comm = HsmsSsCommunicator.open(config);
+        SecsCommunicator comm = proto.isSecs1()
+                ? openSecs1(current)
+                : openHsms(current);
         comm.addSecsMessageReceiveListener(this::onPrimary);
         /* 链路相位的事件源（设计 §2.4.2）：communicatable 是唯一权威 */
         comm.addSecsCommunicatableStateChangeListener(communicatable -> {
@@ -1026,6 +1129,8 @@ public final class HostSimulator {
                 b.pair("port", this.target.port()),
                 b.pair("deviceId", this.target.deviceId()),
                 b.pair("autoReconnect", this.autoReconnect),
+                b.pair("protocol", this.protocol.id()),
+                b.pair("secs1", JsonHub.fromJson(this.secs1Options.toJson())),
                 b.pair("retryCount", this.retryCount.get()),
                 b.pair("nextRetryAt", this.nextRetryAt),
                 b.pair("settingRevision", this.settingRevision.get()),

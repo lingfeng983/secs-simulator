@@ -78,11 +78,43 @@ public final class TemplateRepository {
         }
     }
 
-    /** 新建自定义模板（body 由调用方校验过；同 id 冲突回 CONFLICT）。 */
+    /**
+     * 新建自定义模板（body 由调用方校验过；同 id 冲突回 CONFLICT）。
+     *
+     * <p>软删只是打墓碑，主键还在：同 id 的软删行必须在这里复活为新的自定义
+     * 模板（而不是让 INSERT 撞主键回 409）——用户删掉模板后想用同一个名字
+     * 重建是正常操作。只有未删除的同 id 行才算冲突。</p>
+     */
     public void createCustom(String id, String label, String description, String body) {
         Objects.requireNonNull(id, "id");
         long now = System.currentTimeMillis();
         this.db.writeConfig(connection -> {
+            try (PreparedStatement check = connection.prepareStatement(
+                    "SELECT deleted_at FROM device_template WHERE id=?")) {
+                check.setString(1, id);
+                try (ResultSet rs = check.executeQuery()) {
+                    if (rs.next()) {
+                        if (rs.getObject(1) == null) {
+                            throw StoreException.conflict("已经有同 id 的模板: " + id);
+                        }
+                        try (PreparedStatement revive = connection.prepareStatement(
+                                "UPDATE device_template SET label=?, description=?, source='custom', "
+                                        + "readonly=0, body=?, created_at=?, updated_at=?, deleted_at=NULL "
+                                        + "WHERE id=?")) {
+                            revive.setString(1, label);
+                            revive.setString(2, description);
+                            revive.setString(3, body);
+                            revive.setLong(4, now);
+                            revive.setLong(5, now);
+                            revive.setString(6, id);
+                            revive.executeUpdate();
+                        }
+                        return null;
+                    }
+                }
+            } catch (SQLException e) {
+                throw new StoreException("查模板失败: " + e.getMessage(), e);
+            }
             try (PreparedStatement st = connection.prepareStatement(
                     "INSERT INTO device_template(id, label, description, source, readonly, body, "
                             + "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)")) {

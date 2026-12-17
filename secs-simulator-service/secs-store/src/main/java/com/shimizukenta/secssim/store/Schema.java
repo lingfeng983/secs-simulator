@@ -39,7 +39,7 @@ public final class Schema {
      * {@link Migration}：只加版本号不加迁移，旧库启动时会因「缺少迁移路径」
      * 被拒绝（带 {@code --allow-schema-reset} 时会被重建，数据丢失）。</p>
      */
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     /**
      * 版本不匹配时的重置策略。
@@ -117,6 +117,10 @@ public final class Schema {
      *
      * <p>v4：新增 {@code ui_preference}（区域分组等界面偏好），与设备/主机配置
      * 同库保存，换机器打开界面也能看到同一份分组。</p>
+     *
+     * <p>v5：{@code host} 新增 {@code protocol}（{@code hsms-ss} / {@code secs1-tcp}），
+     * 主机实例可以按 SECS-I over TCP 连设备。SECS-I 的 T1/T2/T4、主从位与重试次数
+     * 存在原本空置的 {@code timeouts_json} 里（HSMS 会话不用这一列）。</p>
      */
     private static final List<Migration> CONFIG_MIGRATIONS = List.of(
             new Migration(3, List.of(
@@ -126,7 +130,9 @@ public final class Schema {
                       value      TEXT NOT NULL,
                       updated_at INTEGER NOT NULL
                     )
-                    """)));
+                    """)),
+            new Migration(4, List.of(
+                    "ALTER TABLE host ADD COLUMN protocol TEXT NOT NULL DEFAULT 'hsms-ss'")));
 
     /** runtime.db 的增量迁移；规则同 {@link #CONFIG_MIGRATIONS}。 */
     private static final List<Migration> RUNTIME_MIGRATIONS = List.of();
@@ -238,6 +244,7 @@ public final class Schema {
           collector_json TEXT NOT NULL DEFAULT '{}',
           variable_catalog_json TEXT NOT NULL DEFAULT '{}',
           auto_reconnect INTEGER NOT NULL DEFAULT 0,
+          protocol TEXT NOT NULL DEFAULT 'hsms-ss',
           note TEXT NOT NULL DEFAULT '',
           setting_revision INTEGER NOT NULL DEFAULT 1,
           created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER,

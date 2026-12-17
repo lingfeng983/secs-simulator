@@ -159,36 +159,107 @@ public final class ConfigRepository {
             if (currentSha.equals(sha)) {
                 return currentRevision;
             }
-            long next = currentRevision + 1;
-            try (PreparedStatement st = connection.prepareStatement(
-                    "UPDATE config_document SET body=?, schema_version=?, revision=?, content_sha256=?, "
-                            + "updated_at=?, updated_by=?, change_note=? "
-                            + "WHERE device_id=? AND revision=?")) {
-                st.setString(1, body);
-                st.setInt(2, Schema.VERSION);
-                st.setLong(3, next);
-                st.setString(4, sha);
-				st.setLong(5, nextUpdatedAt(currentUpdatedAt));
-				st.setString(6, actor == null ? "local" : actor);
-				st.setString(7, note == null ? "" : note);
-                st.setString(8, device.id());
-                /* CAS 条件同时写进 UPDATE：以前只靠上面那次 SELECT 比对，
-                   完全依赖「Db 只有一个写者」这个隐含前提。哪天出现第二个写者
-                   （连接池、外部进程、只读副本转写），就是标准的读后写丢更新。
-                   0 行说明有人在 SELECT 与 UPDATE 之间改过，按冲突返回。 */
-                st.setLong(9, currentRevision);
-                if (st.executeUpdate() == 0) {
-                    throw StoreException.conflict("配置在保存过程中被其他写入修改过，请重新载入后再保存");
-                }
-            }
-            insertRevisionSnapshot(connection, device.id(), next, body, sha, actor, note);
-            trimRevisions(connection, device.id());
-            touchDevice(connection, device.id());
-            return next;
+            return writeRevision(connection, device.id(), body, sha, currentRevision,
+                    currentUpdatedAt, actor, note);
         }));
     }
 
     /**
+     * 回滚写口：把历史版本正文当作一次新版本写回（产生快照、升版本、不删历史）。
+     *
+     * <p>与 {@link #saveDocument} 的差别只有一处：不做「正文相同就幂等返回」的短路——
+     * 回滚的语义是「把那一版当作一次新的保存」（{@link ConfigStore#revert} 的约定），
+     * 哪怕目标版本的正文碰巧与当前正文逐字节相同，也要留下一条带备注的新版本快照，
+     * 否则版本历史里看不到这次回滚、界面提示的「产生了一个新版本」也是假的。
+     * 并发保护（revision / updated_at）与 {@link #saveDocument} 完全一致。</p>
+     *
+     * @param key               设备 key
+     * @param body              目标版本正文（调用方已校验）
+     * @param expectedUpdatedAt 期望的 updated_at（毫秒）；null 不检查
+     * @param actor             操作者
+     * @param note              版本备注（「回滚到 vN」）
+     * @return 新版本号（一定大于回滚前的版本）
+     * @throws StoreException 设备不存在（notFound）或版本冲突（conflict）
+     */
+    public long revertDocument(String key, String body, Long expectedUpdatedAt, String actor, String note) {
+        Objects.requireNonNull(body, "body");
+        String sha = ContentHash.sha256Hex(body);
+        return this.db.writeConfig(unchecked(connection -> {
+            DeviceRow device = findLiveDevice(connection, key);
+            long currentRevision;
+            long currentUpdatedAt;
+            try (PreparedStatement st = connection.prepareStatement(
+                    "SELECT revision, updated_at FROM config_document WHERE device_id=?")) {
+                st.setString(1, device.id());
+                try (ResultSet rs = st.executeQuery()) {
+                    if (!rs.next()) {
+                        throw StoreException.notFound("设备没有配置正文: " + key);
+                    }
+                    currentRevision = rs.getLong(1);
+                    currentUpdatedAt = rs.getLong(2);
+                }
+            }
+            if (expectedUpdatedAt != null && expectedUpdatedAt != currentUpdatedAt) {
+                throw StoreException.conflict("配置在编辑期间被其他操作修改过，请重新载入后再保存");
+            }
+            return writeRevision(connection, device.id(), body, sha, currentRevision,
+                    currentUpdatedAt, actor, note);
+        }));
+    }
+
+    /**
+     * 升版本写正文的唯一实现（saveDocument 与 revertDocument 共用）：UPDATE（带 CAS）
+     * → 写快照 → 裁旧快照 → 触碰 device.updated_at → 返回新版本号。
+     *
+     * <p>「正文与当前相同就幂等短路」不在这里：saveDocument 已经按 SELECT 读到的
+     * currentSha 判断过，revertDocument 有意不做（回滚总产生新版本）。</p>
+     */
+    private static long writeRevision(Connection connection, String deviceId, String body,
+                                      String sha, long currentRevision, long currentUpdatedAt,
+                                      String actor, String note) throws SQLException {
+        long next = currentRevision + 1;
+        long updatedAt = nextUpdatedAt(currentUpdatedAt);
+        try (PreparedStatement st = connection.prepareStatement(
+                "UPDATE config_document SET body=?, schema_version=?, revision=?, content_sha256=?, "
+                        + "updated_at=?, updated_by=?, change_note=? "
+                        + "WHERE device_id=? AND revision=?")) {
+            st.setString(1, body);
+            st.setInt(2, Schema.VERSION);
+            st.setLong(3, next);
+            st.setString(4, sha);
+            st.setLong(5, updatedAt);
+            st.setString(6, actor == null ? "local" : actor);
+            st.setString(7, note == null ? "" : note);
+            st.setString(8, deviceId);
+            /* CAS 条件同时写进 UPDATE：以前只靠上面那次 SELECT 比对，
+               完全依赖「Db 只有一个写者」这个隐含前提。哪天出现第二个写者
+               （连接池、外部进程、只读副本转写），就是标准的读后写丢更新。
+               0 行说明有人在 SELECT 与 UPDATE 之间改过，按冲突返回。 */
+            st.setLong(9, currentRevision);
+            if (st.executeUpdate() == 0) {
+                throw StoreException.conflict("配置在保存过程中被其他写入修改过，请重新载入后再保存");
+            }
+        }
+        insertRevisionSnapshot(connection, deviceId, next, body, sha, actor, note);
+        trimRevisions(connection, deviceId);
+        /* device.updated_at 跟着正文的 updated_at 一起走：以前这里另取一次 currentTimeMillis，
+           同毫秒时它可能比正文小 1ms，列表页按它展示的修改时间就对不上 If-Match 的基准。 */
+        touchDevice(connection, deviceId, updatedAt);
+        return next;
+    }
+
+    /** device.updated_at 对齐到正文的 updated_at（常量回写那条路仍按当前时间推进）。 */
+    private static void touchDevice(Connection connection, String deviceId, long updatedAt) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(
+                "UPDATE device SET updated_at=? WHERE id=?")) {
+            st.setLong(1, updatedAt);
+            st.setString(2, deviceId);
+            st.executeUpdate();
+        }
+    }
+
+    /**
+     * S2F15 常量回写道
      * S2F15 常量回写的专用写口：升版本，但<b>不写快照</b>，提交后把
      * runtime.db 的 device_link.config_revision 追平——运行版本本来就等于最新版本，
      * 若走 saveDocument 的语义会出现永久「配置待生效」（设计 §2.3.2）。

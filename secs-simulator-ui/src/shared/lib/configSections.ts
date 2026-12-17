@@ -143,7 +143,8 @@ export function sectionPayload(
         payload.reports = { units: unitField(root, 'reports') };
         break;
       case 'ceids':
-        payload.ceids = { units: unitField(root, 'ceids') };
+        /* 全局 CEID 与单元 CEID 同属事件段，一起提交（缺省时不带键，后端不补空字段） */
+        payload.ceids = { units: unitField(root, 'ceids'), globalCeids: equipment?.globalCeids };
         break;
       case 'constants':
         payload.constants = equipment?.constants ?? [];

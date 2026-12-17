@@ -122,7 +122,36 @@ final class OpsHandler extends HttpSupport {
         }
 
         String session = query.getOrDefault("session", "").trim();
+        String host = query.getOrDefault("host", "").trim();
         String format = query.getOrDefault("format", "json").trim().toLowerCase(Locale.ROOT);
+
+        if (!session.isEmpty() && !host.isEmpty()) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-target\"}");
+            return;
+        }
+
+        String perspective = query.getOrDefault("perspective", "").trim().toLowerCase(Locale.ROOT);
+        if (!perspective.isEmpty() && !"device".equals(perspective) && !"host".equals(perspective)) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-perspective\"}");
+            return;
+        }
+
+        /* history=1：回读磁盘上的对象日志，能翻到内存环（默认 5000 条）之外。
+           必须有明确的设备或主机目标——全局历史请直接读 logs/messages.jsonl。 */
+        String historyRaw = query.getOrDefault("history", "").trim().toLowerCase(Locale.ROOT);
+        boolean history;
+        if (historyRaw.isEmpty() || "0".equals(historyRaw) || "false".equals(historyRaw)) {
+            history = false;
+        } else if ("1".equals(historyRaw) || "true".equals(historyRaw)) {
+            history = true;
+        } else {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-history\"}");
+            return;
+        }
+        if (history && session.isEmpty() && host.isEmpty()) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-target\"}");
+            return;
+        }
 
         /* before 游标:只取时间早于该值的消息(翻旧账);stream/function 过滤报文类型 */
         Long beforeParam = longParam(query, "before");
@@ -133,6 +162,17 @@ final class OpsHandler extends HttpSupport {
         long before = beforeParam == null ? 0L : beforeParam;
         if (before < 0L) {
             respond(ex, 400, "{\"ok\":false,\"error\":\"bad-before\"}");
+            return;
+        }
+        /* beforeSeq：同一毫秒里有多条时靠序号再切一刀，翻页不漏记录 */
+        Long beforeSeqParam = longParam(query, "beforeSeq");
+        if (query.containsKey("beforeSeq") && beforeSeqParam == null) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-before-seq\"}");
+            return;
+        }
+        long beforeSeq = beforeSeqParam == null ? 0L : beforeSeqParam;
+        if (beforeSeq < 0L) {
+            respond(ex, 400, "{\"ok\":false,\"error\":\"bad-before-seq\"}");
             return;
         }
         Integer stream = intParam(query, "stream");
@@ -146,8 +186,11 @@ final class OpsHandler extends HttpSupport {
             return;
         }
 
+        MessageQuery messageQuery = new MessageQuery(session, host, perspective, direction,
+                before, beforeSeq, stream, function, (int) limit, history);
+
         if ("jsonl".equals(format)) {
-            String body = this.context.messagesJsonl((int) limit, session, direction, before, stream, function);
+            String body = this.context.messagesJsonl(messageQuery);
             if (body == null) {
                 respond(ex, 503, "{\"ok\":false,\"error\":\"message-log-unavailable\"}");
                 return;
@@ -161,7 +204,7 @@ final class OpsHandler extends HttpSupport {
             return;
         }
 
-        String body = this.context.messagesJson((int) limit, session, direction, before, stream, function);
+        String body = this.context.messagesJson(messageQuery);
         if (body == null) {
             respond(ex, 503, "{\"ok\":false,\"error\":\"message-log-unavailable\"}");
             return;

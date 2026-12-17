@@ -5,18 +5,25 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.util.function.Consumer;
 
-import com.shimizukenta.secssim.app.session.SessionSpec;
 import com.shimizukenta.secs.SecsCommunicator;
 import com.shimizukenta.secs.SecsMessage;
 import com.shimizukenta.secs.hsmsss.HsmsSsCommunicator;
 import com.shimizukenta.secs.hsmsss.HsmsSsCommunicatorConfig;
 import com.shimizukenta.secs.hsmsss.HsmsSsProtocol;
+import com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpCommunicator;
+import com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpCommunicatorConfig;
+import com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpReceiverCommunicator;
+import com.shimizukenta.secs.secs1ontcpip.Secs1OnTcpIpReceiverCommunicatorConfig;
+import com.shimizukenta.secssim.app.session.Secs1Options;
+import com.shimizukenta.secssim.app.session.SessionProtocol;
+import com.shimizukenta.secssim.app.session.SessionSpec;
 
 /**
- * HSMS 连接：按会话规格把通信器建起来。
+ * 会话连接器：按会话规格把通信器建起来（HSMS-SS 或 SECS-I over TCP）。
  *
- * <p>协议（主动/被动）、地址、deviceId、超时都在这里定，
- * 会话层只管"开"与"关"。</p>
+ * <p>协议、主动/被动、地址、deviceId、超时都在这里定，会话层只管"开"与"关"。
+ * 两条协议栈的对外接口都是 {@link SecsCommunicator}，所以会话层的监听、分发、
+ * 报文发布完全不区分协议。</p>
  *
  * <p>这里还负责两件"设备必须诚实"的事：</p>
  * <ul>
@@ -27,10 +34,10 @@ import com.shimizukenta.secs.hsmsss.HsmsSsProtocol;
  *       否则现场排障时 {"设备起来了但连不上"} 没有任何线索。</li>
  * </ul>
  */
-final class HsmsConnector {
+final class SessionConnector {
 
     /**
-     * 周期链路测试间隔（秒）。
+     * 周期链路测试间隔（秒），仅 HSMS 有意义。
      *
      * <p>E37 允许任一端发起 LINKTEST。默认关闭时，主机断电/拔网线（TCP 半开，
      * 没有 FIN/RST）会让本端读线程永久阻塞、状态永远 SELECTED——界面显示在线，
@@ -41,15 +48,16 @@ final class HsmsConnector {
     /** 会话规格。 */
     private final SessionSpec spec;
 
-    HsmsConnector(SessionSpec spec) {
+    SessionConnector(SessionSpec spec) {
         this.spec = spec;
     }
 
     /**
      * 建立通信器并挂上监听。
      *
-     * <p>监听器在 {@code open()} <b>之前</b>注册：主动端的 SELECT 可能在 open 返回前就完成，
-     * 之后再注册会漏掉那一次状态迁移（表现为"已经连上但 hasPeer 一直是 false"）。</p>
+     * <p>监听器在 {@code open()} <b>之前</b>注册：主动端的 SELECT（HSMS）或对端接入
+     * （SECS-I）可能在 open 返回前就完成，之后再注册会漏掉那一次状态迁移
+     * （表现为"已经连上但 hasPeer 一直是 false"）。</p>
      *
      * @param onReceiveRaw      收到的每一条 DATA 帧（含 W 位应答；仅用于报文监控，不参与分发）
      * @param onReceive         收到主机报文（已由应答管理器过滤，只含 primary）
@@ -59,24 +67,19 @@ final class HsmsConnector {
      * @return 通信器
      * @throws IOException 连接失败
      */
-    SecsCommunicator open(java.util.function.Consumer<SecsMessage> onReceiveRaw,
-                          java.util.function.Consumer<SecsMessage> onReceive,
-                          java.util.function.Consumer<SecsMessage> onSent,
-                          java.util.function.Consumer<Boolean> onState,
+    SecsCommunicator open(Consumer<SecsMessage> onReceiveRaw,
+                          Consumer<SecsMessage> onReceive,
+                          Consumer<SecsMessage> onSent,
+                          Consumer<Boolean> onState,
                           Consumer<Throwable> onProtocolFailure) throws IOException {
-        HsmsSsCommunicatorConfig config = new HsmsSsCommunicatorConfig();
-        config.protocol(this.spec.passive() ? HsmsSsProtocol.PASSIVE : HsmsSsProtocol.ACTIVE);
-        config.socketAddress(new InetSocketAddress(this.spec.bindHost(), this.spec.port()));
-        config.deviceId(this.spec.deviceId());
-        config.isEquip(true);
-        config.linktest(LINKTEST_SECONDS);
-        applyTimeouts(config.timeout(), this.spec.timeouts());
-
         if (this.spec.passive()) {
             requireBindable();
         }
 
-        SecsCommunicator comm = HsmsSsCommunicator.newInstance(config);
+        SecsCommunicator comm = this.spec.protocol().isSecs1()
+                ? newSecs1Communicator()
+                : newHsmsCommunicator();
+
         comm.addSecsLogListener(log -> {
             if (onProtocolFailure == null) {
                 return;
@@ -106,6 +109,61 @@ final class HsmsConnector {
             throw e;
         }
         return comm;
+    }
+
+    /** HSMS-SS 通信器（E37.1）。 */
+    private SecsCommunicator newHsmsCommunicator() {
+        HsmsSsCommunicatorConfig config = new HsmsSsCommunicatorConfig();
+        config.protocol(this.spec.passive() ? HsmsSsProtocol.PASSIVE : HsmsSsProtocol.ACTIVE);
+        config.socketAddress(new InetSocketAddress(this.spec.bindHost(), this.spec.port()));
+        config.deviceId(this.spec.deviceId());
+        config.isEquip(true);
+        config.linktest(LINKTEST_SECONDS);
+        applyTimeouts(config.timeout(), this.spec.timeouts());
+        return HsmsSsCommunicator.newInstance(config);
+    }
+
+    /**
+     * SECS-I over TCP 通信器（E4）。
+     *
+     * <p>被动端（设备监听）用接收器：绑端口等对端连进来；主动端用连接器：连到目标地址，
+     * 断了按 {@code reconnectSeconds} 自动重连。两边的 {@code isEquip(true)} 决定
+     * 发出报文的 R-bit（E4：设备置 1，主机置 0）。</p>
+     */
+    private SecsCommunicator newSecs1Communicator() {
+        Secs1Options options = this.spec.secs1();
+        InetSocketAddress address = new InetSocketAddress(this.spec.bindHost(), this.spec.port());
+
+        if (this.spec.passive()) {
+            Secs1OnTcpIpReceiverCommunicatorConfig config = new Secs1OnTcpIpReceiverCommunicatorConfig();
+            config.socketAddress(address);
+            applySecs1(config, options);
+            return Secs1OnTcpIpReceiverCommunicator.newInstance(config);
+        }
+
+        Secs1OnTcpIpCommunicatorConfig config = new Secs1OnTcpIpCommunicatorConfig();
+        config.socketAddress(address);
+        applySecs1(config, options);
+        return Secs1OnTcpIpCommunicator.newInstance(config);
+    }
+
+    /** SECS-I 专属参数：主从位、重试次数与 T1/T2/T4。 */
+    private void applySecs1(com.shimizukenta.secs.secs1.Secs1CommunicatorConfig config,
+                            Secs1Options options) {
+        config.deviceId(this.spec.deviceId());
+        config.isEquip(true);
+        config.isMaster(options.master());
+        config.retry(options.retry());
+        applyTimeouts(config.timeout(), this.spec.timeouts());
+        if (options.t1() != null) {
+            config.timeout().t1(options.t1().floatValue());
+        }
+        if (options.t2() != null) {
+            config.timeout().t2(options.t2().floatValue());
+        }
+        if (options.t4() != null) {
+            config.timeout().t4(options.t4().floatValue());
+        }
     }
 
     /**
@@ -147,5 +205,10 @@ final class HsmsConnector {
         if (timeouts.t8() != null) {
             timeout.t8(timeouts.t8().floatValue());
         }
+    }
+
+    /** 当前会话是否 SECS-I（诊断/测试用）。 */
+    boolean isSecs1() {
+        return this.spec.protocol() == SessionProtocol.SECS1_TCP;
     }
 }

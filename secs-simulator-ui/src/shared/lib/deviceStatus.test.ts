@@ -38,6 +38,13 @@ describe('deviceStatus 四态判据', () => {
     expect(deviceStatus({ state: 'OPEN', controlState: 'ONLINE' })).toBe('online');
   });
 
+  it('连上后被下线（hasPeer=true 且 OFFLINE）仍是离线，保留上线入口', () => {
+    expect(deviceStatus({ state: 'OPEN', controlState: 'OFFLINE', hasPeer: true })).toBe('offline');
+    /* 没连过主机时同样是 OFFLINE，但那是「启动」（等主机连进来），不该给上线按钮 */
+    expect(deviceStatus({ state: 'OPEN', controlState: 'OFFLINE', hasPeer: false })).toBe('started');
+    expect(deviceStatus({ state: 'OPEN', controlState: 'OFFLINE' })).toBe('started');
+  });
+
   it('四档都有中文名与提示', () => {
     for (const status of ['stopped', 'started', 'offline', 'online'] as const) {
       expect(DEVICE_STATUS_LABEL[status]).not.toBe('');

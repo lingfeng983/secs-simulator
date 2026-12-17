@@ -1208,9 +1208,14 @@ paths:
                 deviceId: { type: integer }
                 autoReconnect: { type: boolean }
                 connect: { type: boolean, default: true, description: 是否立即建链；false 时只建实例，停在断开态 }
+                protocol:
+                  type: string
+                  enum: [hsms-ss, secs1-tcp]
+                  default: hsms-ss
+                  description: 传输协议；缺省 HSMS-SS（E37.1），secs1-tcp 为 SECS-I over TCP（E4）
       responses:
         '201': { description: 已创建（body 带 hostId，即本次请求创建的实例） }
-        '400': { description: 请求体非法（空、超限、非对象、目标不合法） }
+        '400': { description: 请求体非法（空、超限、非对象、目标不合法、协议未知） }
         '409': { description: 标识冲突 }
         '502': { description: 端口被占 / 编译不过等创建失败 }
   /api/v2/hosts/{hostId}:
@@ -1222,6 +1227,35 @@ paths:
       responses:
         '200': { description: 状态 }
         '404': { description: 主机不存在 }
+    put:
+      tags: [host-sims]
+      summary: 保存主机设置（名称 / 目标 / 协议）
+      description: |
+        名称是热生效（不涨设置版本）；目标（地址 / 端口 / Device ID / 协议）变了才升
+        设置版本并标记「待生效」，由 POST .../apply 重建链路。
+        响应带 `changed`、`needsReconnect`、`settingRevision`、`appliedRevision`。
+      parameters:
+        - { name: hostId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, host, port, deviceId]
+              properties:
+                name: { type: string }
+                host: { type: string }
+                port: { type: integer }
+                deviceId: { type: integer }
+                protocol:
+                  type: string
+                  enum: [hsms-ss, secs1-tcp]
+                  description: 缺省/空白表示不改协议
+      responses:
+        '200': { description: 已保存 }
+        '400': { description: 请求体非法或协议未知 }
+        '404': { description: 主机不存在 }
+        '502': { description: 保存失败 }
     delete:
       tags: [host-sims]
       summary: 删除主机（显式销毁；建议先断开）
@@ -1635,15 +1669,30 @@ paths:
   /api/v1/messages:
     get:
       tags: [messages]
-      summary: 最近报文历史（支持 before 游标与报文类型过滤）
+      summary: 报文历史（支持按设备/主机、视角、before 游标与报文类型过滤）
       description: |
-        内存保留最近 5000 条;`format=jsonl` 返回可下载的 JSON Lines。
+        默认读内存环（最近 5000 条）；`format=jsonl` 返回可下载的 JSON Lines。
         `before` 是翻旧账的游标:只返回时间早于该 epoch 毫秒的报文,
         配合 `stream`/`function` 可以只翻某一类报文的历史。
+
+        按对象查详细进出日志：指定 `session`（设备）或 `host`（主机实例）后，
+        可用 `history=1` 回读磁盘上的对象日志（`logs/devices/<会话>.jsonl` /
+        `logs/hosts/<主机实例>.jsonl`，含轮转历史），能翻到内存环之外。
+        两份文件各自按对象视角记录：设备文件 `in` = 设备收到，主机文件 `in` = 主机收到。
+        翻页把上一页最旧那条的 `nextBefore`/`nextSeq` 作为下一页的 `before`/`beforeSeq`。
       parameters:
         - name: session
           in: query
           schema: { type: string }
+          description: 设备会话 id；与 host 互斥
+        - name: host
+          in: query
+          schema: { type: string }
+          description: 主机实例 id；与 session 互斥
+        - name: perspective
+          in: query
+          schema: { type: string, enum: [device, host] }
+          description: 只看某个视角的记录；缺省不过滤
         - name: direction
           in: query
           schema: { type: string, enum: [in, out] }
@@ -1657,12 +1706,22 @@ paths:
           in: query
           schema: { type: integer, format: int64, minimum: 0 }
           description: 只取时间早于该值的消息;缺省不限制
+        - name: beforeSeq
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+          description: 同一毫秒内的次序号游标（与 before 配合精确翻页）;缺省不限制
         - name: stream
           in: query
           schema: { type: integer }
         - name: function
           in: query
           schema: { type: integer }
+        - name: history
+          in: query
+          schema: { type: boolean, default: false }
+          description: |
+            为 true 时回读磁盘上的对象日志（必须同时给 session 或 host）。
+            响应带 `source:"file"`、`hasMore`、`nextBefore`、`nextSeq`。
       responses:
         '200':
           description: JSON 历史或 JSONL 附件
@@ -2250,6 +2309,9 @@ components:
         controlState:
           type: string
           enum: [OFFLINE, COMMUNICATING, ONLINE]
+        hasPeer:
+          type: boolean
+          description: 是否已与主机建链（SELECTED）；与 controlState=OFFLINE 合看可区分「未连接」与「已连接后被下线」
         device: { type: string }
         units: { type: integer }
         lastError: { type: string }
@@ -2499,7 +2561,10 @@ components:
           items:
             type: object
             properties:
+              seq: { type: integer, format: int64 }
               sessionId: { type: string }
+              hostId: { type: string }
+              perspective: { type: string, enum: [device, host] }
               direction: { type: string, enum: [in, out] }
               stream: { type: integer }
               function: { type: integer }
@@ -2509,6 +2574,21 @@ components:
         total: { type: integer }
         limit: { type: integer }
         truncated: { type: boolean }
+        source:
+          type: string
+          enum: [memory, file]
+          description: 本次结果来自内存环还是磁盘上的对象日志（仅 history=1 时出现）
+        hasMore:
+          type: boolean
+          description: 还有更早的命中记录（仅 history=1 时出现）
+        nextBefore:
+          type: integer
+          format: int64
+          description: 下一页的时间游标（本页最旧那条的 at；仅 history=1 时出现）
+        nextSeq:
+          type: integer
+          format: int64
+          description: 下一页的次序号游标（本页最旧那条的 seq；仅 history=1 时出现）
     SentMessageResult:
       type: object
       required: [ok, stream, function, wbit, sentSml, timedOut, elapsedMs]

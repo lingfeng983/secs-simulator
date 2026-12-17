@@ -155,7 +155,12 @@ final class DeviceBatchActions {
                 continue;
             }
             ConfigStore.Entry target = entries.get(name);
-            if (target == null) {
+            /* 并发基准必须取 config_document.updated_at（与 saveDocument 比对的是同一列）。
+               entries 里的 modifiedMs 来自 device.updated_at：它在 touchDevice 那一句用
+               独立的时间戳写，同毫秒时可能比正文的 updated_at 小，拿它做 If-Match 会让
+               刚建好的设备被 saveDocument 判成「被其他操作修改过」而 409。 */
+            Long currentModifiedMs = target == null ? null : this.configs.modifiedMs(name);
+            if (target == null || currentModifiedMs == null) {
                 items.add(item(key, false, 404, "unknown-device", "配置不存在: " + name));
                 continue;
             }
@@ -183,7 +188,7 @@ final class DeviceBatchActions {
                 items.add(item(key, false, 422, "config-invalid", String.join("; ", problems)));
                 continue;
             }
-            ConfigResult saved = this.configs.save(name, rewritten, target.modifiedMs(), "");
+            ConfigResult saved = this.configs.save(name, rewritten, currentModifiedMs, "");
             boolean ok = saved.outcome() == ConfigOutcome.OK;
             if (ok) {
                 succeeded++;
@@ -207,9 +212,9 @@ final class DeviceBatchActions {
         if (entries.containsKey(withSuffix)) {
             return withSuffix;
         }
-        var session = this.devices.sessionOf(key);
-        String configName = session == null ? "" : session.configName();
-        if (configName != null && entries.containsKey(configName)) {
+        /* 键可能是会话 id（界面勾选的设备就是会话 id）：经启动器换算成配置文件名 */
+        String configName = this.devices.configNameOf(key);
+        if (!configName.isEmpty() && entries.containsKey(configName)) {
             return configName;
         }
         return null;

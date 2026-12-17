@@ -200,6 +200,34 @@ class HttpApiServerTest {
             }
 
             @Override
+            public String messagesJson(MessageQuery query) {
+                if (query.history()) {
+                    if (!HttpApiServerTest.this.messagesAvailable) {
+                        return null;
+                    }
+                    HttpApiServerTest.this.messageQueries.add("history:" + query.hostId() + ":"
+                            + query.sessionId() + ":" + query.beforeMs() + ":" + query.beforeSeq()
+                            + ":" + query.limit());
+                    return "{\"messages\":[],\"total\":0,\"limit\":" + query.limit()
+                            + ",\"truncated\":false,\"source\":\"file\"}";
+                }
+                return this.messagesJson(query.limit(), query.sessionId(), query.direction());
+            }
+
+            @Override
+            public String messagesJsonl(MessageQuery query) {
+                if (query.history()) {
+                    if (!HttpApiServerTest.this.messagesAvailable) {
+                        return null;
+                    }
+                    HttpApiServerTest.this.messageQueries.add("history-jsonl:" + query.hostId() + ":"
+                            + query.sessionId() + ":" + query.limit());
+                    return "{\"sessionId\":\"s1\",\"direction\":\"in\"}\n";
+                }
+                return this.messagesJsonl(query.limit(), query.sessionId(), query.direction());
+            }
+
+            @Override
             public String auditJson(int limit) {
                 return "{\"audit\":[{\"actor\":\"local\",\"role\":\"admin\","
                         + "\"action\":\"trigger-ceid\",\"target\":\"s1\"}],\"limit\":" + limit + "}";
@@ -756,6 +784,40 @@ class HttpApiServerTest {
         assertEquals(400, get("/api/v1/messages?limit=x", null).statusCode());
         assertEquals(400, get("/api/v1/messages?direction=sideways", null).statusCode());
         assertEquals(400, get("/api/v1/messages?format=xml", null).statusCode());
+        /* 设备与主机不能同时指定：一条记录只会属于其中一个对象 */
+        assertEquals(400, get("/api/v1/messages?session=s1&host=h1", null).statusCode());
+        assertEquals(400, get("/api/v1/messages?perspective=sideways", null).statusCode());
+        assertEquals(400, get("/api/v1/messages?history=maybe", null).statusCode());
+        assertEquals(400, get("/api/v1/messages?history=1", null).statusCode());
+        assertEquals(400, get("/api/v1/messages?beforeSeq=x", null).statusCode());
+    }
+
+    @Test
+    void messagesHistoryReadsObjectLogs() throws Exception {
+        HttpResponse<String> byDevice = get(
+                "/api/v1/messages?session=s1&history=1&limit=20&before=1700000000000&beforeSeq=42", null);
+        assertEquals(200, byDevice.statusCode(), byDevice.body());
+        assertTrue(byDevice.body().contains("\"source\":\"file\""), byDevice.body());
+
+        HttpResponse<String> byHost = get("/api/v1/messages?host=h1&history=1&limit=5", null);
+        assertEquals(200, byHost.statusCode(), byHost.body());
+
+        HttpResponse<String> export = get(
+                "/api/v1/messages?format=jsonl&host=h1&history=1&limit=5", null);
+        assertEquals(200, export.statusCode(), export.body());
+
+        assertEquals(List.of(
+                "history::s1:1700000000000:42:20",
+                "history:h1::0:0:5",
+                "history-jsonl:h1::5"), this.messageQueries);
+    }
+
+    @Test
+    void messagesFilterByHostAndPerspective() throws Exception {
+        HttpResponse<String> byHost = get("/api/v1/messages?host=h1&limit=10", null);
+        assertEquals(200, byHost.statusCode(), byHost.body());
+        /* 内存环路径仍走旧的按会话/方向查询（假实现记录的是 legacy 参数） */
+        assertEquals(List.of("json:10::"), this.messageQueries);
     }
 
     @Test

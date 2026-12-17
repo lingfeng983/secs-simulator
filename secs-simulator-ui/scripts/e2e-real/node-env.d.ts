@@ -10,3 +10,12 @@
 declare const process: {
   env: Record<string, string | undefined>;
 };
+
+/** CSV 导入导出用例用到的最小 Node 片段：只读文件与小段编码。 */
+declare const Buffer: {
+  from(input: string, encoding?: string): any;
+};
+
+declare module 'node:fs' {
+  export function readFileSync(path: string, encoding: string): string;
+}

@@ -8,6 +8,21 @@
 import type { ApiClientHostsV2, HostPlan, SentMessageResult } from './types';
 import { ApiError, apiUrl, readJson, request, requireText } from './base';
 
+/** 主机实例支持的协议（与后端 SessionProtocol 同值域）。 */
+export type HostProtocol = 'hsms-ss' | 'secs1-tcp';
+
+/** SECS-I over TCP 专属参数（SEMI E4）。 */
+export interface HostSecs1Options {
+  /** 主站位：只有主站发起 ENQ 与报文；默认 true。 */
+  master?: boolean;
+  /** 失败重试次数；默认 3。 */
+  retry?: number;
+  /** 握手/块超时（秒）；缺省用协议层默认。 */
+  t1?: number;
+  t2?: number;
+  t4?: number;
+}
+
 /** 一个主机实例（v2：与设备无关）。 */
 export interface HostV2 {
   id: string;
@@ -22,6 +37,10 @@ export interface HostV2 {
   nextRetryAt: number;
   settingRevision: number;
   appliedRevision: number;
+  /** 协议：hsms-ss（缺省，兼容老后端）或 secs1-tcp。 */
+  protocol?: HostProtocol | string;
+  /** SECS-I 参数（仅 secs1-tcp 有意义）。 */
+  secs1?: HostSecs1Options;
   /** v1 兼容字段（恒为 target/true/空串）。 */
   session?: string;
   mode?: string;
@@ -101,6 +120,14 @@ async function assertOk(response: Response, fallback: string): Promise<void> {
   );
 }
 
+/** 新建主机失败时后端错误码 → 界面文案（连不上是现场最常见的一种）。 */
+const CREATE_ERROR_TEXT: Record<string, string> = {
+  'open-failed': '连接失败：目标地址与端口没有响应，主机未创建',
+  'bad-target': '目标地址或端口不合法',
+  'bad-protocol': '不支持的协议',
+  'bad-body': '请求内容不合法',
+};
+
 export const hostsV2Api: HostsV2Api = {
   async hostsV2() {
     const body = await readJson<{ hosts?: HostV2[] }>(await request(apiUrl('/api/v2/hosts')));
@@ -115,7 +142,9 @@ export const hostsV2Api: HostsV2Api = {
       }, 30_000),
     );
     if (!body.ok) {
-      throw new ApiError(200, 'host-create-failed', body.error ?? '新建主机失败');
+      /* 后端错误码是给程序看的：弹框把 message 直接显示给用户，这里换成能看懂的话 */
+      const text = CREATE_ERROR_TEXT[body.error ?? ''] ?? '新建主机失败';
+      throw new ApiError(200, 'host-create-failed', text);
     }
     /* 主机 id 是后面所有操作的钥匙：缺了就当场失败，别拿空串去拼 URL */
     return requireText(body.hostId, '主机实例 id');

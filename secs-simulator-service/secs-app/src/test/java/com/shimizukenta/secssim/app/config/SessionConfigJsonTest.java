@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Test;
 
 import com.shimizukenta.secssim.app.session.SessionSpec;
 import com.shimizukenta.secssim.app.session.HsmsTimeouts;
+import com.shimizukenta.secssim.app.session.Secs1Options;
+import com.shimizukenta.secssim.app.session.SessionProtocol;
 import com.shimizukenta.secssim.app.session.TraceLimits;
 import com.shimizukenta.secssim.core.compile.CompilationResult;
 import com.shimizukenta.secssim.core.compile.Issue;
@@ -422,6 +424,59 @@ class SessionConfigJsonTest {
                 new SessionSpec("t", true, "127.0.0.1", 5010, 1, 3L, twoChambers()),
                 EventSchedule.empty(), 20);
         assertFalse(SessionConfigJson.toJson(noTimeouts).contains("\"timeouts\""));
+    }
+
+    @Test
+    void secs1ProtocolAndOptionsSurviveRoundTrip() {
+        SessionSpec spec = new SessionSpec("t", true, "127.0.0.1", 5010, 1, 3L, twoChambers(),
+                HsmsTimeouts.DEFAULTS, TraceLimits.DEFAULTS, SessionProtocol.SECS1_TCP,
+                new Secs1Options(false, 5, 2.0, 20.0, 60.0));
+        SessionConfig config = new SessionConfig(spec, EventSchedule.empty(), 20);
+
+        String json = SessionConfigJson.toJson(config);
+        assertTrue(json.contains("\"protocol\"") && json.contains("secs1-tcp"),
+                "协议必须落进配置: " + json);
+        assertTrue(json.contains("\"secs1\""), "SECS-I 参数必须能往返: " + json);
+
+        SessionConfig parsed = SessionConfigJson.parse(json);
+        assertEquals(SessionProtocol.SECS1_TCP, parsed.spec().protocol());
+        assertEquals(new Secs1Options(false, 5, 2.0, 20.0, 60.0), parsed.spec().secs1());
+        assertEquals(json, SessionConfigJson.toJson(parsed), "往返后正文必须稳定");
+
+        /* 默认协议不写 protocol 键：旧配置文件往返不引入噪音 */
+        SessionConfig plain = new SessionConfig(
+                new SessionSpec("t", true, "127.0.0.1", 5010, 1, 3L, twoChambers()),
+                EventSchedule.empty(), 20);
+        assertFalse(SessionConfigJson.toJson(plain).contains("\"protocol\""),
+                SessionConfigJson.toJson(plain));
+        assertFalse(SessionConfigJson.toJson(plain).contains("\"secs1\""));
+        assertEquals(SessionProtocol.HSMS_SS, SessionConfigJson.parse(
+                SessionConfigJson.toJson(plain)).spec().protocol());
+    }
+
+    @Test
+    void rejectsUnknownProtocolAndNegativeRetry() {
+        com.shimizukenta.secssim.app.config.ConfigException badProtocol =
+                assertThrows(com.shimizukenta.secssim.app.config.ConfigException.class,
+                        () -> SessionConfigJson.parse("""
+                                {"schemaVersion": 7,
+                                 "session": {"id": "t", "passive": true, "port": 5010, "deviceId": 1,
+                                             "protocol": "carrier-pigeon"},
+                                 "equipment": {"name": "T", "idSpace": {}, "units": [{ "unitId": 1, "name": "CH1", "svids": [], "reports": [], "ceids": [] }]},
+                                 "events": {"plans": []}}
+                                """));
+        assertTrue(badProtocol.getMessage().contains("未知协议"), badProtocol.getMessage());
+
+        com.shimizukenta.secssim.app.config.ConfigException badRetry =
+                assertThrows(com.shimizukenta.secssim.app.config.ConfigException.class,
+                        () -> SessionConfigJson.parse("""
+                                {"schemaVersion": 7,
+                                 "session": {"id": "t", "passive": true, "port": 5010, "deviceId": 1,
+                                             "protocol": "secs1-tcp", "secs1": {"retry": -1}},
+                                 "equipment": {"name": "T", "idSpace": {}, "units": [{ "unitId": 1, "name": "CH1", "svids": [], "reports": [], "ceids": [] }]},
+                                 "events": {"plans": []}}
+                                """));
+        assertTrue(badRetry.getMessage().contains("retry"), badRetry.getMessage());
     }
 
     @Test

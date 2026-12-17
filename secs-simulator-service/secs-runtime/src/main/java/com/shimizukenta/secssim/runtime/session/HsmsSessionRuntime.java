@@ -111,7 +111,7 @@ public final class HsmsSessionRuntime implements SessionRuntime {
     private final SessionMetrics metrics;
 
     /** HSMS 连接。 */
-    final HsmsConnector connector;
+    final SessionConnector connector;
 
     /** 事件心跳。 */
     final EventTicker ticker;
@@ -294,7 +294,7 @@ public final class HsmsSessionRuntime implements SessionRuntime {
            而不是装载时那份不可变的 schedule；片内事件标记由 CycleRunner 补齐（M3），
            所以 previewBuilder 在 cycleRunner 之后创建。 */
         this.notifier = new SessionNotifier(spec.id(), this.msgRate);
-        this.connector = new HsmsConnector(spec);
+        this.connector = new SessionConnector(spec);
         this.ticker = new EventTicker("events-" + spec.id());
         this.edits = new RuntimeEditsFacade(this.catalog, () -> this.model, () -> this.pinnedValues);
         this.constantStore = new ConstantStore(this.constants);
@@ -923,7 +923,7 @@ public final class HsmsSessionRuntime implements SessionRuntime {
 
     /**
      * 记下会话级错误（含协议层日志里的异常）：协议层把 bind 失败/超时塞进日志队列，
-     * HsmsConnector 把 Throwable 转到这里，界面与 lastError 才看得见。
+     * SessionConnector 把 Throwable 转到这里，界面与 lastError 才看得见。
      */
     void recordFailure(Throwable e) {
         this.diagnostics.recordFailure(e);

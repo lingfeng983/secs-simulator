@@ -46,11 +46,23 @@ export const messageApi: MessageApi = {
     if (opts?.before !== undefined && opts.before > 0) {
       query.set('before', String(opts.before));
     }
+    if (opts?.beforeSeq !== undefined && opts.beforeSeq > 0) {
+      query.set('beforeSeq', String(opts.beforeSeq));
+    }
     if (opts?.stream !== undefined) {
       query.set('stream', String(opts.stream));
     }
     if (opts?.function !== undefined) {
       query.set('function', String(opts.function));
+    }
+    if (opts?.host !== undefined && opts.host !== '') {
+      query.set('host', opts.host);
+    }
+    if (opts?.perspective !== undefined) {
+      query.set('perspective', opts.perspective);
+    }
+    if (opts?.history === true) {
+      query.set('history', '1');
     }
     const body = await readJson<Partial<MessagePage>>(
       await request(apiUrl(`/api/v1/messages?${query}`)),
@@ -61,6 +73,10 @@ export const messageApi: MessageApi = {
       total: body.total ?? 0,
       limit: body.limit ?? limit,
       truncated: body.truncated ?? false,
+      source: body.source === 'file' ? 'file' : 'memory',
+      hasMore: body.hasMore === true,
+      nextBefore: body.nextBefore ?? 0,
+      nextSeq: body.nextSeq ?? 0,
     };
   },
   async audit(limit, filters?: AuditFilters) {

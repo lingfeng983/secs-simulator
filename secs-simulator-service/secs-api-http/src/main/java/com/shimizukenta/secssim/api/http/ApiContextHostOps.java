@@ -36,6 +36,18 @@ public interface ApiContextHostOps {
         return openHostV2(name, host, port, deviceId, autoReconnect);
     }
 
+    /**
+     * v2：新建主机，并指定传输协议（{@code hsms-ss} / {@code secs1-tcp}）。
+     *
+     * <p>默认实现退回不带协议的旧重载（测试桩保持原行为）。</p>
+     *
+     * @param protocol 协议标识；空表示默认 HSMS-SS
+     */
+    default ApiContext.HostOpenResult openHostV2(String name, String host, int port, int deviceId,
+                                                boolean autoReconnect, boolean connect, String protocol) {
+        return openHostV2(name, host, port, deviceId, autoReconnect, connect);
+    }
+
     /** v2：单主机状态。 */
     default String hostV2Json(String hostId) {
         return null;
@@ -80,6 +92,22 @@ public interface ApiContextHostOps {
             default -> 502;
         };
         return new HostSaveResult(status, "{\"ok\":" + (outcome == SessionOutcome.OK) + "}");
+    }
+
+    /**
+     * v2：保存主机名称、连接目标与协议。
+     *
+     * @param hostId   主机实例 id
+     * @param name     名称
+     * @param host     目标地址
+     * @param port     目标端口
+     * @param deviceId Device ID
+     * @param protocol 协议；空/空白表示不改（旧客户端不带这个字段）
+     * @return 状态码 + JSON
+     */
+    default HostSaveResult saveHostSettingsV2(String hostId, String name, String host, int port,
+                                              int deviceId, String protocol) {
+        return saveHostSettingsV2(hostId, name, host, port, deviceId);
     }
 
     /** v2：删除主机。 */

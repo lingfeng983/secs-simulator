@@ -123,6 +123,28 @@ public interface ApiContextObservationOps {
     }
 
     /**
+     * 报文历史（按查询条件）：内存环或磁盘上的对象日志。
+     *
+     * <p>默认实现退回旧的「按会话/方向」三参版本，测试里的假实现不需要全改。</p>
+     *
+     * @param query 查询条件
+     * @return JSON 文本；报文日志不可用时返回 {@code null}
+     */
+    default String messagesJson(MessageQuery query) {
+        return query.history() ? null : this.messagesJson(query.limit(), query.sessionId(), query.direction());
+    }
+
+    /**
+     * 报文历史（JSON Lines，按查询条件）。
+     *
+     * @param query 查询条件
+     * @return 每行一个 JSON 对象；报文日志不可用时返回 {@code null}
+     */
+    default String messagesJsonl(MessageQuery query) {
+        return query.history() ? null : this.messagesJsonl(query.limit(), query.sessionId(), query.direction());
+    }
+
+    /**
      * 最近审计记录。
      *
      * @param limit 最多返回条数

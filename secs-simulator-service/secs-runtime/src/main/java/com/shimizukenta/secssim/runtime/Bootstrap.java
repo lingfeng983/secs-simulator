@@ -424,7 +424,8 @@ public final class Bootstrap {
                     case "add" -> hsms.addEventPlan(RuntimeEdits.parseEventPlan(row.bodyJson()));
                     case "update" -> hsms.updateEventPlan(row.key(),
                             RuntimeEdits.parseEventPlan(row.bodyJson()));
-                    case "remove" -> hsms.removeEventPlan(row.key());
+                    /* 表 CHECK 只允许 add/update/delete；"remove" 是历史写法，读回时一并认 */
+                    case "delete", "remove" -> hsms.removeEventPlan(row.key());
                     default -> Log.error("忽略未知计划覆盖 op=" + row.op() + "(" + row.key() + ")", null);
                 }
             }
@@ -450,7 +451,7 @@ public final class Bootstrap {
                     switch (op) {
                         case "add" -> hsms.addCeid(RuntimeEdits.parseCeid(bodyJson));
                         case "update" -> hsms.updateCeid(RuntimeEdits.parseCeid(bodyJson));
-                        case "remove" -> hsms.removeCeid(key);
+                        case "delete", "remove" -> hsms.removeCeid(key);
                         default -> { }
                     }
                 }
@@ -458,7 +459,7 @@ public final class Bootstrap {
                     switch (op) {
                         case "add" -> hsms.addReport(RuntimeEdits.parseReport(bodyJson));
                         case "update" -> hsms.updateReport(RuntimeEdits.parseReport(bodyJson));
-                        case "remove" -> hsms.removeReport(key);
+                        case "delete", "remove" -> hsms.removeReport(key);
                         default -> { }
                     }
                 }
@@ -466,7 +467,7 @@ public final class Bootstrap {
                     switch (op) {
                         case "add" -> hsms.addSvid(RuntimeEdits.parseSvid(bodyJson));
                         case "update" -> hsms.updateSvid(RuntimeEdits.parseSvid(bodyJson));
-                        case "remove" -> hsms.removeSvid(key);
+                        case "delete", "remove" -> hsms.removeSvid(key);
                         default -> { }
                     }
                 }

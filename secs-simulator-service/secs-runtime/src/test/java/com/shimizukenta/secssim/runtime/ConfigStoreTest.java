@@ -85,6 +85,29 @@ class ConfigStoreTest {
         assertTrue(json.contains("\"modifiedMs\":"), json);
     }
 
+    /**
+     * 列表里的 modifiedMs 必须就是 If-Match 的基准（config_document.updated_at）。
+     *
+     * <p>批量同步配置拿目录里的 modifiedMs 当 If-Match 写回；它若取 device.updated_at
+     * （touchDevice 另取时间戳写），与正文的 updated_at 差 1ms 就会让刚建的设备 409。</p>
+     */
+    @Test
+    void listModifiedMsMatchesIfMatchBaseline() throws Exception {
+        write("line1.json", config("line1"));
+        write("line1.json", config("line1").replace("\"port\": 5010", "\"port\": 5110"));
+
+        var doc = this.repo.readDocument("line1").orElseThrow();
+        ConfigStore.Entry entry = this.store.list().stream()
+                .filter(e -> e.name().equals("line1.json")).findFirst().orElseThrow();
+        assertEquals(doc.updatedAt(), entry.modifiedMs(), "目录 modifiedMs 应等于正文 updated_at");
+        assertEquals(this.store.modifiedMs("line1.json"), Long.valueOf(entry.modifiedMs()));
+
+        /* 拿目录值当 If-Match 保存必须成功（而不是被当成冲突） */
+        String next = config("line1").replace("\"port\": 5010", "\"port\": 5120");
+        assertEquals(ConfigOutcome.OK, this.store.save("line1.json", next, entry.modifiedMs()).outcome());
+        assertEquals(Long.valueOf(3L), this.store.revision("line1.json"));
+    }
+
     @Test
     void listJsonCarriesPortAndRevision() throws Exception {
         write("line1.json", config("line1"));
@@ -117,6 +140,35 @@ class ConfigStoreTest {
         /* 回滚不删历史：v2 仍然读得到，且回滚本身产生了 v3 */
         assertEquals(Long.valueOf(3L), this.store.revision("line1.json"));
         assertTrue(this.store.revisionJson("line1.json", 2) != null, "被回滚掉的那一版也要留在历史里");
+    }
+
+    @Test
+    void revertAlwaysCreatesANewRevisionEvenWhenBodyMatchesCurrent() throws Exception {
+        write("line1.json", config("line1"));
+        write("line1.json", config("line1").replace("\"port\": 5010", "\"port\": 5110"));
+        assertEquals(Long.valueOf(2L), this.store.revision("line1.json"));
+        long updatedAt = this.repo.readDocument("line1").orElseThrow().updatedAt();
+
+        /* 回滚到 v1（与 v2 不同）：v3 产生、备注写明来由 */
+        assertEquals(ConfigOutcome.OK, this.store.revert("line1.json", 1, updatedAt).outcome());
+        assertEquals(Long.valueOf(3L), this.store.revision("line1.json"));
+        assertTrue(this.store.revisionsJson("line1.json", 10).contains("回滚到 v1"),
+                this.store.revisionsJson("line1.json", 10));
+
+        /* 再回滚到 v3（正文与当前完全相同）：同样必须产生 v4，不能被幂等短路掉 */
+        String bodyV3 = read("line1.json");
+        long updatedAt2 = this.repo.readDocument("line1").orElseThrow().updatedAt();
+        assertEquals(ConfigOutcome.OK, this.store.revert("line1.json", 3, updatedAt2).outcome());
+        assertEquals(Long.valueOf(4L), this.store.revision("line1.json"),
+                "回滚到与当前同文的版本也要产生新版本");
+        assertEquals(bodyV3, read("line1.json"));
+        assertTrue(this.store.revisionsJson("line1.json", 10).contains("回滚到 v3"),
+                this.store.revisionsJson("line1.json", 10));
+
+        /* 并发基准过期必须 409，且不产生新版本 */
+        assertEquals(ConfigOutcome.CONFLICT, this.store.revert("line1.json", 2, updatedAt2).outcome(),
+                "拿着旧 modifiedMs 回滚必须冲突，不能静默覆盖别人的修改");
+        assertEquals(Long.valueOf(4L), this.store.revision("line1.json"));
     }
 
     /**

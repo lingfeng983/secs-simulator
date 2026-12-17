@@ -219,7 +219,7 @@ export function CreateDeviceModal({
         </FieldRow>
         {!draft.batch && (
           <>
-            <FieldRow label="端口" help="HSMS 端口（1–65535），不能与已有设备重复。">
+            <FieldRow label="端口" help="HSMS / SECS-I 端口（1–65535），不能与已有设备重复。">
               <input
                 type="number"
                 min={1}
@@ -229,7 +229,7 @@ export function CreateDeviceModal({
                 aria-label="端口"
               />
             </FieldRow>
-            <FieldRow label="Device ID" help="HSMS Device ID（0–32767），与主机侧必须一致。">
+            <FieldRow label="Device ID" help="HSMS / SECS-I Device ID（0–32767），与主机侧必须一致。">
               <input
                 type="number"
                 min={0}

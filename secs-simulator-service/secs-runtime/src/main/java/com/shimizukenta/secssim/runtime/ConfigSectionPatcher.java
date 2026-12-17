@@ -154,7 +154,10 @@ public final class ConfigSectionPatcher {
             case REPORTS:
                 return unitField(root, "reports");
             case CEIDS:
-                return unitField(root, "ceids");
+                /* 全局 CEID 与单元 CEID 同属「事件与报告」页，随 ceids 段一起换 */
+                return b.object(
+                        b.pair("units", unitField(root, "ceids")),
+                        b.pair("globalCeids", equipmentField(root, "globalCeids")));
             case CONSTANTS:
                 return equipmentField(root, "constants");
             case CONTEXT:
@@ -223,11 +226,11 @@ public final class ConfigSectionPatcher {
             case STRUCTURE:
                 return patchStructure(root, requireObject(value, "structure"), b);
             case SVIDS:
-                return patchUnits(root, requireObject(value, "svids"), "svids", true, b);
+                return patchUnits(root, requireObject(value, "svids"), "svids", "globalSvids", b);
             case REPORTS:
-                return patchUnits(root, requireObject(value, "reports"), "reports", false, b);
+                return patchUnits(root, requireObject(value, "reports"), "reports", null, b);
             case CEIDS:
-                return patchUnits(root, requireObject(value, "ceids"), "ceids", false, b);
+                return patchUnits(root, requireObject(value, "ceids"), "ceids", "globalCeids", b);
             case CONSTANTS:
                 return patchEquipment(root, "constants", value, b);
             case CONTEXT:
@@ -317,8 +320,14 @@ public final class ConfigSectionPatcher {
         return b.array(out);
     }
 
-    /** svids / reports / ceids：按 unitId 换字段；可带 globalSvids（仅 svids 段）。 */
-    private static JsonHub patchUnits(JsonHub root, JsonHub payload, String field, boolean allowGlobal, JsonHubBuilder b) {
+    /**
+     * svids / reports / ceids：按 unitId 换字段。
+     *
+     * @param globalField 可选的设备级字段（svids 段带 globalSvids、ceids 段带 globalCeids）；
+     *                    {@code null} 表示该段没有设备级字段
+     */
+    private static JsonHub patchUnits(JsonHub root, JsonHub payload, String field,
+                                      String globalField, JsonHubBuilder b) {
         JsonHub equipment = root.get("equipment");
         if (equipment == null || !equipment.isObject()) {
             throw new IllegalArgumentException("配置没有 equipment 段，无法修改 " + field);
@@ -370,11 +379,11 @@ public final class ConfigSectionPatcher {
             }
         }
         JsonHub nextEquipment = withField(equipment, "units", b.array(out), b);
-        if (allowGlobal && payload.containsKey("globalSvids")) {
-            JsonHub value = payload.get("globalSvids");
+        if (globalField != null && payload.containsKey(globalField)) {
+            JsonHub value = payload.get(globalField);
             nextEquipment = value == null || value.isNull()
-                    ? withoutField(nextEquipment, "globalSvids", b)
-                    : withField(nextEquipment, "globalSvids", value, b);
+                    ? withoutField(nextEquipment, globalField, b)
+                    : withField(nextEquipment, globalField, value, b);
         }
         return withField(root, "equipment", nextEquipment, b);
     }

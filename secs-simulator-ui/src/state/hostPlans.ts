@@ -278,9 +278,14 @@ export function useCollectDraft(hostId: string) {
   return usePersistentState<CollectDraft>(hostKey(hostId, 'collect-draft'), DEFAULT_COLLECT_DRAFT);
 }
 
-/** 主机「消息发送 / 手动操作」的 SML 草稿：报文模板页可以一键填入。 */
+/**
+ * 主机「消息发送 / 手动操作」的 SML 草稿：报文模板页可以一键填入。
+ *
+ * <p>默认值是 {@code null}（没存过）而不是空串：用户清空编辑框也要能存成
+ * 空串，不能被当成"没存过"再回退成默认报文。</p>
+ */
 export function useHostSendDraft(hostId: string, kind: 'send' | 'manual' = 'send') {
-  return usePersistentState<string>(hostKey(hostId, `${kind}-draft`), '');
+  return usePersistentState<string | null>(hostKey(hostId, `${kind}-draft`), null);
 }
 
 /** S1F3 采集曲线里勾选要看的 SVID；空数组 = 按默认全选处理。 */

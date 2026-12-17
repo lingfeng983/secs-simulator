@@ -86,7 +86,7 @@ export function CeidReportEditor({ root, edit, onMutated }: {
           <h3>报告（RPT）</h3>
           <span className="hint-inline">上报顺序：先 SVID，再设备常量，最后晶圆属性；列内按勾选先后</span>
         </div>
-        <ReportTable equipment={root.equipment} edit={edit} onMutated={onMutated} />
+        <ReportTable root={root} equipment={root.equipment} edit={edit} onMutated={onMutated} />
       </section>
       <section className="panel-section block">
         <div className="section-head">
@@ -302,7 +302,9 @@ function unitReportChoices(unit: JsonObject | undefined): RefChoice[] {
     .map((slot) => ({ value: slot }));
 }
 
-function ReportTable({ equipment, edit, onMutated }: {
+function ReportTable({ root, equipment, edit, onMutated }: {
+  /** 整份草稿：设备常量与晶圆属性候选要从 root.equipment.constants / root.context 读。 */
+  root: JsonObject;
   equipment: JsonObject;
   edit: Edit;
   onMutated?: () => void;
@@ -312,8 +314,8 @@ function ReportTable({ equipment, edit, onMutated }: {
       .map((item, index) => ({ unitIndex, unitName: unitLabel(unit, unitIndex), index, item })));
   const [editing, setEditing] = useState<{ unitIndex: number; index: number | null } | null>(null);
   const [deleting, setDeleting] = useState<ReportRow | null>(null);
-  const ecidChoices = unitEcidChoices(equipment);
-  const ctxChoices = unitCtxChoices(equipment);
+  const ecidChoices = unitEcidChoices(root);
+  const ctxChoices = unitCtxChoices(root);
 
   const columns: Column<ReportRow>[] = [
     { key: 'unit', header: '所属单元', width: '110px', sortValue: (row) => row.unitName, render: (row) => row.unitName },

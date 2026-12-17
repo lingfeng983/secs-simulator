@@ -148,6 +148,8 @@ export interface SessionSummary {
   id: string;
   state: string;
   controlState?: string;
+  /** 是否已与主机建链（SELECTED）。 */
+  hasPeer?: boolean;
   device: string;
   units: number;
   lastError: string;
@@ -282,13 +284,41 @@ export interface MessagePage {
   total: number;
   limit: number;
   truncated: boolean;
+  /** 数据来源：memory = 内存环（缺省），file = 磁盘对象日志回读。 */
+  source?: 'memory' | 'file';
+  /** 磁盘回读时是否还有更早的记录可翻。 */
+  hasMore?: boolean;
+  /** 磁盘回读的下一页游标（本页最旧一条的 at / seq）。 */
+  nextBefore?: number;
+  nextSeq?: number;
 }
 
-/** 报文历史的服务端过滤项:before 是翻旧账的游标(只取早于该时间戳的),stream/function 过滤报文类型。 */
+/**
+ * 报文历史的服务端过滤项。
+ *
+ * <p>{@code before}/{@code beforeSeq} 是翻旧账的游标（同毫秒内靠 seq 再切一刀），
+ * {@code stream}/{@code function} 过滤报文类型；{@code host}/{@code perspective}
+ * 按主机对象与视角筛选；{@code history=true} 改为回读磁盘上的对象日志。</p>
+ */
 export interface MessageHistoryOptions {
   before?: number;
+  beforeSeq?: number;
   stream?: number;
   function?: number;
+  host?: string;
+  perspective?: 'device' | 'host';
+  history?: boolean;
+}
+
+/** 报文监控按对象回读磁盘历史时的分页条件（由监控抽屉构造、App 负责发请求）。 */
+export interface MessageHistoryPageQuery {
+  before?: number;
+  beforeSeq?: number;
+  /** 已按对象视角换算好的方向（in = 该对象收到）。 */
+  direction?: 'in' | 'out';
+  stream?: number;
+  function?: number;
+  limit?: number;
 }
 
 /** 审计的服务端过滤项:action/actor 精确匹配,空串/undefined 表示全部;before 是翻旧账的游标。 */
@@ -858,6 +888,8 @@ export interface ApiClientHostsV2 {
     autoReconnect?: boolean;
     /** 是否立即建链；缺省 true，false 时只建实例停在断开态。 */
     connect?: boolean;
+    /** 协议：hsms-ss（默认）或 secs1-tcp（SECS-I over TCP）。 */
+    protocol?: string;
   }): Promise<string>;
   deleteHostV2(hostId: string): Promise<boolean>;
   saveHostV2(hostId: string, request: {
@@ -865,6 +897,8 @@ export interface ApiClientHostsV2 {
     host: string;
     port: number;
     deviceId: number;
+    /** 协议：hsms-ss / secs1-tcp；缺省不改。 */
+    protocol?: string;
   }): Promise<import('./hostsV2').HostSaveResult>;
   connectHostV2(hostId: string): Promise<void>;
   disconnectHostV2(hostId: string): Promise<void>;

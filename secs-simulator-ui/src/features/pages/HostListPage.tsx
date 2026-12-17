@@ -477,12 +477,15 @@ function CreateHostModal({
   onCreate: (request: {
     name?: string; host: string; port: number; deviceId?: number; template?: HostTemplate;
     connect: boolean; region: string; newRegion: string;
+    /** 协议：hsms-ss（缺省）或 secs1-tcp。 */
+    protocol?: string;
   }) => void;
 }): JSX.Element {
   const [name, setName] = useState('host');
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('5000');
   const [deviceId, setDeviceId] = useState('0');
+  const [protocol, setProtocol] = useState('hsms-ss');
   /* 「立即连接」开关：默认开，保持创建即连接的习惯；关掉只建实例不建链 */
   const [connectNow, setConnectNow] = useState(true);
   const [templateId, setTemplateId] = useState('');
@@ -576,6 +579,7 @@ function CreateHostModal({
               host: hostKey,
               port: portNumber,
               deviceId: Number(deviceId) || 0,
+              protocol,
               template: selectedTemplate,
               connect: connectNow,
               region,
@@ -627,13 +631,23 @@ function CreateHostModal({
         </label>
         <label className="field modal-field">
           <FieldLabel
+            text="协议"
+            help="与设备通信的协议：HSMS-SS（SEMI E37.1，默认）或 SECS-I over TCP（SEMI E4）；须与设备侧配置一致。"
+          />
+          <select value={protocol} onChange={(event) => setProtocol(event.target.value)} aria-label="协议">
+            <option value="hsms-ss">HSMS-SS（SEMI E37.1）</option>
+            <option value="secs1-tcp">SECS-I over TCP（SEMI E4）</option>
+          </select>
+        </label>
+        <label className="field modal-field">
+          <FieldLabel
             text="目标地址"
             help="设备或第三方模拟器的 IP / 主机名；清空则禁用创建。同一个 IP 上端口不能重复：同一地址同一端口只能有一台主机。"
           />
           <input value={host} onChange={(event) => setHost(event.target.value)} />
         </label>
         <label className="field modal-field">
-          <FieldLabel text="端口" help="目标设备的 HSMS 端口（1–65535）。同一个 IP 上的端口不能与已有主机重复。" />
+          <FieldLabel text="端口" help="目标设备的监听端口（1–65535，HSMS / SECS-I 都走这个 TCP 端口）。同一个 IP 上的端口不能与已有主机重复。" />
           <input
             type="number"
             min={1}
@@ -646,7 +660,7 @@ function CreateHostModal({
           {targetError !== '' && <span className="modal-field-error">{targetError}</span>}
         </label>
         <label className="field modal-field">
-          <FieldLabel text="Device ID" help="目标设备的 HSMS Device ID（0–32767），两侧必须一致。" />
+          <FieldLabel text="Device ID" help="目标设备的 Device ID（0–32767，HSMS / SECS-I 通用），两侧必须一致。" />
           <input type="number" min={0} max={32767} value={deviceId}
             onChange={(event) => setDeviceId(event.target.value)} />
         </label>

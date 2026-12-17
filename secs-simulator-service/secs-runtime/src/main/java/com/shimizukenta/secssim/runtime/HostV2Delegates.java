@@ -34,12 +34,23 @@ final class HostV2Delegates {
 
     ApiContext.HostOpenResult openHostV2(String name, String host, int port, int deviceId,
             boolean autoReconnect, boolean connect) {
+        return this.openHostV2(name, host, port, deviceId, autoReconnect, connect, "");
+    }
+
+    ApiContext.HostOpenResult openHostV2(String name, String host, int port, int deviceId,
+            boolean autoReconnect, boolean connect, String protocol) {
         if (host == null || host.isBlank() || port < 1 || port > 65535) {
+            return ApiContext.HostOpenResult.failed(SessionOutcome.FAILED);
+        }
+        String normalized;
+        try {
+            normalized = com.shimizukenta.secssim.app.session.SessionProtocol.parse(protocol).id();
+        } catch (IllegalArgumentException e) {
             return ApiContext.HostOpenResult.failed(SessionOutcome.FAILED);
         }
         var result = this.hosts.open(name == null || name.isBlank() ? "host" : name,
                 new com.shimizukenta.secssim.app.session.HsmsConnectionTarget(host, port, deviceId),
-                autoReconnect, connect);
+                autoReconnect, connect, normalized);
         /* id 随结果返回，不再落到共享字段上（并发创建会串号） */
         return new ApiContext.HostOpenResult(result.outcome(),
                 result.hostId() == null ? "" : result.hostId());
@@ -59,25 +70,41 @@ final class HostV2Delegates {
     }
 
     SessionOutcome saveHostV2(String hostId, String name, String host, int port, int deviceId) {
-        return this.saveSettingsV2(hostId, name, host, port, deviceId).outcome();
+        return this.saveSettingsV2(hostId, name, host, port, deviceId, null).outcome();
     }
 
     /**
      * 保存设置（2026-11-18 P3）：名称与连接目标分开处理。
      *
-     * <p>名称不参与建链，改了立刻生效、不涨设置版本；目标（地址/端口/Device ID）
+     * <p>名称不参与建链，改了立刻生效、不涨设置版本；目标（地址/端口/Device ID/协议）
      * 改了才升版本并标记「待生效」，由操作员点「使设置生效」重建链路——
      * 这样不会因为改个名字就断一次正在采样的连接。</p>
+     *
+     * @param protocol 新协议；null/空白表示不改（旧客户端不带这个字段）
      */
-    SettingsSave saveSettingsV2(String hostId, String name, String host, int port, int deviceId) {
+    SettingsSave saveSettingsV2(String hostId, String name, String host, int port, int deviceId,
+                                String protocol) {
         var sim = this.hosts.findSim(hostId);
         if (sim == null) {
             return new SettingsSave(SessionOutcome.UNKNOWN_SESSION, List.of(), false, 0L, 0L);
         }
         var current = sim.target();
+        com.shimizukenta.secssim.app.session.SessionProtocol nextProtocol;
+        if (protocol == null || protocol.isBlank()) {
+            nextProtocol = sim.protocol();
+        } else {
+            try {
+                nextProtocol = com.shimizukenta.secssim.app.session.SessionProtocol.parse(protocol);
+            } catch (IllegalArgumentException e) {
+                return new SettingsSave(SessionOutcome.FAILED, List.of(), false,
+                        sim.settingRevision(), sim.appliedRevision());
+            }
+        }
         boolean nameChanged = name != null && !name.isBlank() && !name.equals(sim.name());
         boolean targetChanged = current == null
-                || !host.equals(current.bindHost()) || port != current.port() || deviceId != current.deviceId();
+                || !host.equals(current.bindHost()) || port != current.port()
+                || deviceId != current.deviceId()
+                || nextProtocol != sim.protocol();
 
         java.util.List<String> changed = new java.util.ArrayList<>();
         if (nameChanged) {
@@ -91,12 +118,13 @@ final class HostV2Delegates {
         }
         if (targetChanged) {
             sim.saveSettings(null,
-                    new com.shimizukenta.secssim.app.session.HsmsConnectionTarget(host, port, deviceId));
+                    new com.shimizukenta.secssim.app.session.HsmsConnectionTarget(host, port, deviceId),
+                    nextProtocol, null);
         }
         var view = this.hostRepository.find(hostId).orElse(null);
         if (view != null) {
             this.hostRepository.save(hostId, sim.name(), host, port, deviceId,
-                    view.collectorJson(), view.autoReconnect(), view.note());
+                    view.collectorJson(), view.autoReconnect(), view.note(), nextProtocol.id());
         }
         return new SettingsSave(SessionOutcome.OK, changed,
                 targetChanged && sim.isOpen(), sim.settingRevision(), sim.appliedRevision());

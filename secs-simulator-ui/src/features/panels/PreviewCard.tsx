@@ -230,9 +230,11 @@ export function PreviewCard({
     }
     const events = preview.events ?? [];
     const own = scope === 'cycle'
-      /* 草稿预览自带一袋 cycleEvents；运行态没有这一袋，片内事件混在 events
-         里且 planId 固定是 'cycle'，退回按 planId 过滤 */
-      ? (preview.cycleEvents ?? events.filter((event) => event.planId === 'cycle'))
+      /* 草稿预览自带一袋 cycleEvents；运行态这一袋恒为空数组（不是缺省），
+         片内事件混在 events 里且 planId 固定是 'cycle'——空数组时退回按 planId 过滤 */
+      ? (preview.cycleEvents !== undefined && preview.cycleEvents.length > 0
+        ? preview.cycleEvents
+        : events.filter((event) => event.planId === 'cycle'))
       : events.filter((event) => event.planId !== 'cycle');
     return { ...preview, events: own };
   }, [preview, scope]);

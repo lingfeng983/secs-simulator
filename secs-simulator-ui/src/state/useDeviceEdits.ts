@@ -19,6 +19,22 @@ export function useDeviceEdits({ client, notifier }: DeviceEditDeps) {
   const notifierRef = useRef(notifier);
   notifierRef.current = notifier;
 
+  /**
+   * 取某会话自己的时钟读数（毫秒，从会话打开起算）。
+   *
+   * <p>运行态预览的时间轴是<b>会话时钟</b>（引擎时钟在会话打开时建零点），
+   * 不是进程 uptime（{@code /health} 那个从服务启动算起）。两者在服务起来
+   * 几分钟后才开的会话上差出好几分钟，拿进程 uptime 当右端点会把窗口整个
+   * 挪到会话"未来"，片内事件与计划触发标记一个都落不进来。</p>
+   */
+  const sessionUptime = useCallback(async (sessionId: string): Promise<number | undefined> => {
+    if (client === null) {
+      return undefined;
+    }
+    const rows = await client.overview();
+    return rows.find((item) => item.id === sessionId)?.uptimeMs;
+  }, [client]);
+
   /** 只回放某一条编排计划，用于「这个事件及其参数的周期预览」。 */
   const previewPlan = useCallback(
     async (sessionId: string, planId: string, windowMs: number): Promise<PreviewData | null> => {
@@ -26,15 +42,14 @@ export function useDeviceEdits({ client, notifier }: DeviceEditDeps) {
         return null;
       }
       try {
-        const fresh = await client.health();
-        const { from, to } = previewWindow(fresh.uptimeMs, windowMs);
+        const { from, to } = previewWindow(await sessionUptime(sessionId), windowMs);
         return await client.preview(sessionId, from, to, 120, undefined, true, planId);
       } catch (error) {
         notifierRef.current.error('事件预览失败', (error as Error).message);
         return null;
       }
     },
-    [client],
+    [client, sessionUptime],
   );
 
   /**
@@ -49,15 +64,14 @@ export function useDeviceEdits({ client, notifier }: DeviceEditDeps) {
         return null;
       }
       try {
-        const fresh = await client.health();
-        const { from, to } = previewWindow(fresh.uptimeMs, windowMs);
+        const { from, to } = previewWindow(await sessionUptime(sessionId), windowMs);
         return await client.preview(sessionId, from, to, 120, undefined, true);
       } catch (error) {
         notifierRef.current.error('预览失败', (error as Error).message);
         return null;
       }
     },
-    [client],
+    [client, sessionUptime],
   );
 
   return useMemo(

@@ -111,6 +111,13 @@ export function HostTemplatePage({
           rows={hosts.templates}
           rowKey={(row) => row.id}
           searchPlaceholder="搜索模板名 / 方案 / 说明"
+          /* 搜索要覆盖方案名：sortValue 只有数量，光靠它拼不出方案名 */
+          searchText={(row) => [
+            row.name,
+            row.note,
+            ...row.tracePlans.map((plan) => plan.name),
+            ...row.collectPlans.map((plan) => plan.name),
+          ].join(' ')}
           emptyText="还没有主机模板。点「＋ 新建模板」把常用方案存成模板。"
           /* 新增按钮靠右：左边是搜索，右边是"动手做什么" */
           toolbarEnd={

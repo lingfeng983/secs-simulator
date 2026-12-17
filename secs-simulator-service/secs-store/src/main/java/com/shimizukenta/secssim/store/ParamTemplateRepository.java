@@ -75,11 +75,39 @@ public final class ParamTemplateRepository {
 
     /**
      * 新建自定义模板（body 由调用方校验过；同 id 冲突回 CONFLICT）。
+     *
+     * <p>与 {@link TemplateRepository#createCustom} 同一规则：同 id 的软删行
+     * 复活为新的自定义模板，只有未删除的同 id 行才算冲突。</p>
      */
     public void createCustom(String id, String name, String description, String body) {
         Objects.requireNonNull(id, "id");
         long now = System.currentTimeMillis();
         this.db.writeConfig(connection -> {
+            try (PreparedStatement check = connection.prepareStatement(
+                    "SELECT deleted_at FROM param_template WHERE id=?")) {
+                check.setString(1, id);
+                try (ResultSet rs = check.executeQuery()) {
+                    if (rs.next()) {
+                        if (rs.getObject(1) == null) {
+                            throw StoreException.conflict("已经有同 id 的参数模板: " + id);
+                        }
+                        try (PreparedStatement revive = connection.prepareStatement(
+                                "UPDATE param_template SET name=?, description=?, body=?, source='custom', "
+                                        + "readonly=0, created_at=?, updated_at=?, deleted_at=NULL WHERE id=?")) {
+                            revive.setString(1, name);
+                            revive.setString(2, description);
+                            revive.setString(3, body);
+                            revive.setLong(4, now);
+                            revive.setLong(5, now);
+                            revive.setString(6, id);
+                            revive.executeUpdate();
+                        }
+                        return null;
+                    }
+                }
+            } catch (SQLException e) {
+                throw new StoreException("查参数模板失败: " + e.getMessage(), e);
+            }
             try (PreparedStatement st = connection.prepareStatement(
                     "INSERT INTO param_template(id, name, description, body, source, readonly, "
                             + "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)")) {

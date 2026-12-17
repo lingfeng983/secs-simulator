@@ -40,8 +40,15 @@ import com.shimizukenta.secssim.app.log.Log;
  * 高报文速率下会连锁触发主机侧 T3 超时。队列满时丢最旧的诊断行：这是诊断材料，
  * 不能反过来把设备拖死。</p>
  *
- * <p>主文件与按会话拆分的文件都按大小轮转，保留 {@value #KEEP_ROTATED} 份历史；
+ * <p>主文件与按对象拆分的文件都按大小轮转，保留 {@value #KEEP_ROTATED} 份历史；
  * 拆分文件同时限制同时打开的数量（LRU），反复建删会话不会累积文件句柄。</p>
+ *
+ * <p><b>按对象拆分（3.7 重设计）</b>：每台设备一份
+ * {@code logs/devices/<会话>.jsonl}（设备视角），每台主机一份
+ * {@code logs/hosts/<主机实例>.jsonl}（主机视角，方向翻转）。
+ * 拆分只按「对象」走，不再把设备报文翻成主机视角塞进 {@code hosts/<会话>.jsonl}——
+ * 主机已经是独立实体（3.0），主机自己的收发记录只有它自己会发布。
+ * 这两份文件是「查某台设备/主机详细进出日志」的权威来源，内存环只是实时尾巴。</p>
  */
 public final class MessageLog implements AutoCloseable {
 
@@ -64,7 +71,7 @@ public final class MessageLog implements AutoCloseable {
     private static final long DEFAULT_MAX_BYTES = 16L * 1024L * 1024L;
 
     /** 保留的历史份数（messages.jsonl.1 … .N）。 */
-    private static final int KEEP_ROTATED = 3;
+    static final int KEEP_ROTATED = 3;
 
     /** 待写队列上限：满了丢最旧，绝不阻塞调用方。 */
     private static final int QUEUE_CAPACITY = 8_192;
@@ -231,7 +238,8 @@ public final class MessageLog implements AutoCloseable {
 
     /** 把事件组装成待写行（只在写线程调用）。 */
     private static Line toLine(MessageEvent event) {
-        return new Line(toJson(event), sanitizeSession(event.sessionId()), toHostJson(event));
+        return new Line(toJson(event), sanitizeId(event.sessionId()), sanitizeId(event.hostId()),
+                toHostJson(event));
     }
 
     /** 写线程：批量 flush，避免每帧一次系统调用。 */
@@ -279,7 +287,11 @@ public final class MessageLog implements AutoCloseable {
 
         if ( ! line.session().isEmpty() ) {
             writeSplit(this.deviceWriters, this.devicesDir, line.session(), line.json());
-            writeSplit(this.hostWriters, this.hostsDir, line.session(), line.hostJson());
+        }
+        /* 主机报文按 hostId 落自己的文件：远程主机没有会话 id，
+           旧实现只在 sessionId 非空时才写拆分，主机的详细进出日志整段缺失。 */
+        if ( ! line.hostId().isEmpty() ) {
+            writeSplit(this.hostWriters, this.hostsDir, line.hostId(), line.hostJson());
         }
     }
 
@@ -330,12 +342,12 @@ public final class MessageLog implements AutoCloseable {
         this.hostWriters.values().forEach(RotatingWriter::flush);
     }
 
-    /** 会话 id 只保留文件名安全字符，避免路径穿越与 Windows 非法字符。 */
-    private static String sanitizeSession(String sessionId) {
-        if (sessionId == null) {
+    /** 对象 id 只保留文件名安全字符，避免路径穿越与 Windows 非法字符。 */
+    static String sanitizeId(String id) {
+        if (id == null) {
             return "";
         }
-        String safe = sessionId.trim().replaceAll("[^A-Za-z0-9._-]", "_");
+        String safe = id.trim().replaceAll("[^A-Za-z0-9._-]", "_");
         return safe.length() > 80 ? safe.substring(0, 80) : safe;
     }
 
@@ -364,10 +376,29 @@ public final class MessageLog implements AutoCloseable {
      */
     public String recentJson(int limit, String sessionId, String direction,
                              long beforeMs, Integer stream, Integer function) {
+        return this.recentJson(limit, sessionId, direction, beforeMs, stream, function, "", "");
+    }
+
+    /**
+     * 最近历史（JSON，带主机/视角过滤）。
+     *
+     * @param limit       最多返回条数
+     * @param sessionId   只取这个会话；空串表示全部
+     * @param direction   {@code in} / {@code out}；空串表示全部
+     * @param beforeMs    只取时间早于该值的消息；0 表示不限制
+     * @param stream      只取这个 Stream；null 表示全部
+     * @param function    只取这个 Function；null 表示全部
+     * @param hostId      只取这个主机实例；空串表示全部
+     * @param perspective 只取这个视角（device/host）；空串表示全部
+     * @return JSON 文本
+     */
+    public String recentJson(int limit, String sessionId, String direction,
+                             long beforeMs, Integer stream, Integer function,
+                             String hostId, String perspective) {
         final Snapshot snapshot;
         synchronized ( this ) {
             /* 锁内只复制快照：5000 条序列化不能阻塞协议线程的 append */
-            snapshot = select(limit, sessionId, direction, beforeMs, stream, function);
+            snapshot = select(limit, sessionId, direction, beforeMs, stream, function, hostId, perspective);
         }
         JsonHubBuilder b = JsonHub.getBuilder();
         List<JsonHub> messages = new ArrayList<>(snapshot.messages().size());
@@ -395,9 +426,28 @@ public final class MessageLog implements AutoCloseable {
      */
     public String recentJsonl(int limit, String sessionId, String direction,
                               long beforeMs, Integer stream, Integer function) {
+        return this.recentJsonl(limit, sessionId, direction, beforeMs, stream, function, "", "");
+    }
+
+    /**
+     * 最近历史（JSON Lines，带主机/视角过滤）。
+     *
+     * @param limit       最多返回条数
+     * @param sessionId   只取这个会话；空串表示全部
+     * @param direction   {@code in} / {@code out}；空串表示全部
+     * @param beforeMs    只取时间早于该值的消息；0 表示不限制
+     * @param stream      只取这个 Stream；null 表示全部
+     * @param function    只取这个 Function；null 表示全部
+     * @param hostId      只取这个主机实例；空串表示全部
+     * @param perspective 只取这个视角（device/host）；空串表示全部
+     * @return 每行一个 JSON 对象
+     */
+    public String recentJsonl(int limit, String sessionId, String direction,
+                              long beforeMs, Integer stream, Integer function,
+                              String hostId, String perspective) {
         final Snapshot snapshot;
         synchronized ( this ) {
-            snapshot = select(limit, sessionId, direction, beforeMs, stream, function);
+            snapshot = select(limit, sessionId, direction, beforeMs, stream, function, hostId, perspective);
         }
         StringBuilder sb = new StringBuilder();
         for (MessageEvent event : snapshot.messages()) {
@@ -413,6 +463,100 @@ public final class MessageLog implements AutoCloseable {
      */
     public Path file() {
         return this.file;
+    }
+
+    /** 设备拆分日志目录（{@code logs/devices}）。 */
+    Path devicesDir() {
+        return this.devicesDir;
+    }
+
+    /** 主机拆分日志目录（{@code logs/hosts}）。 */
+    Path hostsDir() {
+        return this.hostsDir;
+    }
+
+    /**
+     * 按对象回读磁盘上的详细进出日志（JSON）。
+     *
+     * <p>目标必须是「一台设备」或「一台主机」之一：设备的详细日志在
+     * {@code logs/devices/<会话>.jsonl}（设备视角），主机的在
+     * {@code logs/hosts/<实例>.jsonl}（主机视角）。两份文件都带轮转历史，
+     * 能翻到内存环（默认 5000 条）之外的记录。</p>
+     *
+     * @param sessionId 设备会话 id；空串表示不是按设备查
+     * @param hostId    主机实例 id；空串表示不是按主机查
+     * @param direction {@code in} / {@code out}；空串表示全部
+     * @param beforeMs  只取更早的记录（时间游标）；0 表示不限
+     * @param beforeSeq 同一毫秒内的次序号游标；0 表示不限
+     * @param stream    只取这个 Stream；null 表示全部
+     * @param function  只取这个 Function；null 表示全部
+     * @param limit     最多返回条数
+     * @return JSON 文本；没有目标对象时返回 {@code null}
+     */
+    public String historyJson(String sessionId, String hostId, String direction,
+                              long beforeMs, long beforeSeq, Integer stream, Integer function,
+                              int limit) {
+        return this.history(sessionId, hostId, direction, beforeMs, beforeSeq, stream, function, limit, false);
+    }
+
+    /**
+     * 按对象回读磁盘上的详细进出日志（JSON Lines）。
+     *
+     * @param sessionId 设备会话 id；空串表示不是按设备查
+     * @param hostId    主机实例 id；空串表示不是按主机查
+     * @param direction {@code in} / {@code out}；空串表示全部
+     * @param beforeMs  只取更早的记录（时间游标）；0 表示不限
+     * @param beforeSeq 同一毫秒内的次序号游标；0 表示不限
+     * @param stream    只取这个 Stream；null 表示全部
+     * @param function  只取这个 Function；null 表示全部
+     * @param limit     最多返回条数
+     * @return 每行一个 JSON 对象；没有目标对象时返回 {@code null}
+     */
+    public String historyJsonl(String sessionId, String hostId, String direction,
+                               long beforeMs, long beforeSeq, Integer stream, Integer function,
+                               int limit) {
+        return this.history(sessionId, hostId, direction, beforeMs, beforeSeq, stream, function, limit, true);
+    }
+
+    private String history(String sessionId, String hostId, String direction,
+                           long beforeMs, long beforeSeq, Integer stream, Integer function,
+                           int limit, boolean jsonl) {
+        boolean byHost = hostId != null && !hostId.isBlank();
+        String target = byHost ? hostId : (sessionId == null ? "" : sessionId.trim());
+        if (target.isBlank()) {
+            return null;
+        }
+        MessageHistoryReader.Result result = MessageHistoryReader.read(
+                byHost ? this.hostsDir : this.devicesDir, sanitizeId(target),
+                direction == null ? "" : direction.trim(),
+                beforeMs, beforeSeq, stream, function, limit);
+
+        if (jsonl) {
+            StringBuilder sb = new StringBuilder();
+            for (MessageEvent event : result.messages()) {
+                sb.append(toJson(event)).append('\n');
+            }
+            return sb.toString();
+        }
+
+        JsonHubBuilder b = JsonHub.getBuilder();
+        List<JsonHub> messages = new ArrayList<>(result.messages().size());
+        for (MessageEvent event : result.messages()) {
+            messages.add(toJsonHub(event, b));
+        }
+        /* 翻旧账的游标：本页最旧那条的 (at, seq)，下一页从它往前取 */
+        MessageEvent oldest = result.messages().isEmpty()
+                ? null : result.messages().get(0);
+        return b.object(
+                b.pair("messages", b.array(messages)),
+                b.pair("total", result.messages().size()),
+                b.pair("limit", Math.max(1, limit)),
+                b.pair("truncated", result.hasMore()),
+                b.pair("source", "file"),
+                b.pair("hasMore", result.hasMore()),
+                b.pair("nextBefore", oldest == null ? 0L : oldest.atMillis()),
+                b.pair("nextSeq", oldest == null ? 0L : oldest.seq()))
+                .toJson();
     }
 
     /**
@@ -636,9 +780,10 @@ public final class MessageLog implements AutoCloseable {
     /**
      * 主机视角：同一条线上报文，方向与设备相反。
      *
-     * <p>本机主机与设备会话一一对应（一台设备只允许一个本机主机），
-     * 所以主机拆分文件按会话 id 命名；远程主机的报文由主机模拟器自己发布，
-     * 带 {@code hostId} 标记，不进这里（设备侧根本没看见它们）。</p>
+     * <p>主文件里的方向统一按设备视角记；主机自己的详细日志
+     * （{@code logs/hosts/<hostId>.jsonl}）要按主机视角读，所以这里把方向翻过来
+     * 并标 {@code perspective:"host"}。设备侧报文不进主机文件：主机是独立实体，
+     * 它连谁、发了什么由主机模拟器自己发布，设备侧根本看不见。</p>
      */
     private static String toHostJson(MessageEvent event) {
         JsonHubBuilder b = JsonHub.getBuilder();
@@ -659,8 +804,8 @@ public final class MessageLog implements AutoCloseable {
     public record Snapshot(List<MessageEvent> messages, int total) {
     }
 
-    /** 一行待写内容：正文 + 会话名 + 主机视角正文。 */
-    private record Line(String json, String session, String hostJson) {
+    /** 一行待写内容：主文件正文 + 设备 id + 主机 id + 主机视角正文。 */
+    private record Line(String json, String session, String hostId, String hostJson) {
     }
 
     /**

@@ -134,13 +134,14 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
     setBatchProgress(`同步 0/${ids.length - 1}`);
     try {
       const outcome = await backend.client.batchDevices('sync-config', ids.slice(1), {
-        source: source.id,
+        /* 后端按配置文件名解析源设备（收会话 id 会 404 unknown-source） */
+        source: source.config ?? '',
         portBase: syncPortBase,
         deviceIdBase: syncDeviceBase,
       });
       setBatchProgress(`同步 ${outcome.succeeded + outcome.failed}/${ids.length - 1}`);
       if (outcome.succeeded > 0) {
-        notifier.success(`已同步 ${outcome.succeeded} 台设备`, `源配置：${source.id}；只改了会话 id/端口/设备号/名称`);
+        notifier.success(`已同步 ${outcome.succeeded} 台设备`, `源配置：${source.config ?? source.id}；只改了会话 id/端口/设备号/名称`);
         await backend.refreshConfigs();
       }
       const failed = outcome.results.filter((item) => !item.ok);

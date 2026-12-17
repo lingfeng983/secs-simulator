@@ -1,9 +1,10 @@
 /**
  * 预览窗口计算。
  *
- * <p>后端引擎时钟从进程启动起算（uptime），所以「最近 N 秒」必须先用
- * {@code health().uptimeMs} 换算成绝对时间窗。抽成纯函数是为了能直接单测
- * 三个边界：uptime 缺失、窗口比 uptime 长、正常窗口。</p>
+ * <p>运行态引擎时钟以<b>会话打开</b>为零点（进程 uptime 是另一条轴，只在
+ * 服务启动时对齐），所以「最近 N 秒」必须先用该会话自己的 {@code uptimeMs}
+ * （{@code /api/v1/overview} 里的会话读数）换算成会话时间轴上的时间窗。
+ * 抽成纯函数是为了能直接单测三个边界：uptime 缺失、窗口比 uptime 长、正常窗口。</p>
  */
 export interface PreviewWindow {
   /** 左端点（毫秒，不小于 0）。 */

@@ -54,7 +54,7 @@ final class RuntimePersister {
         this.guard("取消钉值", () -> this.state.unpinSvid(this.key(sessionId), svid));
     }
 
-    /** 运行时计划正文覆盖（add / update / remove）。 */
+    /** 运行时计划正文覆盖（add / update / delete）。 */
     void planOverride(String sessionId, String planId, String op, String bodyJson) {
         this.guard("计划覆盖",
                 () -> this.state.savePlanOverride(this.key(sessionId), planId, op, bodyJson));

@@ -4,7 +4,7 @@ import type { BackendController } from '../../state/useBackend';
 import { deviceStatus, DEVICE_STATUS_LABEL } from '../../shared/lib/deviceStatus';
 import { diffLines, foldUnchanged } from '../../shared/lib/textDiff';
 import { isJsonObject, numberField, parseConfigDocument, type JsonObject } from '../editors/templateConfig';
-import { useDraftSnapshot, getDraftSnapshot, loadDraft } from '../../state/configDraftStore';
+import { useDraftSnapshot, loadDraft } from '../../state/configDraftStore';
 import { useVisibilityInterval } from '../../state/useVisibilityInterval';
 import { EventsPanel } from '../panels/EventsPanel';
 import { CycleRuntimePanel } from '../panels/CycleRuntimePanel';
@@ -669,9 +669,11 @@ function DeviceRevisionsPanel({
       return;
     }
     setBusy(true);
-    /* 带上编辑器当前的磁盘基准：期间别人保存过就让后端回 409，不静默覆盖 */
-    const baseline = getDraftSnapshot(name).modifiedMs;
-    void backend.client.revertConfig(name, revision, baseline)
+    /* 并发基准现读磁盘快照的 modifiedMs（= config_document.updated_at），不用草稿缓存里的
+       旧值：版本页停留期间别人改过、草稿还没重载时，旧基准会被后端 409 误拒；而每次
+       现读仍保留乐观锁——请求到达服务端时 updated_at 变了照样 409，不静默覆盖。 */
+    void backend.readConfig(name)
+      .then((snapshot) => backend.client!.revertConfig(name, revision, snapshot === null ? null : snapshot.modifiedMs))
       .then(async (result) => {
         if (result.status !== 200) {
           const detail = result.problems.length > 0 ? result.problems.join('；') : `HTTP ${result.status}`;
