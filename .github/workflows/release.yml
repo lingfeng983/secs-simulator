@@ -61,10 +61,14 @@ jobs:
       - name: 读取版本并核对 tag
         id: read
         shell: bash
+        env:
+          DISPATCH_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # 手动触发时 github.ref_name 是分支名，tag 只能从 input 取
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          # 手动触发时 github.ref_name 是分支名，tag 只能从 input 取。
+          # 经环境变量传入而不是直接拼进脚本：标签名里的引号/反引号不会被执行。
+          TAG="${DISPATCH_TAG:-$REF_NAME}"
           echo "tag: $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 

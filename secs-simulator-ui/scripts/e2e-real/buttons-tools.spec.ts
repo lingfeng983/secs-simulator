@@ -377,6 +377,9 @@ test('设备模板：导入导出 JSON、校验失败不保存、脏关闭确认
   const importedId = uniqueId('imported');
   await gotoPanel(page, '/templates', '#panel-templates');
   const panel = page.locator('#panel-templates');
+  /* 首轮模板清单是异步拉的：不等第一行出现就数行数，会读到空态（0 行），
+     后续断言拿 0 当基准——真实数据回来后行数对不上，夜间流水线偶发红。 */
+  await expect(panel.locator('tbody tr').first()).toBeVisible();
   const initialRows = await panel.locator('tbody tr').count();
   const bareText = (await (await request.get('/api/v1/templates/bare')).json() as { text: string }).text;
   const modified = JSON.parse(bareText) as { equipment: { name: string } };
@@ -1077,7 +1080,7 @@ test('主机模板：内置编辑另存、取消不污染内置、自定义编�
   await expect(panel.locator('tbody tr')).toHaveCount(2);
 });
 
-test('主机模板：搜索排序、套用新建主机（校验/立即连接/取消/创建与方案复制）', async ({ page, request }) => {
+test('主机模板：搜索排序、套用新建主机（校验/不自动连接/取消/创建与方案复制）', async ({ page, request }) => {
   const bundle = {
     v: 1,
     description: 'E2E-自定义说明',
@@ -1184,7 +1187,7 @@ test('主机模板：搜索排序、套用新建主机（校验/立即连接/取
     }).hosts
   );
 
-  /* 套用新建：默认值、目标字段校验、立即连接开关、取消不建主机 */
+  /* 套用新建：默认值、目标字段校验、没有「立即连接」开关、取消不建主机 */
   const stdRow = panel.locator('tbody tr', { hasText: '标准联调' });
   await stdRow.getByRole('button', { name: '套用新建', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: '按模板「标准联调」新建主机' });
@@ -1194,8 +1197,7 @@ test('主机模板：搜索排序、套用新建主机（校验/立即连接/取
   await expect(dialog.getByLabel('目标地址')).toHaveValue('127.0.0.1');
   await expect(dialog.getByLabel('端口')).toHaveValue('5000');
   await expect(dialog.getByLabel('Device ID')).toHaveValue('0');
-  const connectCheckbox = dialog.getByLabel('立即连接');
-  await expect(connectCheckbox).toBeChecked();
+  await expect(dialog.getByLabel('立即连接')).toHaveCount(0);
   const createButton = dialog.locator('.modal-foot').getByRole('button', { name: '创建主机', exact: true });
   await expect(createButton).toBeEnabled();
 
@@ -1210,26 +1212,18 @@ test('主机模板：搜索排序、套用新建主机（校验/立即连接/取
   await dialog.getByLabel('Device ID').fill('7');
   await dialog.getByLabel('名称').fill('E2E按钮主机-套用');
   await expect(createButton).toBeEnabled();
-  await connectCheckbox.uncheck();
-  await expect(connectCheckbox).not.toBeChecked();
-  await connectCheckbox.check();
-  await expect(connectCheckbox).toBeChecked();
-  await connectCheckbox.uncheck();
-  await expect(connectCheckbox).not.toBeChecked();
 
   await dialog.locator('.modal-foot').getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect((await listHosts()).some((host) => host.name === 'E2E按钮主机-套用')).toBe(false);
 
-  /* 再次套用新建：不勾立即连接，创建后复制两份方案且主机保持未打开 */
+  /* 再次套用新建：创建后复制两份方案且主机保持未打开（新增不自动连接） */
   await stdRow.getByRole('button', { name: '套用新建', exact: true }).click();
   dialog = page.getByRole('dialog', { name: '按模板「标准联调」新建主机' });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('名称').fill('E2E按钮主机-套用');
   await dialog.getByLabel('端口').fill('6123');
   await dialog.getByLabel('Device ID').fill('7');
-  await dialog.getByLabel('立即连接').uncheck();
-  await expect(dialog.getByLabel('立即连接')).not.toBeChecked();
   await dialog.locator('.modal-foot').getByRole('button', { name: '创建主机', exact: true }).click();
   await expect(page.locator('.toast-success', { hasText: '已按模板「标准联调」新建主机' })).toContainText('复制了 2 份方案');
   await expect(page.getByRole('dialog')).toHaveCount(0);

@@ -1320,7 +1320,7 @@ test.describe('运行区五页与设备清单按钮全覆盖（真实后端）',
 
   /* ───────────────────── F. 工作台设备清单 (#panel-sessions) ───────────────────── */
 
-  test('设备清单 · 单台新建（取消立即启动）与行级启动/重启/停止/删除', async ({ page, request }) => {
+  test('设备清单 · 单台新建（不自动启动）与行级启动/重启/停止/删除', async ({ page, request }) => {
     const cleanupTemp = async () => {
       await deleteMatchingDevices(request, (name) => name.startsWith('btnnew'));
       await waitNoMatchingDevices(request, (name) => name.startsWith('btnnew')).catch(() => undefined);
@@ -1337,9 +1337,8 @@ test.describe('运行区五页与设备清单按钮全覆盖（真实后端）',
       await dialog.getByLabel('设备名称').fill('btnnew1');
       await dialog.getByLabel('端口').fill('5634');
       await dialog.getByLabel('Device ID').fill('11');
-      const startNow = dialog.getByLabel('立即启动设备');
-      await expect(startNow).toBeChecked();
-      await startNow.uncheck();
+      /* 新增只建记录：弹框不再提供「立即启动」开关 */
+      await expect(dialog.getByLabel('立即启动设备')).toHaveCount(0);
       await expect(dialog.getByLabel('所属区域')).toHaveValue('Default');
       await dialog.getByRole('button', { name: '创建设备', exact: true }).click();
       await expectToast(page, /已新建设备 btnnew1/);
@@ -1428,7 +1427,8 @@ test.describe('运行区五页与设备清单按钮全覆盖（真实后端）',
       await dialog.getByLabel('批次前缀').fill('btnbatch');
       await dialog.getByLabel('起始序号').fill('1');
       await dialog.getByLabel('起始端口').fill('5640');
-      await expect(dialog.getByLabel('立即启动设备')).toBeChecked();
+      /* 新增只建记录：弹框不再提供「立即启动」开关 */
+      await expect(dialog.getByLabel('立即启动设备')).toHaveCount(0);
       await dialog.getByRole('button', { name: '创建 2 台设备', exact: true }).click();
       await expectToast(page, /已批量新建设备 2 台/);
       await expect(dialog).toHaveCount(0);
@@ -1439,9 +1439,20 @@ test.describe('运行区五页与设备清单按钮全覆盖（真实后端）',
       await expect(row2).toBeVisible();
       await expect(row1).toContainText('5640');
       await expect(row2).toContainText('5641');
-      /* 批量新建只刷新了配置列表，会话列表靠 10 秒兜底轮询才转成「启动」；给足兜底时间 */
-      await expect(row1.getByRole('button', { name: '停止', exact: true })).toBeVisible({ timeout: 16_000 });
-      await expect(row2.getByRole('button', { name: '停止', exact: true })).toBeVisible();
+      /* 批量新增不自动启动：两台都停在停止态，动作列是「启动」 */
+      await expect(row1).toContainText('停止');
+      await expect(row2).toContainText('停止');
+      await expect(row1.getByRole('button', { name: '启动', exact: true })).toBeEnabled();
+
+      /* 逐台点「启动」建会话，再验证后面的批量动作 */
+      await dismissToasts(page);
+      await row1.getByRole('button', { name: '启动', exact: true }).click();
+      await expectToast(page, /新建会话成功/);
+      await expect(row1.getByRole('button', { name: '停止', exact: true })).toBeVisible({ timeout: 10_000 });
+      await dismissToasts(page);
+      await row2.getByRole('button', { name: '启动', exact: true }).click();
+      await expectToast(page, /新建会话成功/);
+      await expect(row2.getByRole('button', { name: '停止', exact: true })).toBeVisible({ timeout: 10_000 });
 
       /* 勾选两台 -> 批量按钮启用 */
       const check1 = panel.getByRole('checkbox', { name: '选择 btnbatch1' });

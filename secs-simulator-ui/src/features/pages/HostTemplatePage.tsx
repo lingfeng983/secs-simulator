@@ -32,11 +32,12 @@ export function HostTemplatePage({
   /** 按模板新建一台主机：方案复制进新主机的方案库。 */
   const createFromTemplate = (
     template: HostTemplate,
-    target: { name: string; host: string; port: number; deviceId: number; connect: boolean },
+    target: { name: string; host: string; port: number; deviceId: number },
   ) => {
     setBusy(true);
     setError('');
-    hosts.create({ ...target, template })
+    /* 套用新建同样只建实例，不建链；连接在主机清单的动作列里点 */
+    hosts.create({ ...target, connect: false, template })
       .then(() => {
         setCreateHostFrom(null);
         notifier.success(
@@ -542,14 +543,12 @@ function CreateHostFromTemplateModal({
   busy: boolean;
   error: string;
   onClose: () => void;
-  onCreate: (target: { name: string; host: string; port: number; deviceId: number; connect: boolean }) => void;
+  onCreate: (target: { name: string; host: string; port: number; deviceId: number }) => void;
 }): JSX.Element {
   const [name, setName] = useState(template?.name ?? 'host');
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('5000');
   const [deviceId, setDeviceId] = useState('0');
-  /* 「立即连接」开关：默认开，与主机清单页的新建弹窗同语义 */
-  const [connectNow, setConnectNow] = useState(true);
   const valid = host.trim() !== '' && Number(port) >= 1 && Number(port) <= 65535;
 
   return (
@@ -570,7 +569,6 @@ function CreateHostFromTemplateModal({
               host: host.trim(),
               port: Number(port),
               deviceId: Number(deviceId) || 0,
-              connect: connectNow,
             })}
           >
             创建主机
@@ -597,23 +595,6 @@ function CreateHostFromTemplateModal({
         <label className="field">
           Device ID
           <input type="number" min={0} value={deviceId} onChange={(event) => setDeviceId(event.target.value)} />
-        </label>
-      </div>
-      <div className="form-row">
-        <label className="field modal-field">
-          <FieldLabel
-            text="立即连接"
-            help="创建后马上连接目标；不勾选则只建实例，之后在主机清单或详情页点「连接」。"
-          />
-          <span className="check-inline">
-            <input
-              type="checkbox"
-              checked={connectNow}
-              aria-label="立即连接"
-              onChange={(event) => setConnectNow(event.target.checked)}
-            />
-            创建后立即连接
-          </span>
         </label>
       </div>
     </Modal>

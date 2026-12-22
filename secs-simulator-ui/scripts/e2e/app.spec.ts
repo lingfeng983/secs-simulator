@@ -318,7 +318,7 @@ test('单行「重启」直接打后端，「停止」先确认再改状态，�
   await expect.poll(() => state.calls.some((call) => call.endsWith('/link/connect'))).toBe(true);
 });
 
-test('新增设备弹框：填写连接信息 + 选模板，建出配置与会话', async ({ page }) => {
+test('新增设备弹框：填写连接信息 + 选模板，只保存设备不自动启动', async ({ page }) => {
   const state = await mockApi(page);
   await page.goto('/');
 
@@ -330,6 +330,8 @@ test('新增设备弹框：填写连接信息 + 选模板，建出配置与会�
   await panel.getByRole('button', { name: '新建设备' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('新增设备');
+  /* 新增只建记录：弹框不再提供「立即启动」开关，启动在清单动作列里点 */
+  await expect(dialog.getByLabel('立即启动设备')).toHaveCount(0);
   await dialog.getByLabel('设备名称').fill('etch-a');
   await dialog.getByLabel('新建设备使用的模板').selectOption('etch');
   await dialog.getByLabel('监听地址').fill('0.0.0.0');
@@ -338,33 +340,10 @@ test('新增设备弹框：填写连接信息 + 选模板，建出配置与会�
   await dialog.getByRole('button', { name: '创建设备' }).click();
 
   await expect.poll(() => state.calls.filter((call) => call === 'POST /api/v1/configs').length).toBe(1);
-  await expect.poll(() => state.calls.filter((call) => call === 'POST /api/v1/sessions').length).toBe(1);
   await expect(page.locator('.toast', { hasText: '已新建设备' }).first()).toBeVisible();
-  /* B1：会话 id 由服务端生成（ses_ 前缀），配置名只记在 config 字段 */
-  await expect.poll(() => state.sessions.some(
-    (item) => item.id.startsWith('ses_') && item.config.startsWith('etch-a'),
-  )).toBe(true);
-});
-
-test('新增设备：关掉「立即启动」只保存设备，不启动会话', async ({ page }) => {
-  const state = await mockApi(page);
-  await page.goto('/');
-  const panel = page.locator('#panel-sessions');
-  await panel.getByRole('button', { name: '新建设备' }).click();
-  const dialog = page.getByRole('dialog');
-  /* 默认勾选：创建后马上启动；关掉则只保存设备 */
-  await expect(dialog.getByLabel('立即启动设备')).toBeChecked();
-  await dialog.getByLabel('立即启动设备').uncheck();
-  await dialog.getByLabel('设备名称').fill('etch-idle');
-  await dialog.getByLabel('新建设备使用的模板').selectOption('etch');
-  await dialog.getByLabel('端口').fill('5111');
-  await dialog.getByRole('button', { name: '创建设备' }).click();
-
-  await expect.poll(() => state.calls.filter((call) => call === 'POST /api/v1/configs').length).toBe(1);
-  await expect(page.locator('.toast', { hasText: '已新建设备' }).first()).toBeVisible();
-  /* 开关关掉后不再打会话创建：设备以停止态留在清单里 */
+  /* 不自动打会话创建：设备以停止态留在清单里，由操作员点「启动」 */
   expect(state.calls.filter((call) => call === 'POST /api/v1/sessions')).toHaveLength(0);
-  expect(state.sessions.some((item) => item.id === 'etch-idle')).toBe(false);
+  expect(state.sessions.some((item) => item.config.startsWith('etch-a'))).toBe(false);
 });
 
 test('批量新建设备：名字 = 前缀 + 序号，Device ID 为 0', async ({ page }) => {
@@ -387,12 +366,9 @@ test('批量新建设备：名字 = 前缀 + 序号，Device ID 为 0', async ({
 
   await expect.poll(() => state.calls.filter((call) => call === 'POST /api/v1/devices/bulk').length).toBe(1);
   await expect(page.locator('.toast', { hasText: '已批量新建设备 3 台' }).first()).toBeVisible();
-  /* 三台独立配置，名字就是「前缀 + 序号」，端口逐台 +1 */
+  /* 三台独立配置，名字就是「前缀 + 序号」；新增不自动启动会话 */
   expect(state.createdConfigs).toEqual(['cell-5.json', 'cell-6.json', 'cell-7.json']);
-  expect(state.sessions.filter((item) => item.device.startsWith('CELL-')).map((item) => item.device))
-    .toEqual(['CELL-5', 'CELL-6', 'CELL-7']);
-  expect(state.sessions.filter((item) => item.device.startsWith('CELL-')).map((item) => item.port))
-    .toEqual([6200, 6201, 6202]);
+  expect(state.sessions.filter((item) => item.device.startsWith('CELL-'))).toHaveLength(0);
 });
 
 test('批量新建设备：设备名重复时一台都不建', async ({ page }) => {

@@ -27,7 +27,7 @@ export interface CreateHostRequest {
   port: number;
   deviceId?: number;
   autoReconnect?: boolean;
-  /** 「立即连接」开关：缺省 true；false 时只建实例，之后手动点「连接」。 */
+  /** 是否建链：界面新增只建实例（false），之后在清单动作列点「连接」；后端缺省 true 兼容旧调用方。 */
   connect?: boolean;
   /** 协议：hsms-ss（缺省）或 secs1-tcp（SECS-I over TCP）。 */
   protocol?: string;

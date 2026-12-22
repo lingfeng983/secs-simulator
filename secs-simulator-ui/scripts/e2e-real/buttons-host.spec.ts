@@ -264,7 +264,7 @@ test('A1 主机清单：新建主机弹窗字段、默认值、模板套用、�
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('新建主机');
 
-  /* 默认值：名称 host、目标 127.0.0.1、端口避开已占用的 5634、协议 hsms-ss、立即连接默认开 */
+  /* 默认值：名称 host、目标 127.0.0.1、端口避开已占用的 5634、协议 hsms-ss；没有「立即连接」开关 */
   const nameInput = dialog.getByLabel('主机名称');
   await expect(nameInput).toHaveValue('host');
   await expect(dialog.getByLabel('目标地址')).toHaveValue('127.0.0.1');
@@ -272,7 +272,7 @@ test('A1 主机清单：新建主机弹窗字段、默认值、模板套用、�
   expect(Number(defaultPort)).not.toBe(DEVICE_PORT);
   await expect(dialog.getByLabel('协议')).toHaveValue('hsms-ss');
   await expect(dialog.getByLabel('Device ID')).toHaveValue('0');
-  await expect(dialog.getByLabel('立即连接')).toBeChecked();
+  await expect(dialog.getByLabel('立即连接')).toHaveCount(0);
   await expect(dialog.getByLabel('所属区域')).toHaveValue('Default');
   await expect(dialog.getByLabel('新建区域')).toHaveValue('');
 
@@ -306,7 +306,7 @@ test('A1 主机清单：新建主机弹窗字段、默认值、模板套用、�
   expect((await listHosts(request)).map((item) => item.id)).toEqual(beforeIds);
 });
 
-test('A2 主机清单：新建校验（重名 / 重复端口 / 必填清空）、立即连接关闭、区域筛选与删除取消/确认', async ({ page, request }) => {
+test('A2 主机清单：新建校验（重名 / 重复端口 / 必填清空）、只建实例不建链、区域筛选与删除取消/确认', async ({ page, request }) => {
   const panel = await openHostList(page);
   await panel.getByRole('button', { name: '＋ 新建主机' }).click();
   const dialog = page.getByRole('dialog');
@@ -329,8 +329,7 @@ test('A2 主机清单：新建校验（重名 / 重复端口 / 必填清空）�
   await dialog.getByLabel('Device ID').fill('31');
   await expect(create).toBeEnabled();
 
-  /* 立即连接关闭 + 新建区域：只建实例不建链，归入新区域 */
-  await dialog.getByLabel('立即连接').uncheck();
+  /* 新建只建实例不建链，归入新区域；连接动作在行尾动作列 */
   await dialog.getByLabel('新建区域').fill('BTN 临时区');
   await create.click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -375,27 +374,29 @@ test('A2 主机清单：新建校验（重名 / 重复端口 / 必填清空）�
   await expect.poll(async () => (await hostByName(request, 'btn-tmp-a')) === undefined).toBe(true);
 });
 
-test('A2b 主机清单：立即连接开启指向不可达端口时给出错误，取消后可清理失败实例', async ({ page, request }) => {
-  test.setTimeout(45_000);
+test('A2b 主机清单：新建只建实例不建链，指向不可达端口也直接成功', async ({ page, request }) => {
   const panel = await openHostList(page);
   await panel.getByRole('button', { name: '＋ 新建主机' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('立即连接')).toBeChecked();
   await dialog.getByLabel('主机名称').fill('btn-tmp-on');
   await dialog.getByLabel('端口', { exact: true }).fill('6291');
   await dialog.getByRole('button', { name: '创建' }).click();
 
-  /* 端口没有监听：创建请求会先尝试建链，约 6 秒后返回失败（502 open-failed），
-     本次创建整体回滚——弹框留着让用户改端口重试，清单里不留半成品 */
-  await expect(dialog.getByRole('button', { name: '创建' })).toBeEnabled({ timeout: 15_000 });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '取消' }).click();
+  /* 新增不尝试建链：端口没有监听也直接落库，停在断开态，由动作列「连接」去连 */
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(panel.locator('.inline-note.danger')).toBeVisible();
-  await expect(panel.locator('.inline-note.danger')).toContainText(/502|open-failed|连接/);
+  await expect(page.locator('.toast').last()).toContainText('已新建主机「btn-tmp-on」');
+  const created = await hostByName(request, 'btn-tmp-on');
+  expect(created, '新建主机应落库').toBeDefined();
+  expect(created?.open).toBe(false);
+  expect(created?.phase).toBe('DISCONNECTED');
 
-  /* 连接失败即回滚：清单里不应留下同名实例，否则下次新建会被判重名卡住 */
-  expect(await hostByName(request, 'btn-tmp-on'), '连接失败时不应留下实例').toBeUndefined();
+  /* 清理，避免影响后续排序/搜索用例 */
+  const row = hostRow(page, 'btn-tmp-on');
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: '删除', exact: true }).click();
+  const confirm = page.getByRole('dialog');
+  await confirm.locator('.modal-foot').getByRole('button', { name: '删除', exact: true }).click();
+  await expect(row).toHaveCount(0);
 });
 
 test('A3 主机清单：表头排序、搜索、行内断开/连接、详情跳转与无导出/导入按钮', async ({ page, request }) => {

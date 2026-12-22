@@ -10,7 +10,7 @@ import { batchDeviceName, parseBatchNumbers, type CreateDeviceDraft } from './Cr
 function draft(part: Partial<CreateDeviceDraft>): CreateDeviceDraft {
   return {
     name: '', host: '0.0.0.0', port: '5010', deviceId: '0', passive: 'true',
-    templateId: 'etch', region: '默认', newRegion: '', startNow: true,
+    templateId: 'etch', region: '默认', newRegion: '',
     batch: true, count: '3', prefix: 'dev-', start: '1', portBase: '5100',
     ...part,
   };

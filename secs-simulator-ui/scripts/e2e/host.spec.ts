@@ -187,31 +187,29 @@ test('新建主机：名称不能重名、同一个 IP 的端口不能重复', a
   await dialog.getByRole('button', { name: '取消' }).click();
 });
 
-test('新建主机：「立即连接」默认开；关掉只建实例不建链', async ({ page }) => {
+test('新建主机：只建实例不自动连接，之后在动作列点「连接」才建链', async ({ page }) => {
   const state = await mockApi(page);
   await openHosts(page);
   const panel = page.locator('#panel-hosts-v2');
 
-  /* 默认勾选：创建后马上连上（与旧行为一致） */
   await panel.getByRole('button', { name: '＋ 新建主机' }).click();
-  let dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('立即连接')).toBeChecked();
+  const dialog = page.getByRole('dialog');
+  /* 新增只建记录：弹框不再提供「立即连接」开关 */
+  await expect(dialog.getByLabel('立即连接')).toHaveCount(0);
   await dialog.getByRole('button', { name: '创建' }).click();
-  await expect.poll(() => state.hosts.find((host) => host.id === 'host-3')?.open).toBe(true);
+  await expect.poll(() => state.hosts.length).toBe(3);
   /* 2026-11-20 起建完留在清单里：新主机直接出现在表格里，要看细节点「详情」 */
   await expect(page).toHaveURL(/#\/hosts$/);
   await expect(panel.locator('tbody tr')).toHaveCount(3);
+  const created = state.hosts.find((host) => host.id === 'host-3');
+  expect(created?.open).toBe(false);
+  expect(created?.phase).toBe('DISCONNECTED');
 
-  /* 关掉开关：只建实例，停在断开态，之后可从列表再连 */
-  await panel.getByRole('button', { name: '＋ 新建主机' }).click();
-  dialog = page.getByRole('dialog');
-  await dialog.getByLabel('立即连接').uncheck();
-  await dialog.getByRole('button', { name: '创建' }).click();
-  await expect.poll(() => state.hosts.length).toBe(4);
-  await expect(panel.locator('tbody tr')).toHaveCount(4);
-  const idle = state.hosts.find((host) => host.id === 'host-4');
-  expect(idle?.open).toBe(false);
-  expect(idle?.phase).toBe('DISCONNECTED');
+  /* 连接动作在行尾动作列：点了才建链 */
+  const row = panel.locator('tbody tr', { hasText: 'host-3' });
+  await expect(row.getByRole('button', { name: '连接', exact: true })).toBeVisible();
+  await row.getByRole('button', { name: '连接', exact: true }).click();
+  await expect.poll(() => state.hosts.find((host) => host.id === 'host-3')?.open).toBe(true);
 });
 
 /* ==================== 详情：配置区 ==================== */

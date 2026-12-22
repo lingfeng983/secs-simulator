@@ -12,8 +12,6 @@ export interface CreateDeviceDraft {
   templateId: string;
   region: string;
   newRegion: string;
-  /** 「立即启动」开关：true 创建后马上启动会话；false 只保存设备，停在停止态。批量模式另有同名开关。 */
-  startNow: boolean;
   /** 批量模式：按同一份设备模板开一批，连接标识逐台递增。 */
   batch: boolean;
   /** 批量台数（1–100），字符串形态与单台字段一致，提交时统一 parse。 */
@@ -251,20 +249,6 @@ export function CreateDeviceModal({
             <option value="false">主动连接（连目标主机）</option>
           </select>
         </FieldRow>
-        <FieldRow label="立即启动" help={draft.batch
-              ? '勾选后这批设备建完就启动；不勾选则只保存设备，之后在清单里逐台或批量点「启动」。'
-              : '勾选后创建即启动会话；不勾选则只保存设备，之后在清单里点「启动」。'}>
-          <span className="check-inline">
-            <input
-              type="checkbox"
-              checked={draft.startNow}
-              onChange={(event) => patch({ startNow: event.target.checked })}
-              aria-label="立即启动设备"
-            />
-            创建后立即启动
-          </span>
-        </FieldRow>
-
         <div className="section-head"><h3>区域分组</h3></div>
         <FieldRow label="所属区域" help={draft.batch ? '这一批设备全部归入的区域分组，用于工作台筛选与侧栏归类。' : '设备归入的区域分组，用于工作台筛选与侧栏归类。'}>
           <select

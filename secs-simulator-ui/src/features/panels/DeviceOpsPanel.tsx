@@ -37,7 +37,6 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
   const [createDraft, setCreateDraft] = useState<CreateDeviceDraft>({
     name: '', host: '0.0.0.0', port: '5010', deviceId: '0',
     passive: 'true', templateId: 'etch', region: DEFAULT_REGION, newRegion: '',
-    startNow: true,
     batch: false, count: '5', prefix: 'dev-', start: '1', portBase: '5100',
   });
   const [batchBusy, setBatchBusy] = useState(false);
@@ -186,7 +185,6 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
       templateId: newTemplateId,
       region: DEFAULT_REGION,
       newRegion: '',
-      startNow: true,
       /* 批量的起始端口跟着单台端口一起避开已占用段 */
       batch: false,
       count: '5',
@@ -313,7 +311,8 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
         portBase,
         bindHost: draft.host.trim() === '' ? '0.0.0.0' : draft.host.trim(),
         passive: draft.passive === 'true',
-        startNow: draft.startNow,
+        /* 新增只建记录，不启动会话、不打开端口；启动在清单的「启动」动作里 */
+        startNow: false,
       });
       if (result === null) {
         /* 请求本身失败（后端不可达等）已由 createDevicesBatch 提示 */
@@ -454,10 +453,7 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
           /* 模板原文不是合法 JSON 时由后续启动报错 */
         }
       }
-      /* 「立即启动」开关：关掉则只保存设备，清单里以停止态出现，由人点「启动」 */
-      if (draft.startNow) {
-        await backend.createSession(name);
-      }
+      /* 新增只保存设备，不启动会话；清单里以停止态出现，由人在动作列点「启动」 */
       await backend.refreshConfigs();
       const region = draft.newRegion.trim() === '' ? draft.region : draft.newRegion.trim();
       if (region !== '') {
@@ -467,9 +463,7 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
       setCreateOpen(false);
       notifier.success(
         `已新建设备 ${sessionId}`,
-        draft.startNow
-          ? `端口 ${port}，Device ID ${deviceId}，已启动`
-          : `端口 ${port}，Device ID ${deviceId}；未启动，可在清单点「启动」`,
+        `端口 ${port}，Device ID ${deviceId}；未启动，可在清单点「启动」`,
       );
     } finally {
       setBatchBusy(false);

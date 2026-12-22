@@ -396,7 +396,8 @@ export function HostListPage({
           setBusy(true);
           setError('');
           try {
-            const hostId = await hosts.create(request);
+            /* 新增只建实例，不建链；连接在清单的动作列里点 */
+            const hostId = await hosts.create({ ...request, connect: false });
             const target = newRegion.trim() === '' ? region : newRegion.trim();
             if (target !== '') {
               regions?.addRegion(target);
@@ -408,7 +409,7 @@ export function HostListPage({
             const named = request.name?.trim() ?? '';
             notifier.success(
               named === '' ? '已新建主机' : `已新建主机「${named}」`,
-              `${request.host}:${request.port}${request.connect === false ? ' · 未连接' : ' · 已连接'}`,
+              `${request.host}:${request.port} · 未连接，可在清单点「连接」`,
             );
           } catch (e) {
             setError((e as Error).message);
@@ -476,7 +477,7 @@ function CreateHostModal({
   onClose: () => void;
   onCreate: (request: {
     name?: string; host: string; port: number; deviceId?: number; template?: HostTemplate;
-    connect: boolean; region: string; newRegion: string;
+    region: string; newRegion: string;
     /** 协议：hsms-ss（缺省）或 secs1-tcp。 */
     protocol?: string;
   }) => void;
@@ -486,8 +487,6 @@ function CreateHostModal({
   const [port, setPort] = useState('5000');
   const [deviceId, setDeviceId] = useState('0');
   const [protocol, setProtocol] = useState('hsms-ss');
-  /* 「立即连接」开关：默认开，保持创建即连接的习惯；关掉只建实例不建链 */
-  const [connectNow, setConnectNow] = useState(true);
   const [templateId, setTemplateId] = useState('');
   const [region, setRegion] = useState(DEFAULT_REGION);
   const [newRegion, setNewRegion] = useState('');
@@ -581,7 +580,6 @@ function CreateHostModal({
               deviceId: Number(deviceId) || 0,
               protocol,
               template: selectedTemplate,
-              connect: connectNow,
               region,
               newRegion,
             })}
@@ -663,22 +661,6 @@ function CreateHostModal({
           <FieldLabel text="Device ID" help="目标设备的 Device ID（0–32767，HSMS / SECS-I 通用），两侧必须一致。" />
           <input type="number" min={0} max={32767} value={deviceId}
             onChange={(event) => setDeviceId(event.target.value)} />
-        </label>
-        {/* 开关行：标题在左、勾选在右，与其余字段同一套对齐网格 */}
-        <label className="field modal-field">
-          <FieldLabel
-            text="立即连接"
-            help="创建后马上连接目标；关掉则只建实例，之后在列表或详情页点「连接」。"
-          />
-          <span className="check-inline">
-            <input
-              type="checkbox"
-              checked={connectNow}
-              aria-label="立即连接"
-              onChange={(event) => setConnectNow(event.target.checked)}
-            />
-            创建后立即连接
-          </span>
         </label>
         <label className="field modal-field">
           <FieldLabel text="所属区域" help="主机归入的区域分组，用于列表筛选与侧栏归类。" />
