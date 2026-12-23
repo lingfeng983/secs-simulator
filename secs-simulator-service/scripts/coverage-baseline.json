@@ -1,0 +1,14 @@
+{
+  "tolerance": 0.2,
+  "modules": {
+    "secs-json": 75.0,
+    "secs-protocol": 41.0,
+    "secs-core": 80.0,
+    "secs-store": 71.0,
+    "secs-app": 70.0,
+    "secs-api-http": 61.0,
+    "secs-runtime": 54.0,
+    "secs-cli": 63.0
+  },
+  "overall": 58.0
+}

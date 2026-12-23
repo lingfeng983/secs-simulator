@@ -27,11 +27,12 @@ npm --prefix secs-simulator-ui run test:e2e -- scripts/e2e/device.spec.ts
 - **原生链路**（`mvn -B -Pnative verify`）慢且需要已构建的 `secs-simulator-ui/dist`，
   日常改动不跑；动到 `secs-cli`、native 配置、`resources/` 或发版前必须跑。
 - CI 与本地门禁同源（`.github/workflows/ci.yml`），但 CI 另跑 Windows 腿、`cargo check`
-  和契约 job（openapi 快照、`.ps1` BOM、版本一致性）。**单平台绿不算绿**。
+  和契约 job（openapi 快照、前端 `apiUrl` 路径同步、`.ps1` BOM、16 处版本一致性）。**单平台绿不算绿**。
 - 静态检查均为**告警模式**（不阻断构建）：后端 `maven-checkstyle-plugin`（`config/checkstyle.xml`）+
   `spotbugs-maven-plugin` 绑在 `test` 阶段；前端 ESLint（`eslint.config.js`，react-hooks 规则为 warn）。
-- 覆盖率基线：后端 JaCoCo（`mvn test` 后看 `<模块>/target/site/jacoco/index.html`）；
-  前端 `npm run test:coverage`（`secs-simulator-ui/coverage/`）。都只出报告、不设阈值。
+- 覆盖率护栏（只升不降）：后端 `mvn test` 后由 `scripts/check-coverage.py` 对照
+  `scripts/coverage-baseline.json` 校验各模块行覆盖下限；前端 `npm run test:coverage`
+  的阈值在 `vitest.config.ts`。补测后请同步调高基线/阈值。
 - 真实后端 E2E 走 `.github/workflows/e2e-real-nightly.yml`（每日定时 + 手动触发），
   本地等价命令见 README §前端。测试等待用条件轮询（`testsupport.Await`），不要新增裸 `Thread.sleep` 固定等待。
 

@@ -108,6 +108,28 @@ foreach ($pkg in @((Join-Path $ui 'package.json'), (Join-Path $gui 'package.json
 }
 Write-Host "--- version: ui/gui package.json 亦一致 ---"
 
+# 锁文件也要纳入（AGENTS §4 的 16 处同步点）：npm / cargo 的锁文件版本漂移时，
+# 安装包文件名与服务端 jar 仍然看起来正常，只有发布后才暴露。
+foreach ($lock in @((Join-Path $ui 'package-lock.json'), (Join-Path $gui 'package-lock.json'))) {
+    $lockText = Get-Content $lock -Raw
+    $lockVersion = [regex]::Match($lockText, '(?m)^\s{2}"version":\s*"([^"]+)"').Groups[1].Value
+    if ($lockVersion -ne $version) {
+        throw "版本不一致: $lock=$lockVersion, pom.xml=$version（改 package-lock.json 的 version 与 pom 对齐）"
+    }
+    $lockRoot = [regex]::Match($lockText, '(?ms)^\s{4}"":\s*\{\s*\r?\n\s*"name":\s*"[^"]*",\s*\r?\n\s*"version":\s*"([^"]+)"').Groups[1].Value
+    if ($lockRoot -ne $version) {
+        throw "版本不一致: $lock packages[''].version=$lockRoot, pom.xml=$version（重新生成锁文件）"
+    }
+}
+$cargoLockPath = Join-Path $gui 'src-tauri/Cargo.lock'
+$cargoLockText = Get-Content $cargoLockPath -Raw
+$cargoLockMatch = [regex]::Match($cargoLockText, '(?ms)^name\s*=\s*"secs-sim-gui"\s*\r?\nversion\s*=\s*"([^"]+)"')
+if (-not $cargoLockMatch.Success -or $cargoLockMatch.Groups[1].Value -ne $version) {
+    $actual = if ($cargoLockMatch.Success) { $cargoLockMatch.Groups[1].Value } else { '<missing>' }
+    throw "版本不一致: Cargo.lock#secs-sim-gui=$actual, pom.xml=$version（重新生成 Cargo.lock 或改 version 与 pom 对齐）"
+}
+Write-Host "--- version: 两个 package-lock.json 与 Cargo.lock 亦一致 ---"
+
 # ---- 前端产物（安装程序内置；Linux 服务端包另由 CI 构建，不走这里）----
 function Build-FrontendIfNeeded {
     if (-not $SkipFrontend) {

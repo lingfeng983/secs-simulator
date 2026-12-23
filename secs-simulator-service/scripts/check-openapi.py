@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OpenAPI 静态校验：重复键、$ref 可解析、path 至少有一个操作、path 清单快照、注册前缀覆盖。
+"""OpenAPI 静态校验：重复键、$ref 可解析、path 至少有一个操作、path 清单快照、注册前缀覆盖、前端调用路径同步。
 
 重复键是 YAML 的静默陷阱：PyYAML 默认"后者覆盖前者"，
 两个同名 path 只会留下一个，另一个端点的文档凭空消失。
@@ -11,6 +11,11 @@ openapi 忘了回写（2026-11-24 评审 C1-C4 四项同一成因）。改契约
 
 注册前缀覆盖：每个 path 必须落在 HttpApiServer.registerRoutes 注册的
 HttpServer 上下文前缀下（前缀取自 ApiPaths.java 的常量值），挡"整条死声明"。
+
+前端调用路径同步：扫描 secs-simulator-ui/src/api/*.ts 里的 apiUrl(...) 字面量，
+把它（含模板插值）归一到 path 形状后必须在 openapi.yaml 里找得到；
+前端手写类型与契约的字段级漂移仍由单测/E2E 兜底，但"调用了文档里不存在的端点"
+会在这里直接红。
 
 用法：python scripts/check-openapi.py [openapi.yaml] [--snapshot]
   --snapshot  按当前 yaml 重新生成 openapi-paths.txt（改完契约后运行）
@@ -31,6 +36,7 @@ API_PATHS_JAVA = (
     SCRIPT_DIR.parent
     / "secs-api-http/src/main/java/com/shimizukenta/secssim/api/http/ApiPaths.java"
 )
+UI_API_DIR = SCRIPT_DIR.parent.parent / "secs-simulator-ui/src/api"
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -105,6 +111,55 @@ def covered(path, prefixes):
     return False
 
 
+def normalize_path_shape(path: str) -> str:
+    """把 {id} / {xxx} 参数段统一成 {}，便于跨语言比较路径形状。"""
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    path = re.sub(r"\{[^}]*\}", "{}", path)
+    path = re.sub(r"/{2,}", "/", path)
+    return path.rstrip("/") or "/"
+
+
+def _expand_template_literal(literal: str) -> list[str]:
+    """展开 TS 模板字符串里的 ${...}：三元字面量展开成多条，其余当作参数占位。"""
+    results = [literal]
+    for match in re.finditer(r"\$\{([^{}]*)\}", literal):
+        body = match.group(1)
+        if "query" in body.lower():
+            # 模板里拼在路径末尾的 ?a=b 查询串（如 ${query}）：不属于 path 形状
+            results = [item.replace(match.group(0), "") for item in results]
+            continue
+        options = re.findall(r"'([^']*)'|\"([^\"]*)\"", body)
+        values = [a or b for a, b in options] if "?" in body and options else ["{}"]
+        if "?" in body and len(values) >= 2:
+            values = values[:2]
+        results = [item.replace(match.group(0), value) for item in results for value in values]
+    return results
+
+
+def frontend_api_paths(api_dir: Path) -> dict[str, set[str]]:
+    """从 src/api/*.ts 的 apiUrl(...) 字面量提取前端调用的端点形状。"""
+    found: dict[str, set[str]] = {}
+    if not api_dir.exists():
+        return found
+    call = re.compile(
+        r"apiUrl\(\s*(`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")",
+        re.S,
+    )
+    for source in sorted(api_dir.glob("*.ts")):
+        if source.name.endswith(".test.ts"):
+            continue
+        text = source.read_text(encoding="utf-8")
+        for match in call.finditer(text):
+            raw = match.group(1)[1:-1]
+            if raw.startswith("http"):
+                continue
+            for expanded in _expand_template_literal(raw):
+                shape = normalize_path_shape(expanded)
+                if shape.startswith("/api/"):
+                    found.setdefault(shape, set()).add(source.name)
+    return found
+
+
 def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--snapshot"]
     snapshot_mode = "--snapshot" in sys.argv[1:]
@@ -177,6 +232,22 @@ def main() -> int:
     else:
         print(f"[WARN] 找不到 {API_PATHS_JAVA}，跳过注册前缀覆盖检查")
 
+    # 前端调用路径同步：扫 apiUrl(...) 字面量，必须都能在 openapi.yaml 里找到。
+    # 契约里的 {param} 段允许匹配前端写死的字面量（如 /link/{action} 匹配 /link/connect）。
+    contract_patterns = []
+    for name in paths:
+        parts = normalize_path_shape(name).split("/")
+        pattern = "/".join("[^/]+" if part == "{}" else re.escape(part) for part in parts)
+        contract_patterns.append(re.compile("^" + pattern + "$"))
+    frontend_shapes = frontend_api_paths(UI_API_DIR)
+    if not UI_API_DIR.exists():
+        print(f"[WARN] 找不到 {UI_API_DIR}，跳过前端调用路径同步检查")
+    for shape, files in sorted(frontend_shapes.items()):
+        if not any(pattern.match(shape) for pattern in contract_patterns):
+            problems.append(
+                f"前端调用的端点不在 OpenAPI 契约里: {shape}（{', '.join(sorted(files))}）"
+            )
+
     if problems:
         for problem in problems:
             print(f"[FAIL] {problem}")
@@ -184,7 +255,7 @@ def main() -> int:
 
     print(
         f"[OK] {path}: {len(paths)} 个 path，$ref 全部可解析，"
-        "快照一致，注册前缀全覆盖"
+        f"快照一致，注册前缀全覆盖，前端 {len(frontend_shapes)} 个端点形状全部在契约内"
     )
     return 0
 

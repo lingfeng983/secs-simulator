@@ -581,6 +581,10 @@ public final class HttpApiServer {
      */
     private HttpHandler withCors(HttpHandler handler) {
         return ex -> {
+            /* 安全响应头统一在这里挂：所有 API、静态资源与错误响应都经过这一层 */
+            ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            ex.getResponseHeaders().set("X-Frame-Options", "SAMEORIGIN");
+            ex.getResponseHeaders().set("Referrer-Policy", "no-referrer");
             String origin = ex.getRequestHeaders().getFirst("Origin");
             if (origin == null || origin.isBlank()) {
                 /* 非浏览器客户端：不限制来源 */

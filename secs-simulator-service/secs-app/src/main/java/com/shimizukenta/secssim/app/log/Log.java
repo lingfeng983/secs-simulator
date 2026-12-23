@@ -3,16 +3,12 @@ package com.shimizukenta.secssim.app.log;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.atomic.AtomicLong;
@@ -45,9 +41,6 @@ import java.util.concurrent.atomic.AtomicLong;
  * 来源记为 {@code app}。</p>
  */
 public final class Log {
-
-    /** 带日期：只有 HH:mm:ss 的话，跨天之后根本对不上。 */
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     /** 单个日志文件的上限。超过就轮转，避免长期运行的设备把磁盘写满。 */
     private static final long DEFAULT_MAX_BYTES = 8L * 1024L * 1024L;
@@ -113,18 +106,6 @@ public final class Log {
 
     /** 保留的历史份数（app.log.1 … app.log.N）。 */
     private static final int KEEP_ROTATED = 3;
-
-    /** 单条消息上限（字符）。超长的 SML / JSON 会撑爆一行，也拖慢终端。 */
-    private static final int MAX_MESSAGE_CHARS = 2_048;
-
-    /** 堆栈每行缩进，跟正文区分开。 */
-    private static final String STACK_INDENT = "        ";
-
-    /** 级别列宽：最长是 {@code ERROR}/{@code DEBUG}/{@code TRACE} 五个字符。 */
-    private static final int LEVEL_WIDTH = 5;
-
-    /** 来源列宽：短类名对齐，便于人眼扫。 */
-    private static final int SOURCE_WIDTH = 8;
 
     /** 日志文件；{@code null} 表示只写 stderr。 */
     private static volatile Path file;
@@ -228,7 +209,7 @@ public final class Log {
         }
 
         public void error(String message, Object[] args, Throwable cause) {
-            emit(Level.ERROR, null, this.source, format(message, args), cause, false);
+            emit(Level.ERROR, null, this.source, LogFormat.format(message, args), cause, false);
         }
 
         public void warn(String message) {
@@ -244,7 +225,7 @@ public final class Log {
         }
 
         public void warn(String message, Object[] args, Throwable cause) {
-            emit(Level.WARN, null, this.source, format(message, args), cause, false);
+            emit(Level.WARN, null, this.source, LogFormat.format(message, args), cause, false);
         }
 
         public void info(String message) {
@@ -260,7 +241,7 @@ public final class Log {
         }
 
         public void info(String message, Object[] args, Throwable cause) {
-            emit(Level.INFO, null, this.source, format(message, args), cause, false);
+            emit(Level.INFO, null, this.source, LogFormat.format(message, args), cause, false);
         }
 
         public void debug(String message) {
@@ -276,7 +257,7 @@ public final class Log {
         }
 
         public void debug(String message, Object[] args, Throwable cause) {
-            emit(Level.DEBUG, null, this.source, format(message, args), cause, false);
+            emit(Level.DEBUG, null, this.source, LogFormat.format(message, args), cause, false);
         }
 
         public void trace(String message) {
@@ -292,7 +273,7 @@ public final class Log {
         }
 
         public void trace(String message, Object[] args, Throwable cause) {
-            emit(Level.TRACE, null, this.source, format(message, args), cause, false);
+            emit(Level.TRACE, null, this.source, LogFormat.format(message, args), cause, false);
         }
 
         /**
@@ -310,7 +291,7 @@ public final class Log {
                 params = new Object[args.length - 1];
                 System.arraycopy(args, 0, params, 0, params.length);
             }
-            emit(lvl, null, source, format(message, params), cause, false);
+            emit(lvl, null, source, LogFormat.format(message, params), cause, false);
         }
     }
 
@@ -632,7 +613,8 @@ public final class Log {
         emit(Level.INFO, "main", "http", "监听      http://" + bindAddr + ":" + port, null, true);
         emit(Level.INFO, "main", "app", "日志级别  " + lvl.name() + " → "
                 + absolute(logFile) + " (" + (maxBytes / (1024 * 1024)) + "MB × " + KEEP_ROTATED + ")", null, true);
-        emit(Level.WARN, "main", "http", "CORS 白名单未配置，仅允许本机来源", null, true);
+        emit(Level.WARN, "main", "http",
+                "访问控制：不做鉴权，仅拦截不可信来源的浏览器跨站写（见 README 访问控制 / ADR-0021）", null, true);
     }
 
     private static String absolute(Path path) {
@@ -653,7 +635,7 @@ public final class Log {
             return;
         }
         String ctx = ctxOverride != null ? ctxOverride : CONTEXT.get();
-        String text = compose(lvl, ctx, source, truncate(message), cause);
+        String text = LogFormat.compose(lvl, ctx, source, message, cause);
 
         /*
          * stderr 与文件必须在同一把顺序里：否则多线程下终端看到的顺序和文件里的
@@ -729,100 +711,6 @@ public final class Log {
                 fileWritten.incrementAndGet();
             }
         }
-    }
-
-    private static String compose(Level lvl, String ctx, String source, String message, Throwable cause) {
-        StringBuilder sb = new StringBuilder(64 + message.length());
-        sb.append('[').append(LocalDateTime.now().format(TIME)).append("] ");
-        sb.append(pad(lvl.name(), LEVEL_WIDTH)).append(' ');
-        if (ctx != null && !ctx.isEmpty()) {
-            sb.append('[').append(ctx).append("] ");
-        }
-        sb.append(pad(source, SOURCE_WIDTH)).append(' ');
-        sb.append(message);
-        if (cause != null) {
-            String stack = stack(cause, lvl);
-            if (stack.isEmpty()) {
-                /* 该级别不打堆栈：至少留一句异常类型，否则这条日志没有信息量 */
-                sb.append(": ").append(cause);
-            } else {
-                sb.append(stack);
-            }
-        }
-        return sb.toString();
-    }
-
-    private static String pad(String value, int width) {
-        if (value.length() >= width) {
-            return value;
-        }
-        return value + " ".repeat(width - value.length());
-    }
-
-    /**
-     * 堆栈策略：ERROR 打完整链，WARN 只打类型 + 首个帧，其余不打。
-     *
-     * <p>WARN 的调用点都是"已降级、继续运行"，完整堆栈只会把日志刷爆；
-     * 但至少要给出一行 {@code at}，否则无法判断是哪个文件。</p>
-     */
-    private static String stack(Throwable cause, Level lvl) {
-        if (rankOf(lvl) >= rankOf(Level.INFO)) {
-            return "";
-        }
-        StringWriter sw = new StringWriter(512);
-        cause.printStackTrace(new PrintWriter(sw));
-        String[] lines = sw.toString().split("\\R");
-        int count = lvl == Level.ERROR ? lines.length : Math.min(lines.length, 2);
-        StringBuilder sb = new StringBuilder(64 * count);
-        for (int i = 0; i < count; i++) {
-            sb.append('\n').append(STACK_INDENT).append(lines[i]);
-        }
-        return sb.toString();
-    }
-
-    /** 单条消息超长时截断，并把原始长度带上——否则看不出"少了一截"。 */
-    private static String truncate(String message) {
-        String text = message == null ? "" : message;
-        if (text.length() <= MAX_MESSAGE_CHARS) {
-            return text;
-        }
-        return text.substring(0, MAX_MESSAGE_CHARS) + "…(truncated, total=" + text.length() + ")";
-    }
-
-    /**
-     * {@code {}} 占位替换（按出现顺序）。级别关闭时调用方已提前返回，
-     * 这里只处理真正要输出的那条。
-     */
-    private static String format(String pattern, Object[] args) {
-        if (pattern == null) {
-            return "";
-        }
-        if (args == null || args.length == 0) {
-            return pattern;
-        }
-        StringBuilder sb = new StringBuilder(pattern.length() + 32);
-        int arg = 0;
-        int from = 0;
-        while (from < pattern.length()) {
-            int at = pattern.indexOf("{}", from);
-            if (at < 0 || arg >= args.length) {
-                break;
-            }
-            sb.append(pattern, from, at).append(stringify(args[arg++]));
-            from = at + 2;
-        }
-        sb.append(pattern, from, pattern.length());
-        return sb.toString();
-    }
-
-    private static String stringify(Object value) {
-        if (value == null) {
-            return "null";
-        }
-        if (value instanceof Throwable t) {
-            return t.toString();
-        }
-        return String.valueOf(value);
     }
 
     /** 只由写盘线程调用。 */

@@ -227,6 +227,22 @@ class ApiExposureHardeningTest {
         assertEquals(1, this.shutdownCalls);
     }
 
+    /** API 与静态资源响应都带基础安全响应头。 */
+    @Test
+    void responsesCarryBaselineSecurityHeaders() throws Exception {
+        HttpResponse<String> api = send(
+                HttpRequest.newBuilder(URI.create(this.base + "/api/v1/health")).GET().build());
+        assertEquals("nosniff", api.headers().firstValue("X-Content-Type-Options").orElse(""));
+        assertEquals("SAMEORIGIN", api.headers().firstValue("X-Frame-Options").orElse(""));
+        assertEquals("no-referrer", api.headers().firstValue("Referrer-Policy").orElse(""));
+
+        HttpResponse<String> asset = send(
+                HttpRequest.newBuilder(URI.create(this.base + "/app.js")).GET().build());
+        assertEquals(200, asset.statusCode(), asset.body());
+        assertEquals("nosniff", asset.headers().firstValue("X-Content-Type-Options").orElse(""));
+        assertEquals("SAMEORIGIN", asset.headers().firstValue("X-Frame-Options").orElse(""));
+    }
+
     /* ---------- P1-7 / P1-58：If-Match 语义 ---------- */
 
     /** 坏掉的 If-Match 必须回 400，不能当成"没带"。 */

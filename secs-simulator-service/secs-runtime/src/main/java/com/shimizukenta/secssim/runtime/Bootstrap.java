@@ -300,6 +300,11 @@ public final class Bootstrap {
                 paramTemplates, messageLog, auditLog, bus, notices, hostRepo, linkState,
                 planExecutions, configRepo, uiPreferences);
 
+        String bind = options.bindHost();
+        if (tls == null && ("0.0.0.0".equals(bind) || "::".equals(bind) || "0:0:0:0:0:0:0:0".equals(bind))) {
+            Log.warn("HTTP API 监听 " + bind + " 且未启用 TLS：局域网内任意非浏览器客户端均可读写；"
+                    + "仅本机使用请加 --bind 127.0.0.1，远程部署请配合防火墙/网段控制");
+        }
         HttpApiServer api = HttpApiServer.start(
                 new InetSocketAddress(options.bindHost(), options.httpPort()), access, runtimeContext,
                 options.webRoot(), bus, tls, auditSink);

@@ -2,7 +2,8 @@
 #
 # 依次执行：
 #   1. mvn -B test              后端单元/集成测试
-#   2. check-openapi.py         OpenAPI 契约静态校验（装了 Python 才跑）
+#   2. check-coverage.py        按模块行覆盖下限（只升不降，装了 Python 才跑）
+#   3. check-openapi.py         OpenAPI 契约静态校验（装了 Python 才跑）
 #
 # 前端门禁见 secs-simulator-ui/scripts/check.ps1；两者合起来替代原 scripts/check-all.ps1。
 # 任一步失败立即以该步的退出码结束，不会带着已知失败继续往下跑。
@@ -61,6 +62,14 @@ function Invoke-Step {
 }
 
 Invoke-Step 'mvn -B test' { & mvn -B test }
+
+# 覆盖率护栏：核心编排层 secs-runtime 是最大自研模块，覆盖被稀释时在这里拦住。
+if (Get-Command python -ErrorAction SilentlyContinue) {
+    Invoke-Step 'python check-coverage.py（按模块行覆盖下限）' { & python (Join-Path $PSScriptRoot 'check-coverage.py') }
+} else {
+    Write-Host ''
+    Write-Host '--- 覆盖率下限校验 skipped（未找到 python）---'
+}
 
 # OpenAPI 重复键会让端点文档静默消失、path 增删不同步快照会让契约悄悄掉队，
 # 都属于"看不出来"的契约破坏；装了 Python 就查（check-openapi.py 默认含快照比对与注册前缀覆盖）。

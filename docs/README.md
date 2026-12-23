@@ -5,7 +5,7 @@
 | 分区 | 内容 | 维护状态 |
 |---|---|---|
 | [`guides/`](guides/) | 使用手册、配置 Schema v7、值变化规则、二进制预览格式 | **活文档**，随代码同步更新 |
-| [`adr/`](adr/) | 0001–0020 决策记录（分层、ID 空间、纯函数曲线、模板 DAG、SQLite 配置库、单一值定义等） | 决策记录，已接受的不再修改 |
+| [`adr/`](adr/) | 0001–0021 决策记录（分层、ID 空间、纯函数曲线、模板 DAG、SQLite 配置库、单一值定义、来源收窄与跨站写防护等） | 决策记录，已接受的不再修改 |
 | [`reports/`](reports/) | 发版说明 `release-notes-*.md` | 由发版流水线按**固定路径**读取（`docs/reports/release-notes-<版本>.md`），不要移动或改名 |
 | [`examples/`](examples/) | 主机/设备侧 SML 报文样例、完整配置示例 | 示例素材，运行时**不会**读取 |
 | [`reference/`](reference/) | SEMI E4/E5/E30/E37 中文整理与项目对照；`pdf/` 为付费标准原文（不入库） | 参考资料 |
@@ -26,11 +26,13 @@
 - [0017 SQLite 配置库](adr/0017-sqlite-config-store.md) — `config.db` / `runtime.db` 的边界
 - [0018 内网全放行](adr/0018-intranet-open-access.md) · [0019 会话不自动启动](adr/0019-no-auto-start-sessions.md) — 运行与访问控制
 - [0020 单一值定义](adr/0020-single-source-value-model.md) — 取代 0004 的模板 DAG 表述
+- [0021 来源收窄与跨站写防护](adr/0021-origin-and-cross-site-guard.md) — 修订 0018 的跨域全放行；现行 CORS / 403 语义
 
 ## reports
 
 发版说明，新版本在前；Release 正文取自对应文件。
 
+- [3.7.1](reports/release-notes-3.7.1.md) — 修复版：新增设备/主机不自动启停（Issue #1）、安全语义文档与响应头、版本/契约门禁、覆盖率护栏
 - [3.7.0](reports/release-notes-3.7.0.md) — 功能版：SECS-I over TCP 会话、主机协议设置、按对象回读磁盘报文历史；工程质量治理
 - [3.6.2](reports/release-notes-3.6.2.md) — 桌面体验：应用图标统一、顶栏显示项目名、托盘直达日志/数据目录；文档精简
 - [3.6.1](reports/release-notes-3.6.1.md) — 缺陷修复版：UI 全量评审的 2 条 P0、13 条 P1 与 P2 backlog 全部修复

@@ -84,25 +84,9 @@ jobs:
             exit 1
           fi
 
-          fail=0
-          check() {
-            if [ "$2" != "$V" ]; then
-              echo "::error file=$1::版本不一致，期望 $V，实际 $2"
-              fail=1
-            fi
-          }
-          for pom in secs-simulator-service/secs-*/pom.xml; do
-            check "$pom" "$(grep -m1 -oP '(?<=<version>)[^<]+' "$pom")"
-          done
-          check secs-simulator-service/secs-runtime/src/main/java/com/shimizukenta/secssim/runtime/BuildInfo.java \
-            "$(grep -oP '(?<=VERSION = ")[^"]+' secs-simulator-service/secs-runtime/src/main/java/com/shimizukenta/secssim/runtime/BuildInfo.java)"
-          for pkg in secs-simulator-ui/package.json secs-simulator-gui/package.json secs-simulator-gui/src-tauri/tauri.conf.json; do
-            check "$pkg" "$(grep -m1 -oP '(?<="version": ")[^"]+' "$pkg")"
-          done
-          check secs-simulator-gui/src-tauri/Cargo.toml \
-            "$(grep -m1 -oP '(?<=^version = ")[^"]+' secs-simulator-gui/src-tauri/Cargo.toml)"
-          [ "$fail" -eq 0 ] && echo "版本号一致：$V"
-          exit "$fail"
+          # 16 处同步点（pom / BuildInfo / 两个 package.json + lock / tauri.conf.json /
+          # Cargo.toml + lock）统一由仓库里的脚本校验，CI 与本地打包用的是同一份判据。
+          python3 scripts/check-version.py
 
       - name: 发版说明存在
         shell: bash

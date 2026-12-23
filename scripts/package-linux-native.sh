@@ -76,6 +76,8 @@ print(version.text.strip())
 PY
 )"
 echo "--- version: $version ---"
+# 版本号 16 处同步点（含锁文件）先校验，避免包名与内部产物对不上
+"$PY" "$ROOT/scripts/check-version.py"
 
 if [ ! -f "$UI/dist/index.html" ]; then
   echo "缺少前端产物: $UI/dist/index.html（先 npm run build）" >&2

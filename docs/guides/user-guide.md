@@ -24,6 +24,10 @@ secs-sim --mode=integrated --config ./device.json
 secs-sim --mode=server --port 8080
 ```
 
+> 暴露面提示:不做鉴权、默认监听 `0.0.0.0`,内网中任意非浏览器客户端都能读写;
+> 浏览器跨站写会被 403 拦截(规则见 [ADR 0021](../adr/0021-origin-and-cross-site-guard.md))。
+> 只在本机使用请加 `--bind 127.0.0.1`,远程部署请配合防火墙/网段控制,需要加密时提供 `--tls-keystore`。
+
 启动日志里会打印一行 `READY`:
 
 ```

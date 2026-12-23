@@ -5,9 +5,11 @@ info:
   description: |
     SECS/GEM 模拟器的 REST + SSE 接口。
 
-    内部工具，不做鉴权：所有端点直连可调用，没有令牌、账号或登录，也不回 401/403。
-    内网全放行（ADR-0018）：跨域不设限，任意来源的请求都照常处理（响应带 CORS *），
-    HTTP 与 HSMS 默认监听 0.0.0.0。
+    内部工具，不做鉴权：所有端点直连可调用，没有令牌、账号或登录；只有 SSE 票据无效回 401、
+    浏览器跨站写被拦截回 403（`cross-origin-write-blocked`）。
+    来源规则（ADR-0018 / ADR-0021）：无 Origin 的客户端响应带 CORS `*`；可信来源回显 Origin；
+    不可信来源不发 `Access-Control-Allow-Origin`，且带该 Origin 的写请求回 403。
+    HTTP 与 HSMS 默认监听 0.0.0.0，需要收窄时显式 `--bind 127.0.0.1`。
 
     SSE 不能设置请求头，先用 `POST /api/v1/ticket` 换一次性票据，
     再连 `GET /api/v1/events?ticket=...`。
@@ -34,7 +36,7 @@ paths:
       summary: 存活与运行信息
       responses:
         '200':
-          description: 服务存活。带凭据时额外返回版本、形态、会话数与身份。
+          description: 服务存活，返回版本、形态、会话数与身份。
           content:
             application/json:
               schema:

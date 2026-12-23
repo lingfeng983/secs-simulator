@@ -133,10 +133,20 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 
 ### 访问控制
 
-内部工具定位（[ADR-0018](docs/adr/0018-intranet-open-access.md)）：**不做鉴权、跨域全放行、默认监听 `0.0.0.0`**。
+内部工具定位（[ADR-0018](docs/adr/0018-intranet-open-access.md)，来源与跨站写规则见
+[ADR-0021](docs/adr/0021-origin-and-cross-site-guard.md)）：**不做鉴权、默认监听 `0.0.0.0`**。
+需要收窄暴露范围时显式 `--bind 127.0.0.1`，并用防火墙/网段控制。
 
-- 历史上的 `--token`、`--auth-users`、Host 白名单与写请求 Origin 校验均已移除；任意来源的请求照常处理，
-  响应统一带 `Access-Control-Allow-Origin: *`。需要收窄暴露范围时显式 `--bind`，并用防火墙/网段控制。
+- 没有 `--token`、`--auth-users` 与账号体系，直连脚本（curl / SDK）可读写；唯一的非 2xx 鉴权类响应是
+  SSE 票据失效回 401、浏览器跨站写被拦截回 403（`cross-origin-write-blocked`）。
+- **来源收窄**：请求没有 `Origin` 头（curl / 脚本 / SDK）时响应带 `Access-Control-Allow-Origin: *`；
+  可信来源（本机回环、`--bind` 地址、内网/链路本地地址字面量、Tauri 桌面壳，可用
+  `-Dsecssim.http.trustedOrigins=...` 追加）回显该 `Origin`；不可信来源不发 ACAO，浏览器读不到响应。
+- **跨站写拦截**：带不可信 `Origin` 的 `POST/PUT/DELETE` 回 `403`；`Origin: null` 且
+  `Sec-Fetch-Site` 非同源的一并拦截；没有 `Origin` 头的客户端不受影响。
+- 所有响应带 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: no-referrer`。
+- **暴露面提醒**：内网中任意非浏览器客户端仍可读写设备控制、报文历史与审计；默认 `0.0.0.0` 且 TLS 可选，
+  绑定非回环地址且未启用 TLS 时启动日志会给出警告，请配合防火墙/网段控制。
 - 审计日志仍记录操作主体（直连访问下为 `local`），用于回答"谁在什么时候改了什么"。
 - 单请求默认 120 秒截止（`-Dsecssim.http.requestTimeoutMs`），避免慢速正文长期占住请求线程。
 
@@ -249,7 +259,8 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 
 ### 关键语义
 
-- **不做鉴权**：所有端点直连可调用，没有令牌/账号/登录，也不会回 401/403；给了 `--tls-keystore` 就把
+- **不做鉴权**：所有端点直连可调用，没有令牌/账号/登录；只有 SSE 票据失效回 401、不可信来源的跨站写回 403
+  （规则见上文「访问控制」）。给了 `--tls-keystore` 就把
   `http://` 换成 `https://`（自签证书需客户端信任）。`EventSource` 不能带请求头，浏览器先
   `POST /api/v1/ticket` 换一张 30 秒、一次性的票据再连 SSE（票据不是凭据）。
 - **`--work-dir` 就是配置目录**：配置接口只接受**文件名**，不含路径分隔符——接口给的是"名字"不是"路径"。
@@ -297,7 +308,9 @@ secs-sim --web-root secs-simulator-ui/dist # 与 API 同源，浏览器直接打
 
 开发时用 `npm --prefix secs-simulator-ui run dev`（`vite.config.ts` 已把 `/api` 代理到 `127.0.0.1:5000`），
 单测用 `npm --prefix secs-simulator-ui test`（Vitest）；
-覆盖率基线用 `npm --prefix secs-simulator-ui run test:coverage`（报告在 `secs-simulator-ui/coverage/`，只出数不设阈值）。
+覆盖率用 `npm --prefix secs-simulator-ui run test:coverage`（报告在 `secs-simulator-ui/coverage/`；
+`vitest.config.ts` 设了只升不降的下限：Statements 37% / Branches 75% / Functions 46% / Lines 37%）。
+后端行覆盖下限见 `secs-simulator-service/scripts/coverage-baseline.json`，由 `check-coverage.py` 在门禁中校验。
 
 浏览器 E2E（先 `npx playwright install chromium`）：
 
@@ -411,7 +424,7 @@ git tag v3.6.2 && git push origin v3.6.2
 
 - 使用与配置：[用户手册](docs/guides/user-guide.md) · [Schema v7](docs/guides/schema-v7.md) ·
   [值变化规则](docs/guides/svid-value-model.md) · [SCSP v1](docs/guides/preview-binary.md)
-- 决策记录：[docs/adr/](docs/adr/)（0001–0020）
-- 发版说明：[docs/reports/](docs/reports/)，最新为 [3.7.0](docs/reports/release-notes-3.7.0.md)
+- 决策记录：[docs/adr/](docs/adr/)（0001–0021）
+- 发版说明：[docs/reports/](docs/reports/)，最新为 [3.7.1](docs/reports/release-notes-3.7.1.md)
 - 标准资料：[E4/E5/E30/E37 中文整理与项目对照](docs/reference/README.md)
 - 接口契约：[openapi.yaml](secs-simulator-service/scripts/openapi.yaml)
