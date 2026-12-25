@@ -1,6 +1,7 @@
 package com.shimizukenta.secssim.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,7 +9,9 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -89,14 +92,25 @@ class SessionS6F11Test {
 
         try (SecsCommunicator client = connect(port)) {
             CompletableFuture<SecsMessage> received = new CompletableFuture<>();
+            /* 应答不在分发线程里同步发：client.close() 的 shutdownNow 会中断分发线程，
+             * 若它正阻塞在 send 的写入等待上，InterruptedException 被 catch 吞掉后
+             * 分发循环拿不到中断标志而无法退出，close() 等满 5 秒抛
+             * "ExecutorService#shutdown failed"（Linux CI 偶发）。
+             * 改由虚拟线程发送并在关闭前等它完成。 */
+            CountDownLatch replySent = new CountDownLatch(1);
+            AtomicReference<Throwable> replyFailure = new AtomicReference<>();
             client.addSecsMessageReceiveListener(message -> {
                 if (message.getStream() == 6 && message.getFunction() == 11) {
                     received.complete(message);
-                    try {
-                        client.send(message, 6, 12, false, Secs2.getBuilder().binary((byte) 0));
-                    } catch (Exception e) {
-                        received.completeExceptionally(e);
-                    }
+                    Thread.ofVirtual().start(() -> {
+                        try {
+                            client.send(message, 6, 12, false, Secs2.getBuilder().binary((byte) 0));
+                        } catch (Throwable t) {
+                            replyFailure.set(t);
+                        } finally {
+                            replySent.countDown();
+                        }
+                    });
                 }
             });
             client.openAndWaitUntilCommunicating();
@@ -106,6 +120,8 @@ class SessionS6F11Test {
 
             SecsMessage primary = received.get(10L, TimeUnit.SECONDS);
             assertTrue(primary.wbit(), "开启后 S6F11 必须带 W 位");
+            assertTrue(replySent.await(5L, TimeUnit.SECONDS), "主机侧应发完 S6F12");
+            assertNull(replyFailure.get(), () -> "主机侧发送 S6F12 失败: " + replyFailure.get());
             awaitEmitted(session, 1L, 5_000L);
             assertEquals(0L, session.counters().get("wbitDropped"), "队列不应丢帧");
         } finally {

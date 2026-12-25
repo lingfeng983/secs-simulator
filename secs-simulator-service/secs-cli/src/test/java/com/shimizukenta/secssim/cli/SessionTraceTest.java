@@ -187,16 +187,20 @@ class SessionTraceTest {
             cfg.socketAddress(new InetSocketAddress("127.0.0.1", port));
             cfg.deviceId(10);
             this.client = HsmsSsCommunicator.open(cfg);
+            /* S6F2 应答改由虚拟线程发送：避免 client.close() 中断分发线程上的 send 后
+             * InterruptedException 被吞掉，导致分发循环退不出、close() 白等 5 秒。 */
             this.client.addSecsMessageReceiveListener(message -> {
                 if (message.getStream() == 6 && message.getFunction() == 1) {
                     this.s6f1.add(message);
                     if (ackS6F1 && message.wbit()) {
-                        try {
-                            this.client.send(message, 6, 2, false,
-                                    Secs2.getBuilder().binary((byte) 0));
-                        } catch (Exception ignored) {
-                            /* 测试由 awaitTraceFrames 的断言兜底 */
-                        }
+                        Thread.ofVirtual().start(() -> {
+                            try {
+                                this.client.send(message, 6, 2, false,
+                                        Secs2.getBuilder().binary((byte) 0));
+                            } catch (Exception ignored) {
+                                /* 测试收尾或断连时放弃应答，断言由 awaitTraceFrames 兜底 */
+                            }
+                        });
                     }
                 }
             });

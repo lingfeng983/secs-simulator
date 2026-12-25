@@ -1,5 +1,6 @@
 package com.shimizukenta.secssim.cli;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetSocketAddress;
@@ -7,6 +8,9 @@ import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -94,17 +98,27 @@ class SessionMessageBusTest {
         try (SecsCommunicator client = connect(port)) {
             client.openAndWaitUntilCommunicating();
             SessionTestSupport.awaitPeer(session);
+            /* 应答改由虚拟线程发送：避免 client.close() 中断分发线程上的 send 后
+             * InterruptedException 被监听器吞掉，导致分发循环退不出、close() 超时。 */
+            CountDownLatch replySent = new CountDownLatch(1);
+            AtomicReference<Throwable> replyFailure = new AtomicReference<>();
             client.addSecsMessageReceiveListener(message -> {
-                try {
-                    if (message.getStream() == 1 && message.getFunction() == 1 && message.wbit()) {
-                        client.send(message, 1, 2, false, Secs2.getBuilder().list());
-                    }
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
+                if (message.getStream() == 1 && message.getFunction() == 1 && message.wbit()) {
+                    Thread.ofVirtual().start(() -> {
+                        try {
+                            client.send(message, 1, 2, false, Secs2.getBuilder().list());
+                        } catch (Throwable t) {
+                            replyFailure.set(t);
+                        } finally {
+                            replySent.countDown();
+                        }
+                    });
                 }
             });
 
             JsonHub result = JsonHub.fromJson(session.sendSml("S1F1 W."));
+            assertTrue(replySent.await(5L, TimeUnit.SECONDS), "主机侧应发完 S1F2");
+            assertNull(replyFailure.get(), () -> "主机侧发送 S1F2 失败: " + replyFailure.get());
             assertTrue(result.get("ok").booleanValue(), result.toString());
 
             com.shimizukenta.secssim.testsupport.Await.until("收到 S1F2 事件", 5_000, () -> hasIn(events, 1, 2));

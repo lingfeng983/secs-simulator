@@ -122,15 +122,19 @@ class SessionAlarmTest {
             cfg.socketAddress(new InetSocketAddress("127.0.0.1", port));
             cfg.deviceId(10);
             this.client = HsmsSsCommunicator.open(cfg);
+            /* S5F2 应答改由虚拟线程发送：避免 client.close() 中断分发线程上的 send 后
+             * InterruptedException 被吞掉，导致分发循环退不出、close() 白等 5 秒。 */
             this.client.addSecsMessageReceiveListener(message -> {
                 if (message.getStream() == 5 && message.getFunction() == 1) {
                     this.alarms.add(message);
-                    try {
-                        this.client.send(message, 5, 2, false,
-                                Secs2.getBuilder().binary((byte) 0));
-                    } catch (Exception ignored) {
-                        /* 测试由 awaitAlarms 的断言兜底 */
-                    }
+                    Thread.ofVirtual().start(() -> {
+                        try {
+                            this.client.send(message, 5, 2, false,
+                                    Secs2.getBuilder().binary((byte) 0));
+                        } catch (Exception ignored) {
+                            /* 测试收尾或断连时放弃应答，断言由 awaitAlarms 兜底 */
+                        }
+                    });
                 }
             });
             this.client.openAndWaitUntilCommunicating();
