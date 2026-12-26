@@ -452,6 +452,6 @@ Linux 服务端用 `scripts/upgrade-linux-native.sh` 升级与回滚。
 - 使用与配置：[用户手册](docs/guides/user-guide.md) · [Schema v7](docs/guides/schema-v7.md) ·
   [值变化规则](docs/guides/svid-value-model.md) · [SCSP v1](docs/guides/preview-binary.md)
 - 决策记录：[docs/adr/](docs/adr/)（0001–0021）
-- 发版说明：[docs/reports/](docs/reports/)，最新为 [3.7.1](docs/reports/release-notes-3.7.1.md)
+- 发版说明：[docs/reports/](docs/reports/)，最新为 [3.8.0](docs/reports/release-notes-3.8.0.md)
 - 标准资料：[E4/E5/E30/E37 中文整理与项目对照](docs/reference/README.md)
 - 接口契约：[openapi.yaml](secs-simulator-service/scripts/openapi.yaml)

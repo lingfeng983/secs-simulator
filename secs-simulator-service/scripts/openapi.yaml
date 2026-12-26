@@ -2478,7 +2478,7 @@ components:
         ok: { type: boolean }
         source: { type: string, example: github }
         repo: { type: string, example: lingfeng983/secs-simulator }
-        currentVersion: { type: string, example: 3.7.1 }
+        currentVersion: { type: string, example: 3.8.0 }
         latestVersion: { type: string, example: 3.8.0 }
         updateAvailable: { type: boolean }
         releaseName: { type: string }
