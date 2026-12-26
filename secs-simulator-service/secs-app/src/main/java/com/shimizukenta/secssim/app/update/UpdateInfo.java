@@ -14,6 +14,7 @@ import java.util.List;
  * @param publishedAt     发布时间（GitHub 原文）
  * @param notes           发布说明正文（GitHub 原文）
  * @param assets          发布产物清单
+ * @param changes         当前版本与最新版本之间的各个发布（新→旧；不含最新版本身）
  * @param checkedAt       检查时刻（epoch 毫秒）
  */
 public record UpdateInfo(
@@ -26,12 +27,14 @@ public record UpdateInfo(
         String publishedAt,
         String notes,
         List<ReleaseAsset> assets,
+        List<ReleaseChange> changes,
         long checkedAt) {
 
     /**
-     * 固化产物清单。
+     * 固化产物清单与差异摘要。
      */
     public UpdateInfo {
         assets = assets == null ? List.of() : List.copyOf(assets);
+        changes = changes == null ? List.of() : List.copyOf(changes);
     }
 }

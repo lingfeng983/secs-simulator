@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, readJson, readJsonAllow, request, requireText, setRuntimeApiFailure } from './base';
+import { ApiError, readActor, readJson, readJsonAllow, request, requireText, saveActor, setRuntimeApiFailure } from './base';
 
 /**
  * 请求封装的单测。
@@ -113,6 +113,58 @@ describe('request', () => {
     expect(error.status).toBe(403);
     expect(error.code).toBe('forbidden');
     expect(error.message).toContain('forbidden');
+  });
+});
+
+/**
+ * 署名：声明的名字随每条请求带过去（写进操作记录），没声明就不带。
+ *
+ * <p>名字只是给人看的标记，不带权限（ADR-0023）；这里锁住的是"带了没有、怎么编码"，
+ * 免得哪天改了请求封装把这条头悄悄弄丢。</p>
+ */
+describe('署名', () => {
+  afterEach(() => {
+    saveActor('');
+    vi.unstubAllGlobals();
+  });
+
+  it('没署名时不带声明头', async () => {
+    const fakeFetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fakeFetch);
+
+    await request('http://example.test/health');
+
+    const init = fakeFetch.mock.calls[0]?.[1] as RequestInit;
+    expect(new Headers(init.headers).has('X-Secs-Actor')).toBe(false);
+  });
+
+  it('署名后每条请求都带上，中文先百分号编码', async () => {
+    saveActor('  张 工  ');
+    const fakeFetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fakeFetch);
+
+    await request('http://example.test/health');
+
+    const init = fakeFetch.mock.calls[0]?.[1] as RequestInit;
+    expect(new Headers(init.headers).get('X-Secs-Actor')).toBe(encodeURIComponent('张 工'));
+  });
+
+  it('调用方自己带的头不被覆盖', async () => {
+    saveActor('张三');
+    const fakeFetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fakeFetch);
+
+    await request('http://example.test/health', { headers: { 'X-Secs-Actor': 'other' } });
+
+    const init = fakeFetch.mock.calls[0]?.[1] as RequestInit;
+    expect(new Headers(init.headers).get('X-Secs-Actor')).toBe('other');
+  });
+
+  it('名字截断到 40 字符，清除后读回空串', () => {
+    saveActor('x'.repeat(60));
+    expect(readActor()).toBe('x'.repeat(40));
+    saveActor('');
+    expect(readActor()).toBe('');
   });
 });
 

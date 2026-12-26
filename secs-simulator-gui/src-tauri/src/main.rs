@@ -191,7 +191,12 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![connection_info, switch_backend, open_external])
+        .invoke_handler(tauri::generate_handler![
+            connection_info,
+            switch_backend,
+            open_external,
+            install_update
+        ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -558,6 +563,51 @@ fn open_external(url: String) -> Result<(), String> {
             .map_err(|error| format!("打开浏览器失败: {error}"))?;
     }
     Ok(())
+}
+
+/// 启动下载好的安装程序并退出应用（桌面端一键安装的第二步）。
+///
+/// 路径来自后端的下载结果，后端已经验过来源（只下这次发布里的 Windows 安装包）。
+/// 壳仍然不能因此什么都能执行：被改坏的前端页面如果能拿这个命令跑任意文件，
+/// 前面那套来源校验就白做了。所以这里再卡三道——父目录必须叫 `updates`、
+/// 文件名必须是本项目安装包的形状、文件必须真的存在。不加静默参数：
+/// 装到哪、装不装由用户在向导里确认（ADR-0024）。
+#[tauri::command]
+fn install_update(app: tauri::AppHandle, state: State<AppState>, path: String) -> Result<(), String> {
+    let target = std::path::PathBuf::from(path.trim());
+    let name = target
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_string();
+    let parent_name = target
+        .parent()
+        .and_then(|value| value.file_name())
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    let name_ok = name.to_ascii_lowercase().ends_with("-setup.exe")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
+    if !name_ok || parent_name != "updates" || !target.is_file() {
+        return Err("只接受工作目录 updates/ 下的安装包".to_string());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (&app, &state);
+        return Err("一键安装只支持 Windows".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new(&target)
+            .spawn()
+            .map_err(|error| format!("启动安装程序失败: {error}"))?;
+        // 安装程序要替换的文件正被本机后端占着：先停后端，再退出应用
+        state.stop_backend();
+        app.exit(0);
+        Ok(())
+    }
 }
 
 // ---- 安装包自检：从 resources 拉起后端读 READY ----

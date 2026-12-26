@@ -385,6 +385,39 @@ public interface ApiContextSessionOps {
     /* ---------- 3.0 v2：设备链路（设计 §2.5） ---------- */
 
     /**
+     * v2：「谁正在编辑哪些设备」的登记表（内存、带过期）。
+     *
+     * <p>协作提示用：清单里给"别人正在改"的设备打标记，免得两个人同时改同一台。
+     * 它不是锁——不拦保存，只让人看得见（见 ADR-0023）。</p>
+     *
+     * @return {@code {"items":[{"device","actor","since","expiresAt"}]}}
+     */
+    default String editingListJson() {
+        return "{\"items\":[]}";
+    }
+
+    /**
+     * v2：声明「我在编辑这台设备」（心跳续期）。
+     *
+     * @param device 设备（配置名或 stem，大小写与 {@code .json} 后缀都规整掉）
+     * @param actor  操作者（界面声明的名字）
+     * @return {@code {"ok":true,"device","actor","expiresAt"}}
+     */
+    default String editingClaimJson(String device, String actor) {
+        return "{\"ok\":false,\"error\":\"not-supported\"}";
+    }
+
+    /**
+     * v2：撤销自己的编辑声明（离开配置页时调用；重复调用无害）。
+     *
+     * @param device 设备
+     * @param actor  操作者
+     */
+    default void editingRelease(String device, String actor) {
+        /* 当前形态没有登记表：什么都不做，调用方照常回 200 */
+    }
+
+    /**
      * v2：设备链路相位（device_link 行 + 内存相位）。
      *
      * @param deviceId 设备 id（{@code dev_} ULID）或配置名 stem

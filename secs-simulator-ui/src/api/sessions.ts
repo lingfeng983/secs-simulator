@@ -12,6 +12,8 @@ import type {
   Catalog,
   CycleRuntimeView,
   DeviceBatchActionOutcome,
+  DeviceLinkState,
+  EditingClaim,
   EventPlanView,
   Health,
   OverviewRow,
@@ -32,6 +34,10 @@ type SessionApi = Pick<
   | 'closeSession'
   | 'connectDevice'
   | 'setDeviceOnline'
+  | 'deviceLink'
+  | 'editingList'
+  | 'claimEditing'
+  | 'releaseEditing'
   | 'reloadSession'
   | 'trigger'
   | 'alarm'
@@ -132,6 +138,36 @@ export const sessionApi: SessionApi = {
         apiUrl(`/api/v2/devices/${encodeURIComponent(deviceId)}/link/${online ? 'online' : 'offline'}`),
         { method: 'POST' },
       ),
+    );
+  },
+  async deviceLink(deviceId) {
+    const response = await request(
+      apiUrl(`/api/v2/devices/${encodeURIComponent(deviceId)}/link`),
+    );
+    if (response.status === 404) {
+      /* 设备从来没启动过：这是诊断里"没启动"这个结论的来源，不是错误 */
+      return null;
+    }
+    return readJson<DeviceLinkState>(response);
+  },
+  async editingList() {
+    const body = await readJson<{ items?: EditingClaim[] }>(
+      await request(apiUrl('/api/v2/devices/editing')),
+    );
+    return body.items ?? [];
+  },
+  async claimEditing(device) {
+    return commandStatus(
+      await request(apiUrl(`/api/v2/devices/${encodeURIComponent(device)}/editing`), {
+        method: 'POST',
+      }),
+    );
+  },
+  async releaseEditing(device) {
+    return commandStatus(
+      await request(apiUrl(`/api/v2/devices/${encodeURIComponent(device)}/editing`), {
+        method: 'DELETE',
+      }),
     );
   },
   async reloadSession(sessionId) {

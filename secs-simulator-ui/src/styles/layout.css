@@ -462,6 +462,28 @@ body.sidenav-resizing .app-body {
   background: var(--line);
 }
 
+/* 署名：顶栏里的一枚文字小牌。没署名时只有描边，署名后带主色底。 */
+.actor-chip {
+  flex: 0 0 auto;
+  max-width: 9rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--chrome-fg);
+  font-size: var(--fs-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.actor-chip.named {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* ===== 窗口控制：最小化 / 最大化 / 关闭 ===== */
 /* 和动作按钮排在同一行，贴着窗口右上角，高度撑满标题栏 */
 .window-controls {
@@ -605,7 +627,9 @@ button.icon-btn.update-btn.has-update {
 }
 
 .update-notes,
-.update-downloads {
+.update-downloads,
+.update-changes,
+.update-install {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
@@ -613,7 +637,9 @@ button.icon-btn.update-btn.has-update {
 }
 
 .update-notes h3,
-.update-downloads h3 {
+.update-downloads h3,
+.update-changes h3,
+.update-install h3 {
   margin: 0;
   color: var(--ink);
   font-size: var(--fs-strong);
@@ -633,6 +659,73 @@ button.icon-btn.update-btn.has-update {
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 版本差异摘要：每版一行，点开看说明；默认全收起，免得把下载入口挤到屏外 */
+.update-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.update-change-list > li {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.update-change-list summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.4rem 0.65rem;
+  color: var(--ink);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+
+.update-change-version {
+  font-family: var(--font-mono);
+  color: var(--accent);
+}
+
+.update-change-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-change-date {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  white-space: nowrap;
+}
+
+.update-change-list pre {
+  margin: 0;
+  padding: 0 0.65rem 0.5rem;
+  max-height: 180px;
+  overflow: auto;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-change-list .hint {
+  margin: 0;
+  padding: 0 0.65rem 0.5rem;
+}
+
+.update-install .hint {
+  margin: 0;
 }
 
 .update-asset-list {

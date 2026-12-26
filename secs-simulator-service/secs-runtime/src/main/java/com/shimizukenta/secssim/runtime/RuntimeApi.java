@@ -13,6 +13,7 @@ import com.shimizukenta.secssim.api.http.ApiContext;
 import com.shimizukenta.secssim.api.http.ConfigOutcome;
 import com.shimizukenta.secssim.api.http.ConfigResult;
 import com.shimizukenta.secssim.api.http.DeviceBatch;
+import com.shimizukenta.secssim.api.http.DemoDevice;
 import com.shimizukenta.secssim.api.http.ParamTemplateSaved;
 import com.shimizukenta.secssim.api.http.SessionCreateRequest;
 import com.shimizukenta.secssim.api.http.SessionCreated;
@@ -944,6 +945,11 @@ final class RuntimeApi {
     DeviceBatch.Result createDevicesBatch(DeviceBatch.Request request) {
         return DeviceBatchCreate.createDevicesBatch(request,
                 this.configs, this.templates, this.sessions, this::createSession);
+    }
+
+    /** 创建演示设备；实现在 {@link DemoDeviceCreate}。 */
+    DemoDevice.Result createDemoDevices(String kind) {
+        return DemoDeviceCreate.create(kind, this.configs, this.sessions);
     }
 
     /**

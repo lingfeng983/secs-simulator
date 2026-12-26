@@ -5,7 +5,8 @@ import { JsonEditor } from '../../shared/ui/JsonEditor';
 import { ConfirmModal } from '../../shared/ui/ConfirmModal';
 import { Panel } from '../../shared/ui/Panel';
 import { Icon } from '../../shared/ui/Icon';
-import { DraftConfirmModal } from './ConfigEditShell';
+import { DraftConfirmModal, PendingEffectBar } from './ConfigEditShell';
+import { useEditingClaim } from '../../state/useEditingClaim';
 import { useConfigDraft } from '../../state/useConfigDraft';
 import type { ConfigTemplateEntry } from '../../api';
 import type { PanelBaseProps } from './types';
@@ -84,6 +85,8 @@ export function ConfigPanel({ backend, sessionId, configName: configNameOverride
      以前只是没人用，配置原文页自己又实现了一遍。 */
   const draft = useConfigDraft(backend, activeSessionId, targetConfig === '' ? undefined : targetConfig);
   const configName = draft.configName;
+  /* 打开这页就等于"我在编辑这台设备"：清单里别人能看见（ADR-0023） */
+  useEditingClaim(backend, configName);
   const dirty = draft.dirty;
   const busy = draft.busy;
   /** 被删掉且用户已确认关闭：这一份不再显示编辑器。 */
@@ -225,6 +228,7 @@ export function ConfigPanel({ backend, sessionId, configName: configNameOverride
           {(draft.notice !== '' || localNotice !== '') && (
             <p className="inline-note">{draft.notice !== '' ? draft.notice : localNotice}</p>
           )}
+          <PendingEffectBar draft={draft} />
           {/* 重新载入 / 校验 / 导入导出 / 保存 / 查看差异 收进同一行工具条（2026-11-20），
               不再拆在面板头与编辑区上方两处 */}
           <div className="config-toolbar">

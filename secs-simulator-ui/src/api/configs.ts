@@ -4,7 +4,7 @@
  * <p>这里没有任何会话状态：配置是磁盘上的文件，改完要重载会话才生效。</p>
  */
 
-import type { ApiClient, ConfigEntry, ConfigProblems, ConfigSectionApplyResult, ConfigSectionEffect, ConfigSectionName, ConfigSectionSaveResult, ConfigTemplateEntry, DeviceBatchResult, PreviewData } from './types';
+import type { ApiClient, ConfigEntry, ConfigProblems, ConfigSectionApplyResult, ConfigSectionEffect, ConfigSectionName, ConfigSectionSaveResult, ConfigTemplateEntry, DemoDeviceResult, DeviceBatchResult, PreviewData } from './types';
 import { ApiError, apiUrl, commandStatus, LONG_REQUEST_TIMEOUT_MS, readJson, readJsonAllow, request } from './base';
 
 type ConfigApi = Pick<
@@ -12,6 +12,7 @@ type ConfigApi = Pick<
   | 'configs'
   | 'createConfig'
   | 'createDevicesBatch'
+  | 'createDemoDevices'
   | 'deleteConfig'
   | 'configTemplates'
   | 'templates'
@@ -130,6 +131,20 @@ export const configApi: ConfigApi = {
     }
     throw new ApiError(response.status, body.error ?? 'bad-body',
       `${response.status} 返回的不是批量结果：${JSON.stringify(body).slice(0, 120)}`);
+  },
+  async createDemoDevices(kind) {
+    const response = await request(apiUrl('/api/v2/devices/demo'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify(kind === undefined || kind === '' ? {} : { kind }),
+    });
+    /* 400（未知类型）与 422（一台都没建成）都带逐台原因：当成结果返回，
+       界面才能说清"哪一种没建成、为什么"，而不是一句 HTTP 422。 */
+    const body = await readJsonAllow<Partial<DemoDeviceResult>>(response, [400, 422]);
+    return {
+      created: Array.isArray(body.created) ? body.created : [],
+      failed: Array.isArray(body.failed) ? body.failed : [],
+    };
   },
   async deleteConfig(name) {
     /* 后端会先停掉这台设备的会话再软删配置：删完它就从这个清单里消失了 */

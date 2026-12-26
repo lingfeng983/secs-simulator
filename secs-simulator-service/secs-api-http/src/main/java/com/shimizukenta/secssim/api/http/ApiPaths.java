@@ -44,6 +44,9 @@ final class ApiPaths {
     /** 远程更新检查（GitHub Release 最新版本）。 */
     static final String UPDATE = "/api/v2/system/update";
 
+    /** 下载最新发布里的安装包（桌面端一键安装的第一步）。 */
+    static final String UPDATE_DOWNLOAD = UPDATE + "/download";
+
     /** 日志级别。 */
     static final String LOG_LEVEL = "/api/v1/log-level";
 

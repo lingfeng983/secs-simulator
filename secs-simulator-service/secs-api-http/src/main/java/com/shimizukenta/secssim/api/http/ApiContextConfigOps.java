@@ -153,6 +153,21 @@ public interface ApiContextConfigOps {
     }
 
     /**
+     * 创建演示设备：用内置演示配置建一台能直接看到数据在动的设备。
+     *
+     * <p>名字与端口由实现挑没被占用的（{@code demo-etch}、{@code demo-etch-2}…）；
+     * 只入库不启动——启动是显式动作（ADR-0019）。</p>
+     *
+     * @param kind 演示类型（{@code etch} / {@code cvd}）；空串表示全部类型各建一台
+     * @return 逐台结果；未知类型进 {@code failed}
+     */
+    default DemoDevice.Result createDemoDevices(String kind) {
+        return new DemoDevice.Result(java.util.List.of(), java.util.List.of(
+                new DemoDevice.Failed(kind == null ? "" : kind,
+                        "not-supported", "当前形态不支持创建演示设备")));
+    }
+
+    /**
      * 删一份配置：批量新建失败回滚用（建到一半失败时，把已经建出来的删掉）。
      *
      * @param name 文件名

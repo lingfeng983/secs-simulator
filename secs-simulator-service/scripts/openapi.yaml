@@ -716,6 +716,94 @@ paths:
               schema: { $ref: '#/components/schemas/DeviceBatchActionOutcome' }
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/v2/devices/demo:
+    post:
+      tags: [devices]
+      summary: 创建演示设备（内置演示配置，名字与端口自动避开已占用）
+      description: |
+        用内置演示配置建一台能直接看到数据在动的设备：晶圆属性进报告、
+        随时间变化的设备常量、多腔曲线。请求体可为空（刻蚀与 CVD 各建一台）
+        或 `{"kind":"etch"}` / `{"kind":"cvd"}`（只建一种）。
+
+        名字（`demo-etch`、`demo-etch-2`…）与端口由后端挑没被占用的；
+        设备只入库、不启动——启动是显式动作。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind: { type: string, description: 演示类型（etch / cvd）；缺省 = 全部 }
+      responses:
+        '201':
+          description: 逐台结果（created / failed）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemoDeviceOutcome' }
+        '400': { description: 未知演示类型（failed 里 error=unknown-kind）或请求体不是对象 }
+        '422': { description: 一台都没建成（内置配置缺失、找不到空闲端口等） }
+  /api/v2/devices/editing:
+    get:
+      tags: [devices]
+      summary: 谁正在编辑哪些设备（协作提示，不是锁）
+      description: |
+        配置页在打开期间每 15 秒声明一次「我在编辑这台设备」，45 秒没有续期就自动失效
+        （关掉页面不需要谁来清理）。清单用它给被他人编辑的设备打标记。
+        它不拦保存、不改配置——纯粹是让人看得见（见 ADR-0023）。
+      responses:
+        '200':
+          description: 当前有效的编辑声明
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EditingClaim' }
+        '405': { description: 方法不是 GET }
+  /api/v2/devices/{id}/editing:
+    post:
+      tags: [devices]
+      summary: 声明我在编辑这台设备（心跳续期）
+      description: |
+        操作者取请求里声明的名字（`X-Secs-Actor` 头，百分号编码的 UTF-8），
+        没声明记 `local`。不落审计：声明本身不改任何状态。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - name: X-Secs-Actor
+          in: header
+          required: false
+          description: 界面声明的操作者名字（百分号编码的 UTF-8）
+          schema: { type: string }
+      responses:
+        '200':
+          description: 声明已生效
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - type: object
+                    required: [ok]
+                    properties:
+                      ok: { type: boolean }
+                  - $ref: '#/components/schemas/EditingClaim'
+        '405': { description: 方法不是 POST/DELETE }
+    delete:
+      tags: [devices]
+      summary: 撤销我的编辑声明（离开配置页时调用，重复调用无害）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - name: X-Secs-Actor
+          in: header
+          required: false
+          description: 界面声明的操作者名字（百分号编码的 UTF-8）
+          schema: { type: string }
+      responses:
+        '200': { description: 已撤销（本来就没有声明也回 200） }
+        '405': { description: 方法不是 POST/DELETE }
   /api/v2/devices/{id}/config/revisions:
     get:
       tags: [devices]
@@ -2209,9 +2297,13 @@ paths:
       description: |
         后端代理读取 `https://api.github.com/repos/<repo>/releases/latest`（默认仓库
         `lingfeng983/secs-simulator`，可用系统属性 `secssim.update.repo` / `secssim.update.apiBase` 覆盖），
-        与当前运行版本比较后返回。只检查并提示，不下载也不安装。
+        与当前运行版本比较后返回。检查与提示之外不代装——安装包要用户自己点
+        （`POST /api/v2/system/update/download` 只把它下到工作目录）。
         成功结果缓存 10 分钟；`refresh=1` 跳过缓存强制刷新。GitHub 不可达、匿名配额受限
         （403/429）或发布信息异常时返回 502，正文带 `error=update-check-failed` 与可读原因。
+
+        `changes` 是当前版本与最新版之间的各个发布（新→旧，不含最新版本身）：
+        落后好几个版本的人想看的是中间那几版。发布列表读不到时它为空，其余字段照常。
       parameters:
         - name: refresh
           in: query
@@ -2220,7 +2312,7 @@ paths:
           schema: { type: string, enum: ['0', '1', 'false', 'true'] }
       responses:
         '200':
-          description: 检查结果（是否有新版本、更新说明与各平台下载产物）
+          description: 检查结果（是否有新版本、更新说明、版本差异摘要与各平台下载产物）
           content:
             application/json:
               schema:
@@ -2239,6 +2331,44 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /api/v2/system/update/download:
+    post:
+      tags: [system]
+      summary: 下载最新发布里的 Windows 安装包到工作目录（只下载，不安装）
+      description: |
+        把这次发布里的安装包下到 `<work-dir>/updates/`。只接受这次发布里的产物、
+        只接受 Windows 安装包、文件名里不许有目录或空格、大小要与发布页一致；
+        落盘后返回路径、大小与内容的 SHA-256。
+
+        **不启动安装程序**：装不装、什么时候装由用户点，真正启动它的是桌面壳
+        （见 ADR-0024）。没有签名校验——发布页与产物都在 GitHub 上，HTTPS + 主机白名单 +
+        "必须是这次发布里的文件" 就是当前能给出的全部保证。
+
+        单个产物上限 300 MiB；请求超时 10 分钟（`-Dsecssim.http.downloadTimeoutMs`）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asset]
+              properties:
+                asset: { type: string, description: 产物文件名（这次发布里的 Windows 安装包） }
+      responses:
+        '200':
+          description: 已下载到工作目录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpdateDownloadResult' }
+        '400': { description: 请求体不是对象或缺 asset }
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '502':
+          description: 读不到发布信息、下载失败、大小与发布页不一致
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { description: 当前运行时未装配更新下载 }
 components:
   parameters:
     SessionId:
@@ -2343,7 +2473,7 @@ components:
         size: { type: integer, format: int64, description: 字节数；取不到时为 0 }
     UpdateStatus:
       type: object
-      required: [ok, source, repo, currentVersion, latestVersion, updateAvailable, releaseName, releaseUrl, publishedAt, notes, assets, checkedAt]
+      required: [ok, source, repo, currentVersion, latestVersion, updateAvailable, releaseName, releaseUrl, publishedAt, notes, assets, changes, checkedAt]
       properties:
         ok: { type: boolean }
         source: { type: string, example: github }
@@ -2358,7 +2488,28 @@ components:
         assets:
           type: array
           items: { $ref: '#/components/schemas/UpdateAsset' }
+        changes:
+          type: array
+          description: 当前版本与最新版之间的各个发布（新→旧，不含最新版本身）；发布列表读不到时为空
+          items: { $ref: '#/components/schemas/UpdateChange' }
         checkedAt: { type: integer, format: int64, description: 检查时刻（epoch 毫秒） }
+    UpdateChange:
+      type: object
+      required: [version, name, publishedAt, notes]
+      properties:
+        version: { type: string, description: 版本号（去掉前导 v） }
+        name: { type: string }
+        publishedAt: { type: string, description: GitHub 原文（ISO 8601） }
+        notes: { type: string, description: 发布说明正文（GitHub 原文，可能是 Markdown） }
+    UpdateDownloadResult:
+      type: object
+      required: [ok, name, path, size, sha256]
+      properties:
+        ok: { type: boolean }
+        name: { type: string, description: 产物文件名 }
+        path: { type: string, description: 落盘位置（工作目录下的 updates/） }
+        size: { type: integer, format: int64 }
+        sha256: { type: string, description: 内容的 SHA-256（小写十六进制） }
     Counters:
       type: object
       additionalProperties: { type: integer, format: int64 }
@@ -2706,6 +2857,40 @@ components:
         results:
           type: array
           items: { $ref: '#/components/schemas/DeviceBatchActionItem' }
+    EditingClaim:
+      type: object
+      required: [device, actor, since, expiresAt]
+      properties:
+        device: { type: string, description: 设备（配置名去掉 .json 后缀，小写） }
+        actor: { type: string, description: 操作者（界面声明的名字；没声明为 local） }
+        since: { type: integer, format: int64, description: 第一次声明的时刻（epoch 毫秒） }
+        expiresAt: { type: integer, format: int64, description: 这次声明到期的时刻（epoch 毫秒） }
+    DemoDeviceOutcome:
+      type: object
+      required: [ok, created, failed]
+      properties:
+        ok: { type: boolean }
+        created:
+          type: array
+          items:
+            type: object
+            required: [name, deviceName, port, deviceId, kind, label]
+            properties:
+              name: { type: string, description: 配置文件名（demo-etch.json） }
+              deviceName: { type: string }
+              port: { type: integer }
+              deviceId: { type: integer }
+              kind: { type: string, description: 演示类型（etch / cvd） }
+              label: { type: string }
+        failed:
+          type: array
+          items:
+            type: object
+            required: [kind, error, message]
+            properties:
+              kind: { type: string }
+              error: { type: string, description: unknown-kind / resource-missing / invalid / failed }
+              message: { type: string }
     UiRegions:
       type: object
       required: [names, devices, hosts]

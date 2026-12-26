@@ -11,6 +11,9 @@ powershell -ExecutionPolicy Bypass -File secs-simulator-service/scripts/check.ps
 
 # 前端门禁：tsc + ESLint 告警 + 界面文案 + Vitest + Playwright（-SkipE2E 可跳过浏览器用例）
 powershell -ExecutionPolicy Bypass -File secs-simulator-ui/scripts/check.ps1
+
+# 文档门禁：活文档提到的接口必须在 openapi.yaml 里、产物名必须是当前形态（只需 Python）
+python scripts/check-docs.py
 ```
 
 跑不动全量时的常用降级：
@@ -80,6 +83,9 @@ npm --prefix secs-simulator-ui run test:e2e -- scripts/e2e/device.spec.ts
 4. 会改变设备/配置状态的操作要落审计（`actor/action/target/detail`）。
 5. 破坏性语义变更（响应形状、废弃端点）写在发版说明里，历史端点按 `Deprecation`/`Sunset` 头
    过渡，不要静默改形状。
+6. 改完跑 `python scripts/check-docs.py`：活文档（根 README、`docs/README.md`、`docs/guides/`）
+   里提到的接口必须能在 openapi.yaml 里找到，产物名必须是当前形态（改包名要连文档一起改）。
+   发版说明与 ADR 记的是当时的状态，不参与核对、也不要为了过门禁去改它们。
 
 ## 6. 数据与运行态
 

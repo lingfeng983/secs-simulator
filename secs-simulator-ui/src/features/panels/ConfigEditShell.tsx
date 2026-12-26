@@ -3,7 +3,8 @@ import { Panel } from '../../shared/ui/Panel';
 import { ConfirmModal } from '../../shared/ui/ConfirmModal';
 import { MissingSection } from '../../shared/ui/MissingSection';
 import { editDocument, isJsonObject, parseConfigDocument, type JsonObject } from '../editors/templateConfig';
-import { useConfigDraft, type DraftConfirm } from '../../state/useConfigDraft';
+import { useConfigDraft, type DraftConfirm, type PendingEffect } from '../../state/useConfigDraft';
+import { useEditingClaim } from '../../state/useEditingClaim';
 import type { ConfigSectionName } from '../../api';
 import type { BackendController } from '../../state/useBackend';
 
@@ -72,6 +73,8 @@ export function ConfigEditShell({
 }): JSX.Element {
   const deviceId = sessionId ?? backend.activeSession;
   const draft = useConfigDraft(backend, deviceId, configName, sections, confirmOnSave);
+  /* 打开这页就等于"我在编辑这台设备"：清单里别人能看见（ADR-0023） */
+  useEditingClaim(backend, draft.configName);
   /* 2026-11-21：结构段不再有「设备已启动禁保存」守卫——随时可保存，
      结构改动经 applySavedSections 延迟到设备重启后生效。 */
   const parsed = parseConfigDocument(draft.text);
@@ -117,6 +120,7 @@ export function ConfigEditShell({
       ) : (
         <>
           {draft.notice !== '' && <p className="inline-note">{draft.notice}</p>}
+          <PendingEffectBar draft={draft} />
           {draft.problems.length > 0 && (
             <ul className="problems">
               {draft.problems.map((problem, index) => <li key={index}>{problem}</li>)}
@@ -165,6 +169,52 @@ export function MissingEquipment({ edit }: { edit: Edit }): JSX.Element {
           </button>
         }
       />
+    </div>
+  );
+}
+
+/**
+ * 保存成功但设备还没按新配置跑时，就地给出「应用到运行中 / 重载这台设备」。
+ *
+ * <p>结构改动不能热应用、设备未生效时原先只有一句提示，用户得自己回到清单里
+ * 找「重启」。按钮就放在刚保存的那一页上：能只应用段就给「应用到运行中」，
+ * 只能重载就给「重载这台设备」。</p>
+ */
+export function PendingEffectBar({ draft }: {
+  draft: {
+    pending: PendingEffect | null;
+    busy: boolean;
+    reloadDevice: () => Promise<void>;
+    applyToRunning: () => Promise<void>;
+  };
+}): JSX.Element | null {
+  const pending = draft.pending;
+  if (pending === null) {
+    return null;
+  }
+  return (
+    <div className="pending-effect" role="group" aria-label="让改动生效">
+      <span className="pending-effect-text">{pending.reason}</span>
+      <span className="spacer" aria-hidden="true" />
+      {pending.canApply && (
+        <button
+          type="button"
+          onClick={() => void draft.applyToRunning()}
+          disabled={draft.busy}
+          title="只把刚保存的段应用到正在跑的设备：与主机的连接不断"
+        >
+          应用到运行中
+        </button>
+      )}
+      <button
+        type="button"
+        className="primary"
+        onClick={() => void draft.reloadDevice()}
+        disabled={draft.busy}
+        title="按新配置重新装载这台设备：与主机的连接会断开，临时固定的数值与计划启用状态会清掉"
+      >
+        重载这台设备
+      </button>
     </div>
   );
 }

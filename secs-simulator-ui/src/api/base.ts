@@ -85,6 +85,45 @@ export function apiUrl(path: string): string {
   return base === '' ? path : `${base}${path}`;
 }
 
+/* ---------- 操作者署名 ---------- */
+
+/**
+ * 操作者名字的本地存储键。
+ *
+ * <p>本工具不做鉴权（ADR-0018），这里存的名字只是「告诉别人这台设备是谁在改」：
+ * 随请求带过去写进操作记录，让记录能回答"谁改的"。它不是凭据，也不带任何权限
+ * （ADR-0023）。</p>
+ */
+const ACTOR_KEY = 'secs-sim-actor';
+
+/** localStorage 不可用时的内存兜底（本次会话内仍然生效）。 */
+let actorMemory = '';
+
+/** 当前署的名字；空串 = 没署名（操作记录里记 local）。 */
+export function readActor(): string {
+  try {
+    return window.localStorage.getItem(ACTOR_KEY) ?? actorMemory;
+  } catch {
+    /* 读不到就退回内存里的值：没有名字不影响任何功能 */
+    return actorMemory;
+  }
+}
+
+/** 设置署名；传空串清除。 */
+export function saveActor(name: string): void {
+  const trimmed = name.trim().slice(0, 40);
+  try {
+    if (trimmed === '') {
+      window.localStorage.removeItem(ACTOR_KEY);
+    } else {
+      window.localStorage.setItem(ACTOR_KEY, trimmed);
+    }
+  } catch {
+    /* 存不下：本次会话内仍然生效，刷新后会丢 */
+  }
+  actorMemory = trimmed;
+}
+
 /** 后端返回 {ok:false,error:"code"} 时的结构化错误;message 保持可读。 */
 export class ApiError extends Error {
   readonly status: number;
@@ -184,6 +223,11 @@ export async function request(
     throw new ApiError(0, 'backend-unavailable', runtimeApiFailure);
   }
   const headers = new Headers(init.headers);
+  const actor = readActor();
+  if (actor !== '' && !headers.has('X-Secs-Actor')) {
+    /* 浏览器不允许请求头带非 Latin-1 字符：中文名字先百分号编码，后端再解开 */
+    headers.set('X-Secs-Actor', encodeURIComponent(actor));
+  }
   const signal = combineSignals(init.signal, timeoutMs);
   try {
     return await fetch(url, { ...init, headers, signal });

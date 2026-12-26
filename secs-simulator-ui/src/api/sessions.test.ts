@@ -178,3 +178,29 @@ describe('sessionApi 的失败形状', () => {
     })).resolves.toMatchObject({ created: [{ id: 'a' }] });
   });
 });
+
+describe('sessionApi 编辑占用', () => {
+  it('清单读回数组；声明与撤销各走各的方法与路径', async () => {
+    const fakeFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(
+      JSON.stringify({ items: [{ device: 'demo-etch', actor: '张三', since: 1, expiresAt: 2 }] }),
+      { status: 200 },
+    ));
+    vi.stubGlobal('fetch', fakeFetch);
+
+    const items = await sessionApi.editingList();
+    await sessionApi.claimEditing('demo-etch.json');
+    await sessionApi.releaseEditing('demo-etch.json');
+
+    expect(items).toHaveLength(1);
+    expect(String(fakeFetch.mock.calls[0]?.[0])).toContain('/api/v2/devices/editing');
+    expect(String(fakeFetch.mock.calls[1]?.[0])).toContain('/api/v2/devices/demo-etch.json/editing');
+    expect((fakeFetch.mock.calls[1]?.[1] as RequestInit).method).toBe('POST');
+    expect((fakeFetch.mock.calls[2]?.[1] as RequestInit).method).toBe('DELETE');
+  });
+
+  it('清单缺 items 时回空数组，不让 undefined 流到界面', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
+
+    await expect(sessionApi.editingList()).resolves.toEqual([]);
+  });
+});

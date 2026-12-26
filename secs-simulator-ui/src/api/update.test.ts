@@ -91,4 +91,68 @@ describe('updateApi.checkUpdate', () => {
     expect((failure as ApiError).code).toBe('update-check-failed');
     expect((failure as ApiError).message).toContain('访问受限');
   });
+
+  it('带出版本差异摘要；老后端没有这个字段时回空数组', async () => {
+    const withChanges = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify({
+        ...FULL_BODY,
+        changes: [{ version: '3.7.2', name: '3.7.2', publishedAt: '2026-12-20T00:00:00Z', notes: '修了一处' }],
+      }), { status: 200 }));
+    vi.stubGlobal('fetch', withChanges);
+
+    const status = await updateApi.checkUpdate();
+
+    expect(status.changes).toHaveLength(1);
+    expect(status.changes[0]?.version).toBe('3.7.2');
+
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify(FULL_BODY), { status: 200 })));
+    expect((await updateApi.checkUpdate()).changes).toEqual([]);
+  });
+});
+
+describe('updateApi.downloadUpdateAsset', () => {
+  it('成功时回传路径、大小与校验值', async () => {
+    const fakeFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify({
+        ok: true,
+        name: 'SECS.Simulator_3.8.0_x64-setup.exe',
+        path: 'C:/Users/me/AppData/Roaming/SecsSimulator/updates/SECS.Simulator_3.8.0_x64-setup.exe',
+        size: 73400320,
+        sha256: 'abcdef0123456789',
+      }), { status: 200 }));
+    vi.stubGlobal('fetch', fakeFetch);
+
+    const result = await updateApi.downloadUpdateAsset('SECS.Simulator_3.8.0_x64-setup.exe');
+
+    expect(String(fakeFetch.mock.calls[0]?.[0])).toBe('/api/v2/system/update/download');
+    expect(JSON.parse(String((fakeFetch.mock.calls[0]?.[1] as RequestInit).body)))
+      .toEqual({ asset: 'SECS.Simulator_3.8.0_x64-setup.exe' });
+    expect(result.size).toBe(73400320);
+    expect(result.sha256).toBe('abcdef0123456789');
+  });
+
+  it('失败时把后端给的人话原因带出来', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify({
+        ok: false,
+        error: 'update-download-failed',
+        message: '下载的大小与发布页不一致（10 字节 ≠ 20 字节）',
+      }), { status: 502 })));
+
+    const failure = await updateApi.downloadUpdateAsset('setup.exe').catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ApiError);
+    expect((failure as ApiError).code).toBe('update-download-failed');
+    expect((failure as ApiError).message).toContain('大小与发布页不一致');
+  });
+
+  it('后端没给原因时至少说清状态码', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response('{}', { status: 502 })));
+
+    const failure = await updateApi.downloadUpdateAsset('setup.exe').catch((error: unknown) => error);
+
+    expect((failure as ApiError).message).toContain('502');
+  });
 });

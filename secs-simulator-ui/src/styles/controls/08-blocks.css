@@ -131,7 +131,195 @@
   margin-top: 0.15rem;
 }
 
-/* 快捷键表的对话框比默认窄一点 */
+/* ===== 术语悬浮解释 ===== */
+.term {
+  text-decoration: underline dotted var(--faint);
+  text-underline-offset: 2px;
+  cursor: help;
+}
+
+/* ===== 保存后待生效：就地给「应用到运行中 / 重载这台设备」 ===== */
+.pending-effect {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+}
+
+.pending-effect-text {
+  color: var(--warn);
+  font-size: var(--fs-body);
+}
+
+/* 设备名 + 「他人编辑中」标记：挤在一起会读不清，让标记换行也不压住名字 */
+.device-cell {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+/* ===== 连接诊断（四步） ===== */
+.diagnosis-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diagnosis-step {
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.diagnosis-step.fail {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: var(--danger-soft);
+}
+
+.diagnosis-step.wait {
+  background: var(--surface-2);
+}
+
+.diagnosis-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.diagnosis-title {
+  font-size: var(--fs-strong);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.diagnosis-detail {
+  margin: 0.3rem 0 0;
+  font-size: var(--fs-body);
+  color: var(--ink);
+}
+
+.diagnosis-next {
+  margin: 0.2rem 0 0.5rem;
+  font-size: var(--fs-body);
+  color: var(--muted);
+}
+
+/* ===== 上手引导（三步） ===== */
+.onboarding {
+  margin-bottom: var(--gap);
+  padding: 0.9rem 1rem 1rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-panel);
+  background: var(--accent-soft);
+}
+
+.onboarding-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.onboarding-title {
+  margin: 0;
+  font-size: var(--fs-section);
+  color: var(--ink);
+}
+
+.onboarding-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: var(--gap);
+  margin: 0.7rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.onboarding-steps > li {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.onboarding-index {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--muted);
+  font: var(--fs-strong)/1 var(--font-mono);
+}
+
+.onboarding-steps > li.done .onboarding-index {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.onboarding-body {
+  min-width: 0;
+}
+
+.onboarding-step-title {
+  margin: 0;
+  font-size: var(--fs-strong);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.onboarding-step-text {
+  margin: 0.25rem 0 0.55rem;
+  font-size: var(--fs-body);
+  color: var(--muted);
+}
+
+.onboarding-steps > li.done .onboarding-step-text {
+  color: var(--faint);
+}
+
+/* 帮助卡片：情境帮助在上、快捷键表在下；卡片要装下两段，宽度放宽一点 */
 .modal.shortcut-help {
-  width: min(30rem, 100%);
+  width: min(34rem, 100%);
+}
+
+.context-help {
+  margin-bottom: 0.9rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.context-help h3 {
+  margin: 0 0 0.35rem;
+  color: var(--ink);
+  font-size: var(--fs-strong);
+}
+
+.context-help-label {
+  margin: 0.5rem 0 0.2rem;
+  color: var(--muted);
+  font-size: var(--fs-body);
+}
+
+.context-help ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: 1.6;
 }

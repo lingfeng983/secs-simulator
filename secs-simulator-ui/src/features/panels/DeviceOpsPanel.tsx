@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ConfigTemplateEntry } from '../../api';
+import { readActor } from '../../api';
 import { Panel } from '../../shared/ui/Panel';
 import { DataTable } from '../../shared/ui/DataTable';
 import { ConfirmModal } from '../../shared/ui/ConfirmModal';
@@ -10,9 +11,11 @@ import { controlStateLabel } from '../../shared/lib/controlState';
 import type { PanelBaseProps } from './types';
 import { DEFAULT_REGION } from '../../state/useRegions';
 import { dropDraft } from '../../state/configDraftStore';
-import { STATE_FILTER_ORDER, openTargetOf, useDeviceRows } from './deviceOpsRows';
+import { STATE_FILTER_ORDER, openTargetOf, useDeviceRows, type DeviceRow } from './deviceOpsRows';
 import { deviceOpsColumns } from './deviceOpsColumns';
+import { ConnectionDiagnosisModal } from './ConnectionDiagnosisModal';
 import { CreateDeviceModal, batchDeviceName, parseBatchNumbers, type CreateDeviceDraft } from './CreateDeviceModal';
+import { OnboardingGuide } from './OnboardingGuide';
 import { SyncConfigModal } from './SyncConfigModal';
 
 /**
@@ -46,6 +49,10 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
   /** 待确认的删除目标：配置文件名 + 人话描述。删设备是不可撤销的，一律先问一次。 */
   const [deleteTarget, setDeleteTarget] = useState<{ configs: readonly string[]; label: string } | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
+  /** 连接诊断的对象：null = 不弹。 */
+  const [diagnosisRow, setDiagnosisRow] = useState<DeviceRow | null>(null);
+  /** 除自己之外正在编辑各设备的人（配置名 stem → 名字）；协作提示，不是锁。 */
+  const [editingByDevice, setEditingByDevice] = useState<Record<string, string[]>>({});
   const [syncPortBase, setSyncPortBase] = useState(5100);
   const [syncDeviceBase, setSyncDeviceBase] = useState(0);
   const [newTemplateId, setNewTemplateId] = useState('bare');
@@ -80,6 +87,7 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
   }, [backend.client, notifier]);
 
   const {
+    rows,
     visible,
     configPorts,
     selected,
@@ -109,7 +117,44 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
     someSelected,
     onStop: (row) => setCloseTarget({ ids: [row.id], label: row.id }),
     onDelete: (row) => setDeleteTarget({ configs: [row.config ?? ''], label: `设备 ${row.device}` }),
+    onDiagnose: (row) => setDiagnosisRow(row),
+    editingByDevice,
   });
+
+  /* 谁正在编辑哪些设备：每 10 秒问一次。后端不可达就不显示标记，不影响任何操作。
+     自己声明的那条要剔掉——提示是给别人看的；没署名时所有人都是同一个名字，
+     区分不出谁是谁，也就不提示。 */
+  useEffect(() => {
+    const client = backend.client;
+    if (client === null || client === undefined) {
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      void client.editingList().then((items) => {
+        if (cancelled) {
+          return;
+        }
+        const me = readActor();
+        const next: Record<string, string[]> = {};
+        for (const item of items) {
+          if (item.actor === me || (me === '' && item.actor === 'local')) {
+            continue;
+          }
+          (next[item.device] ??= []).push(item.actor);
+        }
+        setEditingByDevice(next);
+      }).catch(() => {
+        /* 后端不可达：标记不更新，编辑与保存照常 */
+      });
+    };
+    load();
+    const timer = window.setInterval(load, 10_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [backend.client]);
 
   /** 以第一个选中的设备为源，把其余选中设备的配置同步成一致；
       只保留各自的会话 id、端口、设备号与设备名，其余段原样复制。
@@ -242,6 +287,47 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
       setSelected(new Set());
     } catch (error) {
       notifier.error('删除设备失败', (error as Error).message);
+    } finally {
+      setBatchBusy(false);
+      setBatchProgress('');
+    }
+  };
+
+  /**
+   * 创建演示设备：用内置演示配置各建一台（名字与端口后端自动避开已占用的）。
+   *
+   * <p>只保存不启动——启动是显式动作。建成后在清单里是「停止」，
+   * 引导第二步会带着点「启动」。</p>
+   */
+  const createDemoDevices = async () => {
+    if (backend.client === null || backend.client === undefined) {
+      return;
+    }
+    setBatchBusy(true);
+    setBatchProgress('创建演示设备…');
+    try {
+      const result = await backend.client.createDemoDevices();
+      await backend.refreshConfigs();
+      if (result.created.length === 0) {
+        const first = result.failed[0];
+        notifier.error('没有创建演示设备', first === undefined ? '后端没有说明原因' : first.message);
+        return;
+      }
+      const names = result.created
+        .map((item) => `${item.deviceName}（端口 ${item.port}）`)
+        .join('、');
+      notifier.success(
+        `已创建演示设备 ${result.created.length} 台`,
+        `${names}；未启动，在清单里点「启动」开始监听`,
+      );
+      if (result.failed.length > 0) {
+        notifier.warn(
+          `${result.failed.length} 台没建成`,
+          result.failed.map((item) => item.message).join('；'),
+        );
+      }
+    } catch (error) {
+      notifier.error('创建演示设备失败', (error as Error).message);
     } finally {
       setBatchBusy(false);
       setBatchProgress('');
@@ -474,6 +560,13 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
   return (
     /* 标题行已删：新建/批量这些页面级动作统一落在表格工具条上，一页只有"一行操作 + 一张表" */
     <Panel id="panel-sessions" title="设备与会话" headless>
+      <OnboardingGuide
+        rows={rows}
+        busy={batchBusy}
+        onCreateDemo={() => void createDemoDevices()}
+        onStartDevice={(config) => void backend.createSession(config)}
+        goTo={goTo}
+      />
       <DataTable
         tableKey="sessions"
         tableLabel="设备清单"
@@ -590,6 +683,14 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
             </button>
             <button
               type="button"
+              onClick={() => void createDemoDevices()}
+              disabled={batchBusy}
+              title="用内置演示配置建一台设备：名字与端口自动避开已占用的，只保存不启动"
+            >
+              创建演示设备
+            </button>
+            <button
+              type="button"
               disabled={selectedSessionIds.length < 2 || batchBusy}
               title="以选中的第一台为原始配置，把其余设备的配置同步为一致，只改会话 id/端口/设备号/名称"
               onClick={() => setSyncOpen(true)}
@@ -661,6 +762,14 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
           { header: '活动报警', value: (row) => row.activeAlarms },
         ]}
         onRowClick={(row) => goTo?.(openTargetOf(row))}
+      />
+
+      <ConnectionDiagnosisModal
+        open={diagnosisRow !== null}
+        row={diagnosisRow}
+        backend={backend}
+        goTo={goTo}
+        onClose={() => setDiagnosisRow(null)}
       />
 
       <SyncConfigModal

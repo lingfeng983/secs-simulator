@@ -33,6 +33,7 @@ import { useUpdateCheck } from '../state/useUpdateCheck';
 import { TabBar, type TabCloseMode } from './layout/TabBar';
 import { GeneralSettingsModal } from './layout/GeneralSettingsModal';
 import { UpdateModal } from './layout/UpdateModal';
+import { contextHelpFor } from './layout/contextHelp';
 import { MONITOR_W_DEFAULT } from './layout/monitorWidth';
 import { DEVICE_STATUS_LABEL, deviceStatus } from '../shared/lib/deviceStatus';
 import { nextTabAfterClose, canonicalizeDeviceTabs, deviceTabLabel, tabIdForRoute, upsertTab, type AppTab } from './layout/tabs';
@@ -82,7 +83,7 @@ const SHORTCUTS: readonly ShortcutHint[] = [
   { keys: 'R', description: '立即刷新所有数据' },
   { keys: '/', description: '聚焦当前页面的搜索框' },
   { keys: '[', description: '收起 / 展开导航栏' },
-  { keys: '?', description: '打开这张快捷键表' },
+  { keys: '?', description: '打开帮助：当前页面说明与这张快捷键表' },
   { keys: 'Esc', description: '关闭浮层' },
 ];
 
@@ -954,7 +955,12 @@ export function App(): JSX.Element {
         </div>
       </Modal>
 
-      <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} hints={SHORTCUTS} />
+      <ShortcutHelp
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        hints={SHORTCUTS}
+        contextHelp={contextHelpFor(route)}
+      />
 
       <GeneralSettingsModal
         open={settingsOpen}
@@ -972,6 +978,7 @@ export function App(): JSX.Element {
         checking={updateCheck.checking}
         error={updateCheck.error}
         currentVersion={backend.health?.version ?? ''}
+        client={backend.client}
         onCheck={() => void updateCheck.refresh()}
         onClose={() => setUpdateOpen(false)}
       />

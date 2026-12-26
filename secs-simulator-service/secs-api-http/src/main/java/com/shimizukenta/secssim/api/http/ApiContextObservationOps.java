@@ -214,6 +214,19 @@ public interface ApiContextObservationOps {
     }
 
     /**
+     * 下载最新发布里的安装包到工作目录（桌面端一键安装的第一步）。
+     *
+     * <p>只下载、不安装：装不装、什么时候装由用户点；真正启动安装程序的是桌面壳
+     * （见 ADR-0024）。默认返回 503：假上下文不该悄悄去联网。</p>
+     *
+     * @param assetName 产物文件名（必须是这次发布里的 Windows 安装包）
+     * @return 状态码 + JSON 正文（200 带 path/size/sha256；失败 400/502/503）
+     */
+    default UpdateCheckResult updateDownload(String assetName) {
+        return new UpdateCheckResult(503, "{\"ok\":false,\"error\":\"update-download-unavailable\"}");
+    }
+
+    /**
      * 服务端压测（schema v6）：同一条报文/事件在服务端循环发送。
      *
      * @param sessionId   会话标识

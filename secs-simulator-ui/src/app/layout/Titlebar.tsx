@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '../../shared/ui/Icon';
 import { AppMark } from '../../shared/ui/AppMark';
 import { inDesktopShell, windowCommand } from '../../shared/lib/tauri';
+import { ActorNameButton } from './ActorNameButton';
 
 export interface TitlebarProps {
   refreshing: boolean;
@@ -104,6 +105,8 @@ export function Titlebar({
           {updateAvailable && <span className="update-dot" aria-hidden="true" />}
         </button>
 
+        <ActorNameButton />
+
         <span className="titlebar-divider" aria-hidden="true" />
 
         <button
@@ -136,7 +139,7 @@ export function Titlebar({
           <Icon name="settings" size={16} />
         </button>
 
-        <button type="button" className="icon-btn" onClick={onShowHelp} title="快捷键（?）" aria-label="快捷键帮助">
+        <button type="button" className="icon-btn" onClick={onShowHelp} title="帮助与快捷键（?）" aria-label="帮助与快捷键">
           <Icon name="help" size={16} />
         </button>
       </div>

@@ -12,9 +12,14 @@ import com.shimizukenta.jsonhub.JsonHubBuilder;
 /**
  * 远程更新检查：读取 GitHub 最新 Release，与当前版本比较。
  *
- * <p>只做"检查 + 提示下载"，不下载也不安装：产物由用户从 GitHub Release 自行获取。
- * 成功结果缓存 10 分钟，避免界面刷新与多窗口把匿名 API 配额（60 次/小时）打满；
- * {@code force=true} 绕过缓存。失败不缓存，下一次请求仍会重试。</p>
+ * <p>只做"检查 + 提示"，产物可以由 {@link UpdateDownloader} 代为下载到工作目录，
+ * 但装不装、什么时候装仍由用户决定。成功结果缓存 10 分钟，避免界面刷新与多窗口
+ * 把匿名 API 配额（60 次/小时）打满；{@code force=true} 绕过缓存。
+ * 失败不缓存，下一次请求仍会重试。</p>
+ *
+ * <p>除最新一版外，还会顺手读一次发布列表，拼出「从当前版本到最新版之间都改了什么」：
+ * 落后好几个版本的人想看的是中间那几版，而不是最后一版那几行。列表读不到时
+ * 只给最新版的说明，不因此让整个检查失败。</p>
  */
 public final class UpdateChecker {
 
@@ -23,6 +28,9 @@ public final class UpdateChecker {
 
     /** 成功结果缓存时长（毫秒）。 */
     static final long CACHE_TTL_MS = 10L * 60L * 1000L;
+
+    /** 版本差异摘要最多列几版（再多弹窗也放不下）。 */
+    static final int MAX_CHANGES = 10;
 
     private final String repo;
     private final String currentVersion;
@@ -62,9 +70,12 @@ public final class UpdateChecker {
         }
         try {
             String json = this.fetcher.fetchLatestRelease(this.repo);
-            UpdateInfo info = parse(json, this.repo, this.currentVersion, now);
+            UpdateInfo base = parse(json, this.repo, this.currentVersion, now);
+            UpdateInfo info = new UpdateInfo(base.repo(), base.currentVersion(), base.latestVersion(),
+                    base.updateAvailable(), base.releaseName(), base.releaseUrl(), base.publishedAt(),
+                    base.notes(), base.assets(), this.changesBetween(base.latestVersion()), now);
             UpdateCheckOutcome outcome = new UpdateCheckOutcome(200, toJson(info));
-            this.cached = new Cached(outcome, now + CACHE_TTL_MS);
+            this.cached = new Cached(outcome, info, now + CACHE_TTL_MS);
             return outcome;
         } catch (IOException | RuntimeException e) {
             String message = e.getMessage();
@@ -73,6 +84,77 @@ public final class UpdateChecker {
             }
             return errorOutcome(message);
         }
+    }
+
+    /**
+     * 最近一次查到的发布快照：缓存期内直接用，过期或没有时现查一次。
+     *
+     * <p>下载产物要先知道"这次发布里有哪些文件、地址是什么"，所以走同一个缓存，
+     * 免得下载前又打一次 GitHub。</p>
+     *
+     * @return 发布快照；查不到返回空
+     */
+    public synchronized java.util.Optional<UpdateInfo> info() {
+        UpdateCheckOutcome outcome = this.check(false);
+        return outcome.status() == 200 && this.cached != null
+                ? java.util.Optional.ofNullable(this.cached.info())
+                : java.util.Optional.empty();
+    }
+
+    /** 读发布列表，筛出比当前版本新、比最新版旧的正式发布（新→旧）。读不到返回空。 */
+    private List<ReleaseChange> changesBetween(String latestVersion) {
+        try {
+            return parseChanges(this.fetcher.fetchReleases(this.repo), this.currentVersion, latestVersion);
+        } catch (IOException | RuntimeException e) {
+            /* 差异摘要只是锦上添花：读不到就只给最新版的说明，不能因此整个检查失败 */
+            return List.of();
+        }
+    }
+
+    /**
+     * 解析 GitHub {@code /releases} 响应，筛出 {@code current < 版本 < latest} 的正式发布。
+     *
+     * <p>草稿与预发布版不列：它们不是用户点「更新」会装到的东西，列出来只会让人犹豫。
+     * 最新版本身也不列——它的说明就在弹窗顶部，重复一遍反而把中间的版本挤下去。</p>
+     *
+     * @param json           发布列表 JSON 原文
+     * @param currentVersion 当前版本
+     * @param latestVersion  最新版本
+     * @return 差异摘要（新→旧，最多 {@link #MAX_CHANGES} 条）
+     */
+    static List<ReleaseChange> parseChanges(String json, String currentVersion, String latestVersion) {
+        JsonHub root;
+        try {
+            root = JsonHub.fromJson(json);
+        } catch (RuntimeException e) {
+            /* 列表读不懂：当作没有差异摘要——调用方的语义是"读不到就只给最新版的说明" */
+            return List.of();
+        }
+        if (root == null || !root.isArray()) {
+            return List.of();
+        }
+        List<ReleaseChange> changes = new ArrayList<>();
+        for (JsonHub node : root.values()) {
+            if (node == null || !node.isObject()) {
+                continue;
+            }
+            if (booleanValue(node, "draft") || booleanValue(node, "prerelease")) {
+                continue;
+            }
+            String tag = text(node, "tag_name");
+            if (tag.isEmpty()) {
+                continue;
+            }
+            String version = UpdateVersions.normalize(tag);
+            if (UpdateVersions.compare(version, currentVersion) <= 0
+                    || UpdateVersions.compare(version, latestVersion) >= 0) {
+                continue;
+            }
+            changes.add(new ReleaseChange(version, text(node, "name"),
+                    text(node, "published_at"), text(node, "body")));
+        }
+        changes.sort((left, right) -> UpdateVersions.compare(right.version(), left.version()));
+        return changes.size() > MAX_CHANGES ? List.copyOf(changes.subList(0, MAX_CHANGES)) : List.copyOf(changes);
     }
 
     /**
@@ -113,7 +195,7 @@ public final class UpdateChecker {
         boolean available = UpdateVersions.compare(latest, currentVersion) > 0;
         return new UpdateInfo(repo, currentVersion, latest, available,
                 text(root, "name"), text(root, "html_url"), text(root, "published_at"),
-                text(root, "body"), assets, now);
+                text(root, "body"), assets, List.of(), now);
     }
 
     /**
@@ -155,6 +237,14 @@ public final class UpdateChecker {
                     b.pair("url", asset.url()),
                     b.pair("size", asset.size())));
         }
+        List<JsonHub> changes = new ArrayList<>(info.changes().size());
+        for (ReleaseChange change : info.changes()) {
+            changes.add(b.object(
+                    b.pair("version", change.version()),
+                    b.pair("name", change.name()),
+                    b.pair("publishedAt", change.publishedAt()),
+                    b.pair("notes", change.notes())));
+        }
         return b.object(
                 b.pair("ok", true),
                 b.pair("source", "github"),
@@ -167,6 +257,7 @@ public final class UpdateChecker {
                 b.pair("publishedAt", info.publishedAt()),
                 b.pair("notes", info.notes()),
                 b.pair("assets", b.array(assets)),
+                b.pair("changes", b.array(changes)),
                 b.pair("checkedAt", info.checkedAt()))
                 .toJson();
     }
@@ -179,6 +270,11 @@ public final class UpdateChecker {
         return value.optionalString().orElse("");
     }
 
+    private static boolean booleanValue(JsonHub node, String key) {
+        JsonHub value = node.get(key);
+        return value != null && value.optionalBoolean().orElse(false);
+    }
+
     private static long longValue(JsonHub node, String key) {
         JsonHub value = node.get(key);
         if (value == null || !value.isNumber()) {
@@ -187,6 +283,6 @@ public final class UpdateChecker {
         return value.longValue();
     }
 
-    private record Cached(UpdateCheckOutcome outcome, long expiresAt) {
+    private record Cached(UpdateCheckOutcome outcome, UpdateInfo info, long expiresAt) {
     }
 }

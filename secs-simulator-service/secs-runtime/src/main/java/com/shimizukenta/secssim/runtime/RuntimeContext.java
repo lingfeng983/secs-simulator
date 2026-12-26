@@ -8,6 +8,7 @@ import com.shimizukenta.secssim.api.http.ApiContextSessionOps.DeviceBatchResult;
 import com.shimizukenta.secssim.api.http.ConfigOutcome;
 import com.shimizukenta.secssim.api.http.ConfigResult;
 import com.shimizukenta.secssim.api.http.DeviceBatch;
+import com.shimizukenta.secssim.api.http.DemoDevice;
 import com.shimizukenta.secssim.api.http.ParamTemplateSaved;
 import com.shimizukenta.secssim.api.http.SessionCreateRequest;
 import com.shimizukenta.secssim.api.http.SessionCreated;
@@ -18,8 +19,11 @@ import com.shimizukenta.secssim.app.audit.AuditLog;
 import com.shimizukenta.secssim.app.event.MessageLog;
 import com.shimizukenta.secssim.app.session.SessionManager;
 import com.shimizukenta.secssim.app.update.GitHubReleaseFetcher;
+import com.shimizukenta.secssim.app.update.ReleaseFetcher;
 import com.shimizukenta.secssim.app.update.UpdateCheckOutcome;
 import com.shimizukenta.secssim.app.update.UpdateChecker;
+import com.shimizukenta.secssim.app.update.UpdateDownloader;
+import com.shimizukenta.secssim.app.update.UpdateInfo;
 
 import com.shimizukenta.secssim.store.ConfigRepository;
 
@@ -80,6 +84,9 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
     /** 远程更新检查（GitHub Releases，带缓存）；仓库与 API 地址可用系统属性覆盖。 */
     private final UpdateChecker updateChecker;
 
+    /** 发布信息读取器：检查与下载共用同一个（下载要自己校验主机与协议）。 */
+    private final ReleaseFetcher releaseFetcher;
+
     RuntimeContext(String mode, String version, java.util.function.Supplier<String> extraHealthJson, Runnable shutdown,
             SessionManager sessions, SessionLauncher launcher, ConfigStore configs,
             TemplateStore templates, ParamTemplateStore paramTemplates, MessageLog messages,
@@ -114,11 +121,12 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
                 this.persister, configRepository);
         this.batches = new DeviceBatchActions(this.deviceV2, this.devices, this.api, configs);
         this.hostV2 = new HostV2Delegates(this.hosts, hostRepository, this.bursts, messages);
+        this.releaseFetcher = new GitHubReleaseFetcher(
+                System.getProperty("secssim.update.apiBase", GitHubReleaseFetcher.DEFAULT_API_BASE));
         this.updateChecker = new UpdateChecker(
                 System.getProperty("secssim.update.repo", UpdateChecker.DEFAULT_REPO),
                 this.version,
-                new GitHubReleaseFetcher(
-                        System.getProperty("secssim.update.apiBase", GitHubReleaseFetcher.DEFAULT_API_BASE)));
+                this.releaseFetcher);
     }
 
     /**
@@ -510,6 +518,26 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
         return this.deviceV2.alarmsJsonV2(deviceId);
     }
 
+    /* ---------- 编辑占用（协作提示，内存态） ---------- */
+
+    /** 「谁正在编辑哪台设备」：只放内存，重启即清空（ADR-0023）。 */
+    private final EditingRegistry editing = new EditingRegistry();
+
+    @Override
+    public String editingListJson() {
+        return this.editing.listJson(System.currentTimeMillis());
+    }
+
+    @Override
+    public String editingClaimJson(String device, String actor) {
+        return this.editing.claimJson(device, actor, System.currentTimeMillis());
+    }
+
+    @Override
+    public void editingRelease(String device, String actor) {
+        this.editing.release(device, actor);
+    }
+
     /* ---------- 3.0 v2：设备链路（设计 §2.5） ---------- */
 
     @Override
@@ -723,6 +751,23 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
     }
 
     @Override
+    public UpdateCheckResult updateDownload(String assetName) {
+        java.util.Optional<UpdateInfo> info = this.updateChecker.info();
+        if (info.isEmpty()) {
+            return new UpdateCheckResult(502, UpdateDownloader.errorJson("读不到发布信息，无法下载"));
+        }
+        try {
+            UpdateDownloader.Result result = UpdateDownloader.download(this.releaseFetcher, info.get(),
+                    assetName, this.configs.workDir());
+            return new UpdateCheckResult(200, UpdateDownloader.toJson(result));
+        } catch (IOException e) {
+            /* 下载失败按上游不可达处理：界面会原样把原因显示出来，用户可以再点一次 */
+            return new UpdateCheckResult(502, UpdateDownloader.errorJson(
+                    e.getMessage() == null || e.getMessage().isBlank() ? "下载失败" : e.getMessage()));
+        }
+    }
+
+    @Override
     public String burst(String sessionId, String requestJson) {
         return this.bursts.burst(sessionId, requestJson);
     }
@@ -841,6 +886,15 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
         DeviceBatch.Result result = this.api.createDevicesBatch(request);
         /* 逐台通知：别处开着的清单页要能一台一台地冒出来，而不是等下一次轮询 */
         for (DeviceBatch.Created created : result.created()) {
+            this.announceConfig(created.name(), "create", ConfigResult.ok());
+        }
+        return result;
+    }
+
+    @Override
+    public DemoDevice.Result createDemoDevices(String kind) {
+        DemoDevice.Result result = this.api.createDemoDevices(kind);
+        for (DemoDevice.Created created : result.created()) {
             this.announceConfig(created.name(), "create", ConfigResult.ok());
         }
         return result;

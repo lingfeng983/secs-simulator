@@ -20,6 +20,7 @@ const STATUS: UpdateStatus = {
   publishedAt: '2026-12-26T08:00:00Z',
   notes: '- 远程更新检查',
   assets: [],
+  changes: [],
   checkedAt: 1798252014000,
 };
 

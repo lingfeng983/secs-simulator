@@ -4,6 +4,7 @@ import { saveTextFile, type SaveResult } from '../lib/saveFile';
 import { usePersistentState } from '../../state/usePersistentState';
 import { EmptyState } from './EmptyState';
 import { Icon } from './Icon';
+import { withTerms } from './Term';
 import { useDragResize } from './useDragResize';
 
 /**
@@ -420,7 +421,7 @@ export function DataTable<T>({
               <tr>
                 {columns.map((column) => (
                   <th key={column.key} style={column.width === undefined ? undefined : { width: column.width }}>
-                    {column.header}
+                    {withTerms(column.header)}
                   </th>
                 ))}
               </tr>
@@ -487,7 +488,7 @@ export function DataTable<T>({
                             onClick={() => toggleSort(column.key)}
                             title={`按「${column.header}」排序`}
                           >
-                            {column.header}
+                            {withTerms(column.header)}
                             <span className={`sort-mark${active ? ' is-active' : ''}`} aria-hidden="true">
                               {active ? (sort?.direction === 'asc' ? ' ▲' : ' ▼') : ' ⇅'}
                             </span>
@@ -510,7 +511,7 @@ export function DataTable<T>({
                           </>
                         )
                       ) : (
-                        column.headerContent ?? column.header
+                        column.headerContent ?? withTerms(column.header)
                       )}
                       {tableKey !== undefined && (
                         <ColumnResizer

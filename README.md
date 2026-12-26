@@ -65,6 +65,7 @@ mvn -B -Pnative verify       # 原生镜像 + NativeRuntimeIT（需先构建 sec
 ```powershell
 powershell -ExecutionPolicy Bypass -File secs-simulator-service/scripts/check.ps1   # mvn test + openapi 契约
 powershell -ExecutionPolicy Bypass -File secs-simulator-ui/scripts/check.ps1        # tsc + 文案 + Vitest + Playwright（-SkipE2E 可跳）
+python scripts/check-docs.py                                                        # 文档一致性：接口与产物名（只需 Python）
 ```
 
 后端门禁：`mvn -B test`（含 JaCoCo 覆盖率报告 `target/site/jacoco/index.html`、Checkstyle/SpotBugs 告警模式、JSON 异常兜底）
@@ -75,7 +76,8 @@ Playwright 浏览器先装一次：`npx playwright install chromium`。
 
 CI（`.github/workflows/ci.yml`）在每次 push/PR 上跑同一组检查：后端测试在 Linux 与 Windows 双平台矩阵、
 前端 `tsc` + ESLint（告警模式）+ 文案门禁 + Vitest 覆盖率基线 + Playwright，另有 openapi 重复键/path 快照、
-`.ps1` BOM 与版本一致性契约检查。真实后端 E2E 由 `.github/workflows/e2e-real-nightly.yml` 每日定时跑
+文档一致性（活文档提到的接口与产物名）、`.ps1` BOM 与版本一致性契约检查。真实后端 E2E 由
+`.github/workflows/e2e-real-nightly.yml` 每日定时跑
 （`E2E_REAL_URL` 指向真实后端，不进日常 CI）。
 
 ## 运行
@@ -147,7 +149,9 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 - 所有响应带 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: no-referrer`。
 - **暴露面提醒**：内网中任意非浏览器客户端仍可读写设备控制、报文历史与审计；默认 `0.0.0.0` 且 TLS 可选，
   绑定非回环地址且未启用 TLS 时启动日志会给出警告，请配合防火墙/网段控制。
-- 审计日志仍记录操作主体（直连访问下为 `local`），用于回答"谁在什么时候改了什么"。
+- 审计日志仍记录操作主体（没声明名字时为 `local`），用于回答"谁在什么时候改了什么"。
+  界面可以让用户声明自己叫什么（`X-Secs-Actor` 头，百分号编码的 UTF-8），审计里就写这个名字——
+  这是"知道是谁"而不是"证明是谁"：可以冒名，也没有权限跟着它走（[ADR-0023](docs/adr/0023-declared-actor-and-editing-hint.md)）。
 - 单请求默认 120 秒截止（`-Dsecssim.http.requestTimeoutMs`），避免慢速正文长期占住请求线程。
 
 ## HTTP API
@@ -171,7 +175,8 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 | `GET /api/v1/messages` | 报文历史（`session`/`host`/`perspective`/`direction`/`limit`/`before`/`beforeSeq`/类型过滤；`history=1` 回读对象日志；`format=jsonl` 下载） |
 | `GET /api/v1/audit` | 审计记录（`limit` 默认 200、最大 1000；支持 `action`/`actor` 过滤） |
 | `GET /api/v1/metrics` | 运行指标：线程数、会话数、SSE 连接/待发帧/丢帧、运行态落库失败累计 |
-| `GET /api/v2/system/update` | 检查 GitHub 最新发布版本（`refresh=1` 跳过 10 分钟缓存）；只提示下载，不代装 |
+| `GET /api/v2/system/update` | 检查 GitHub 最新发布版本（`refresh=1` 跳过 10 分钟缓存）；带更新说明与版本差异摘要 |
+| `POST /api/v2/system/update/download` | 把这次发布里的 Windows 安装包下到工作目录（只下载不安装；启动安装程序由桌面壳做） |
 | `GET /api/v1/preview` | 曲线预览：`session/from/to/buckets`，返回分桶 min/max/avg + `svidTotal`/`truncated` |
 | `GET /api/v1/preview.bin` | 同一份预览的 SCSP v1 二进制（见 [格式说明](docs/guides/preview-binary.md)） |
 | `POST /api/v1/config-preview` | 按配置**草稿文本**算曲线（不落盘、不需要运行中的会话） |
@@ -185,6 +190,9 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 | `POST /api/v1/sessions` | 新建会话，体为 `{"config":"设备.json"}`（201 / 400 / 409） |
 | `POST /api/v1/sessions/bulk` | 批量新建会话：配置模板 + 数量/前缀/起始端口/device-id（201 / 207 / 400） |
 | `POST /api/v1/devices/bulk` | 批量新建设备（一台一份配置）：名字 = 前缀 + 序号，Device ID 恒 0，端口逐台 +1 |
+| `POST /api/v2/devices/demo` | 创建演示设备（内置演示配置）：名字与端口自动避开已占用，只入库不启动 |
+| `GET /api/v2/devices/editing` | 谁正在编辑哪些设备（协作提示，不是锁；45 秒不续期自动失效） |
+| `POST/DELETE /api/v2/devices/{id}/editing` | 声明 / 撤销「我在编辑这台设备」（心跳续期；不拦保存） |
 | `POST /api/v1/sessions/{id}/reload` | 按配置重载会话（200 / 404 / 409 / 400） |
 | `DELETE /api/v1/sessions/{id}` | 断开链路（3.0 起不再移除会话，**兼容别名**） |
 | `DELETE /api/v2/devices/{id}` | 销毁会话：释放端口、清运行态；设备实体与配置保留 |
@@ -347,7 +355,10 @@ $env:E2E_REAL_URL='http://127.0.0.1:5000'; npm run test:e2e:real      # 真实�
 - **曲线**：事件效果层叠进值来源再算图，事件跳变与「发送事件」的竖线对得上；Canvas / uPlot / 多轴三种渲染，
   支持框选放大、滚轮缩放、Shift 平移、双击复位。
 - **远程更新**：启动后后端可用时自动检查 GitHub Releases 最新版本；有新版本时顶栏下载按钮出现提示点，
-  点开可看当前/最新版本、更新说明与按当前平台排序的安装包下载入口（只提示不代装，见 [ADR-0022](docs/adr/0022-remote-update-check.md)）。
+  点开可看当前/最新版本、更新说明、**版本差异摘要**（当前版本与最新版之间的各个发布）与按当前平台排序的安装包下载入口
+  （[ADR-0022](docs/adr/0022-remote-update-check.md)）。桌面版多一条路：让后端把安装包下到工作目录，
+  用户点「启动安装程序并退出」后由壳复核路径再启动——不静默安装、不自动下载
+  （安全取舍见 [ADR-0024](docs/adr/0024-desktop-one-click-install.md)）。
 - **通用交互**：`Ctrl+K` 命令面板跳页面/执行动作；`1..6` 跳导航、`R` 刷新、`/` 聚焦搜索、`[` 收起导航、`?` 快捷键表；
   表格支持搜索/排序/拖列宽/导出 CSV；主题浅色/深色/跟随系统，密度紧凑/宽松（令牌见 `src/styles/tokens.css`，见 [ADR-0016](docs/adr/0016-layout-and-layer-consolidation.md)）。
 
@@ -377,6 +388,14 @@ tar -xzf scripts/out/secs-sim-<版本>-linux-x64.tar.gz
 ./start-server.sh -p 8080 -b 0.0.0.0 -w ./work
 ```
 
+升级与回滚用 `scripts/upgrade-linux-native.sh`（只换程序文件、`work/` 下的数据不动、健康检查不过自动回滚）：
+
+```bash
+bash scripts/upgrade-linux-native.sh --dir /opt/secs-sim --service secs-sim   # 升到最新版并重启服务
+bash scripts/upgrade-linux-native.sh --dir /opt/secs-sim --check              # 只看有没有新版本
+bash scripts/upgrade-linux-native.sh --dir /opt/secs-sim --rollback           # 回到最近一次备份
+```
+
 两个入口都会先做版本一致性校验（pom / BuildInfo / 两个 `package.json` / `tauri.conf.json` / `Cargo.toml`），不一致直接失败。
 
 ### 发版
@@ -396,6 +415,8 @@ git tag v3.6.2 && git push origin v3.6.2
 
 已安装的客户端/服务端通过顶栏更新入口检查同一个 Release 源：默认仓库 `lingfeng983/secs-simulator`，
 可用 `-Dsecssim.update.repo=owner/name` 覆盖、`-Dsecssim.update.apiBase=...` 切换 API 地址（测试/镜像）。
+Windows 桌面版可以一键下载并启动安装程序（[ADR-0024](docs/adr/0024-desktop-one-click-install.md)）；
+Linux 服务端用 `scripts/upgrade-linux-native.sh` 升级与回滚。
 
 ## 能力边界
 

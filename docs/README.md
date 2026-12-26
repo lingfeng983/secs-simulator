@@ -5,7 +5,7 @@
 | 分区 | 内容 | 维护状态 |
 |---|---|---|
 | [`guides/`](guides/) | 使用手册、配置 Schema v7、值变化规则、二进制预览格式 | **活文档**，随代码同步更新 |
-| [`adr/`](adr/) | 0001–0022 决策记录（分层、ID 空间、纯函数曲线、模板 DAG、SQLite 配置库、单一值定义、来源收窄与跨站写防护、远程更新检查等） | 决策记录，已接受的不再修改 |
+| [`adr/`](adr/) | 0001–0024 决策记录（分层、ID 空间、纯函数曲线、模板 DAG、SQLite 配置库、单一值定义、来源收窄与跨站写防护、远程更新检查、用户名声明与编辑占用、桌面端一键安装等） | 决策记录，已接受的不再修改 |
 | [`reports/`](reports/) | 发版说明 `release-notes-*.md` | 由发版流水线按**固定路径**读取（`docs/reports/release-notes-<版本>.md`），不要移动或改名 |
 | [`examples/`](examples/) | 主机/设备侧 SML 报文样例、完整配置示例 | 示例素材，运行时**不会**读取 |
 | [`reference/`](reference/) | SEMI E4/E5/E30/E37 中文整理与项目对照；`pdf/` 为付费标准原文（不入库） | 参考资料 |
@@ -28,6 +28,8 @@
 - [0020 单一值定义](adr/0020-single-source-value-model.md) — 取代 0004 的模板 DAG 表述
 - [0021 来源收窄与跨站写防护](adr/0021-origin-and-cross-site-guard.md) — 修订 0018 的跨域全放行；现行 CORS / 403 语义
 - [0022 远程更新检查](adr/0022-remote-update-check.md) — 更新源固定 GitHub Releases；后端代理、缓存与「只提示不代装」边界
+- [0023 用户名声明与编辑占用](adr/0023-declared-actor-and-editing-hint.md) — 审计里记谁、操作时看得见别人在改；不做鉴权、占用不是锁
+- [0024 桌面端一键安装](adr/0024-desktop-one-click-install.md) — 后端代下载、壳复核后才启动安装程序；不静默安装、无签名校验的取舍写明
 
 ## reports
 

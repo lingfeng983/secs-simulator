@@ -1,5 +1,26 @@
 import { defineConfig, devices } from '@playwright/test';
 
+/*
+ * 本机 npm 配了代理（.npmrc 里的 proxy / https-proxy）时，`npm run` 会把它导出成
+ * npm_config_proxy，Playwright 的 webServer 就绪探测跟着走代理去访问 127.0.0.1:4173，
+ * 代理回 500 → 探测永远不通过，120 秒后只报一句 "Timed out waiting from config.webServer"，
+ * 看起来像构建挂了。探测与用例都必须直连本机 preview，所以这里把回环地址固定加进
+ * NO_PROXY（只影响本机地址，不放宽任何断言）。
+ */
+const noProxy = (process.env.NO_PROXY ?? process.env.no_proxy ?? '')
+  .split(',')
+  .map((entry) => entry.trim())
+  .filter((entry) => entry !== '');
+for (const host of ['127.0.0.1', 'localhost']) {
+  if (!noProxy.includes(host)) {
+    noProxy.push(host);
+  }
+}
+process.env.NO_PROXY = noProxy.join(',');
+process.env.no_proxy = process.env.NO_PROXY;
+/* .npmrc 里配了 noproxy 时 npm 会导出它，且它优先于 NO_PROXY：一起钉住。 */
+process.env.npm_config_no_proxy = process.env.NO_PROXY;
+
 /**
  * 前端 E2E：用 Vite preview 托管构建产物，API 全部由 Playwright 拦截。
  *

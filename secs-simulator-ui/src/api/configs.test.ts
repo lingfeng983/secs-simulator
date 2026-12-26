@@ -91,6 +91,44 @@ describe('configApi.createDevicesBatch', () => {
   });
 });
 
+describe('configApi.createDemoDevices', () => {
+  it('不带类型时请求体是空对象（每种演示各建一台）', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(
+      JSON.stringify({ ok: true, created: [{ name: 'demo-etch.json' }], failed: [] }),
+      { status: 201 },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await configApi.createDemoDevices();
+
+    expect(result.created).toHaveLength(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({});
+  });
+
+  it('一台都没建成（422）也当结果返回：原因要带回来', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ ok: true, created: [], failed: [{ kind: 'etch', error: 'failed', message: '找不到空闲端口' }] }),
+      { status: 422 },
+    )));
+
+    const result = await configApi.createDemoDevices('etch');
+
+    expect(result.created).toEqual([]);
+    expect(result.failed[0].message).toBe('找不到空闲端口');
+  });
+
+  it('未知类型（400）也当结果返回', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ ok: true, created: [], failed: [{ kind: 'nope', error: 'unknown-kind', message: '未知演示类型' }] }),
+      { status: 400 },
+    )));
+
+    const result = await configApi.createDemoDevices('nope');
+
+    expect(result.failed[0].error).toBe('unknown-kind');
+  });
+});
+
 describe('configApi 的失败形状', () => {
   it('返回的不是批量结果时抛 ApiError（带状态码）', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(

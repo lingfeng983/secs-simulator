@@ -81,3 +81,20 @@ export function openExternal(url: string): void {
   }
   window.open(url, '_blank', 'noopener,noreferrer');
 }
+
+/**
+ * 启动下载好的安装程序并退出应用（桌面端一键安装的第二步）。
+ *
+ * <p>路径来自后端的下载结果：后端只下这次发布里的 Windows 安装包，壳再按
+ * 「工作目录 updates/ 下、名字像本项目安装包」复核一次才启动（ADR-0024）。
+ * 启动后应用会退出——安装程序要替换的文件正被本机后端占着。</p>
+ *
+ * @param path 后端返回的安装包路径
+ * @throws 不在壳内、路径不合规或启动失败时拒绝（调用方要把原因显示出来）
+ */
+export async function installUpdate(path: string): Promise<void> {
+  if (!inDesktopShell) {
+    throw new Error('只有桌面版才能一键安装');
+  }
+  await tauriInvoke<void>('install_update', { path });
+}

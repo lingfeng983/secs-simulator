@@ -106,15 +106,82 @@ abstract class HttpSupport {
         return true;
     }
 
-    /** 直连访问下恒为本机管理员（请求头不参与身份判定）。 */
+    /**
+     * 声明操作者用的请求头：界面里填的名字随请求带过来，写进审计。
+     *
+     * <p>值是<b>百分号编码的 UTF-8</b>：浏览器与 {@code java.net.http} 都不让请求头
+     * 带非 Latin-1 字符，中文名字只能先编码再发。</p>
+     */
+    static final String ACTOR_HEADER = "X-Secs-Actor";
+
+    /** 声明的名字最长取多少字符（审计一行放得下即可，超长截断）。 */
+    private static final int MAX_ACTOR_LENGTH = 40;
+
+    /**
+     * 当前请求的操作者。
+     *
+     * <p>内部工具不做鉴权，身份判定仍然恒为本机管理员；但界面可以让用户声明自己
+     * 叫什么（{@value #ACTOR_HEADER} 头），审计里就写这个名字而不是清一色的
+     * {@code local}。<b>这是"知道是谁"，不是"证明是谁"</b>：名字可以随便填，
+     * 也没有任何权限跟着它走（见 ADR-0023）。</p>
+     *
+     * @param ex 当前请求
+     * @return 操作者（声明了名字就用声明的名字，角色不变）
+     */
     protected AccessControl.Principal authenticate(HttpExchange ex) {
-        return this.access.authenticate();
+        AccessControl.Principal principal = this.access.authenticate();
+        String declared = declaredActor(ex);
+        if (principal == null || declared.isEmpty()) {
+            return principal;
+        }
+        return new AccessControl.Principal(declared, principal.role());
+    }
+
+    /** 读请求头里声明的名字（先解开百分号编码，再规整）。 */
+    private static String declaredActor(HttpExchange ex) {
+        String raw = ex.getRequestHeaders().getFirst(ACTOR_HEADER);
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String decoded;
+        try {
+            decoded = java.net.URLDecoder.decode(raw, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            /* 不是合法的百分号编码：按原样用。名字只是审计里的一个标记，
+               猜错不影响任何权限判定——本工具本来就不做鉴权。 */
+            decoded = raw;
+        }
+        return normalizeActor(decoded);
+    }
+
+    /**
+     * 规整声明的名字：去掉控制字符、压缩空白、截断到 {@value #MAX_ACTOR_LENGTH} 字符。
+     *
+     * @param raw 请求头原值；{@code null} 或空白返回空串
+     * @return 规整后的名字
+     */
+    static String normalizeActor(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (Character.isISOControl(c)) {
+                /* 控制字符会把审计行里的分隔符顶乱，直接丢掉 */
+                continue;
+            }
+            sb.append(c);
+        }
+        String cleaned = sb.toString().trim().replaceAll("\\s+", " ");
+        return cleaned.length() > MAX_ACTOR_LENGTH ? cleaned.substring(0, MAX_ACTOR_LENGTH) : cleaned;
     }
 
     /**
      * 记录一条审计；没有审计器时静默跳过。
      *
-     * <p>直连访问下主体恒为 {@code local}，仍记录角色，便于日志格式保持稳定。</p>
+     * <p>操作者取 {@link #authenticate(HttpExchange)}：界面声明了名字就写名字，
+     * 没声明写 {@code local}；角色始终记录，便于日志格式保持稳定。</p>
      *
      * @param ex     当前请求
      * @param action 操作名

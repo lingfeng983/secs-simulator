@@ -439,3 +439,73 @@ describe('useConfigDraft · 切换配置', () => {
     hook.unmount();
   });
 });
+
+describe('useConfigDraft · 待生效入口', () => {
+  it('结构改动保存后给出「重载这台设备」，重载成功后入口撤掉', async () => {
+    const name = nameOf();
+    const { backend } = fakeBackend({
+      saveSections: async () => saveResult({ changed: ['structure'] }),
+    });
+    const reloadSession = vi.fn(async () => 200);
+    const refreshSessions = vi.fn(async () => undefined);
+    Object.assign(backend, { client: { reloadSession }, refreshSessions });
+    const hook = renderHook(() => useConfigDraft(backend, 'S1', name, ['structure', 'throttle']));
+    await flush();
+    edit(hook, BASE.replace('"ETCH-01"', '"ETCH-02"'));
+
+    await actAsync(() => hook.result.current.save());
+
+    expect(hook.result.current.pending).toMatchObject({ canApply: false });
+
+    await actAsync(() => hook.result.current.reloadDevice());
+
+    expect(reloadSession).toHaveBeenCalledWith('S1');
+    expect(refreshSessions).toHaveBeenCalled();
+    expect(hook.result.current.pending).toBeNull();
+    expect(hook.result.current.notice).toBe('已按新配置重载这台设备');
+    hook.unmount();
+  });
+
+  it('设备未生效时给出「应用到运行中」，重试成功后入口撤掉', async () => {
+    const name = nameOf();
+    let attempt = 0;
+    const { backend } = fakeBackend({
+      saveSections: async () => saveResult({ changed: ['throttle'] }),
+      applySections: async () => {
+        attempt += 1;
+        return attempt === 1
+          ? applyResult({ status: 409, error: 'not-running', detail: '设备没在跑' })
+          : applyResult({ changed: ['throttle'] });
+      },
+    });
+    const hook = renderHook(() => useConfigDraft(backend, 'S1', name, ['structure', 'throttle']));
+    await flush();
+    edit(hook, BASE.replace('"ETCH-01"', '"ETCH-02"').replace('"maxPerSec": 50', '"maxPerSec": 80'));
+
+    await actAsync(() => hook.result.current.save());
+
+    expect(hook.result.current.pending).toMatchObject({ canApply: true, sections: ['throttle'] });
+
+    await actAsync(() => hook.result.current.applyToRunning());
+
+    expect(attempt).toBe(2);
+    expect(hook.result.current.pending).toBeNull();
+    hook.unmount();
+  });
+
+  it('热段一次就生效时不留入口', async () => {
+    const name = nameOf();
+    const { backend } = fakeBackend({
+      saveSections: async () => saveResult({ changed: ['cycle'] }),
+      applySections: async () => applyResult({ changed: ['cycle'] }),
+    });
+    const hook = renderHook(() => useConfigDraft(backend, 'S1', name, ['cycle']));
+    await flush();
+    edit(hook, BASE.replace('180000', '240000'));
+
+    await actAsync(() => hook.result.current.save());
+
+    expect(hook.result.current.pending).toBeNull();
+    hook.unmount();
+  });
+});

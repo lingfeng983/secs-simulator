@@ -40,6 +40,7 @@ const UPDATE_STATUS: UpdateStatus = {
   publishedAt: '2026-12-26T08:00:00Z',
   notes: '## 新功能\n- 远程更新检查',
   assets: ASSETS,
+  changes: [],
   checkedAt: 1798252014000,
 };
 
@@ -171,6 +172,32 @@ describe('UpdateModal', () => {
     const { view } = mount({ open: false });
 
     expect(view.queryByRole('dialog')).toBeNull();
+    view.unmount();
+  });
+
+  it('落后多个版本时列出中间的每一版及其说明', () => {
+    const { view } = mount({
+      status: {
+        ...UPDATE_STATUS,
+        changes: [
+          { version: '3.7.2', name: '3.7.2', publishedAt: '2026-12-20T00:00:00Z', notes: '修了一处连接问题' },
+          { version: '3.7.3', name: '', publishedAt: '', notes: '' },
+        ],
+      },
+    });
+
+    expect(view.baseElement.textContent).toContain('从 3.7.1 到 3.8.0 之间的更新');
+    expect(view.baseElement.textContent).toContain('3.7.2');
+    expect(view.baseElement.textContent).toContain('修了一处连接问题');
+    expect(view.baseElement.textContent).toContain('这一版没有写说明');
+    view.unmount();
+  });
+
+  it('浏览器环境不给一键安装入口：安装程序只能由桌面版启动', () => {
+    const { view } = mount();
+
+    expect(view.baseElement.textContent).not.toContain('一键安装');
+    expect(view.queryByRole('button', { name: '下载安装包' })).toBeNull();
     view.unmount();
   });
 });

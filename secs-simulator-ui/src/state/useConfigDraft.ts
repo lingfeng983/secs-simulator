@@ -38,6 +38,22 @@ export interface SaveRestartConfirm {
 }
 
 /**
+ * 保存成功但运行中的设备还没按新配置跑。
+ *
+ * <p>页面上原先只有一句「结构改动在设备重启后生效」，用户得自己回到清单里
+ * 找「重启」。这里把"还差什么"和"点哪儿"放在一起：能只应用段就给
+ * 「应用到运行中」，只能重载就给「重载这台设备」。</p>
+ */
+export interface PendingEffect {
+  /** 还没生效的段。 */
+  sections: readonly ConfigSectionName[];
+  /** 能不能只把这些段应用到运行中（结构段不能热应用）。 */
+  canApply: boolean;
+  /** 一句话说明还差什么。 */
+  reason: string;
+}
+
+/**
  * 设备配置草稿：读、改、校验、保存、重新载入。
  *
  * <p>草稿本身放在 {@link import('./configDraftStore')} 里、按配置名共享：
@@ -59,6 +75,8 @@ export interface ConfigDraftState {
   busy: boolean;
   problems: string[];
   notice: string;
+  /** 保存成功但设备还没按新配置跑；null = 没有待生效的改动。 */
+  pending: PendingEffect | null;
   /** 非空时页面要弹确认框（常量覆盖、丢弃未保存改动） */
   confirm: DraftConfirm | null;
   /** 本页拥有哪些段（提示用；整份保存时为空） */
@@ -67,6 +85,10 @@ export interface ConfigDraftState {
   validate: () => Promise<void>;
   save: (options?: { confirmOverwrite?: boolean; confirmed?: boolean }) => Promise<void>;
   reload: () => Promise<void>;
+  /** 按新配置重载这台设备：与主机的连接会断，临时固定的数值与计划启用状态会清掉。 */
+  reloadDevice: () => Promise<void>;
+  /** 只把还没生效的段应用到运行中（主机连接不断）。 */
+  applyToRunning: () => Promise<void>;
   /** 确认当前 confirm 并继续 */
   confirmPending: () => Promise<void>;
   cancelPending: () => void;
@@ -85,6 +107,7 @@ export function useConfigDraft(
   const [busy, setBusy] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [notice, setNotice] = useState('');
+  const [pending, setPending] = useState<PendingEffect | null>(null);
   const [confirm, setConfirm] = useState<DraftConfirm | null>(null);
   /* 渲染期同步最新值：异步回调里读到的必须是"现在"打开的那份 */
   const configNameRef = useRef(configName);
@@ -137,6 +160,7 @@ export function useConfigDraft(
     generationRef.current += 1;
     setProblems([]);
     setNotice('');
+    setPending(null);
     setConfirm(null);
     setBusy(false);
   }, [configName]);
@@ -280,6 +304,8 @@ export function useConfigDraft(
       await refreshModifiedMs(targetName);
       /* 目录里的文件大小/修改时间要跟着变，否则概览与清单还挂着旧值 */
       await backendRef.current.refreshConfigs();
+      /* 整份保存后 backend.saveConfig 会重载用这份配置的会话：没有待生效的段 */
+      setPending(null);
       setNotice('');
     } else if (result.status === 422) {
       setProblems(result.problems);
@@ -306,10 +332,12 @@ export function useConfigDraft(
     effect: ConfigSectionEffect,
   ): Promise<string> => {
     if (changed.length === 0 || sessionId === '') {
+      setPending(null);
       return '';
     }
     /* 设备还没启动：文件已经保存，但没有运行实例可应用——启动时按新配置装配 */
     if (!backend.sessions.some((session) => session.id === sessionId)) {
+      setPending(null);
       return '已保存：设备未启动，下次启动按新配置生效';
     }
     /* 2026-11-21 用户要求：结构改动不热应用——设备继续跑旧模型，重启设备后才换新结构。
@@ -317,19 +345,91 @@ export function useConfigDraft(
     const live = changed.filter((section) => section !== 'structure');
     const structureDeferred = live.length !== changed.length;
     if (live.length === 0) {
+      setPending({
+        sections: changed,
+        canApply: false,
+        reason: '结构改动要重载这台设备才换新结构',
+      });
       return '已保存：结构改动在设备重启后生效';
     }
     setNotice(`已保存（${sectionLabels(live)}），正在应用到设备…`);
     const applied = await backend.applyConfigSections(sessionId, live);
-    if (applied === null || configNameRef.current !== targetName) {
+    if (configNameRef.current !== targetName) {
       return '';
     }
-    const note = applied.status === 200
-      ? effectNote(applied.effect ?? effect, applied.reset, applied.pinsDropped, applied.plansKept)
+    if (applied === null) {
+      /* 请求本身没成（后端不可达等）：已提示，但设备还在跑旧配置，就地给重试入口 */
+      setPending({ sections: live, canApply: true, reason: '设备还没按新配置跑' });
+      return '';
+    }
+    if (applied.status !== 200) {
       /* 文件已经落盘、但设备没生效：这是最容易被误判成"已上线"的状态，必须留在页面上 */
-      : `已保存到文件，但设备未生效（${sectionLabelOf(live)}）：${applied.detail === '' ? applied.error : applied.detail}`;
+      setPending({
+        sections: live,
+        canApply: true,
+        reason: `设备未生效：${applied.detail === '' ? applied.error : applied.detail}`,
+      });
+      return `已保存到文件，但设备未生效（${sectionLabelOf(live)}）`;
+    }
+    if (structureDeferred) {
+      setPending({
+        sections: changed.filter((section) => section === 'structure'),
+        canApply: false,
+        reason: '结构改动要重载这台设备才换新结构',
+      });
+    } else {
+      setPending(null);
+    }
+    const note = effectNote(applied.effect ?? effect, applied.reset, applied.pinsDropped, applied.plansKept);
     const parts = [note, structureDeferred ? '结构改动在设备重启后生效' : ''].filter((part) => part !== '');
     return parts.join('；');
+  };
+
+  /** 按新配置重载这台设备：成功才撤掉「待生效」入口，失败时入口留着。 */
+  const reloadDevice = async () => {
+    const client = backendRef.current.client;
+    if (sessionId === '' || client === null) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const status = await client.reloadSession(sessionId);
+      await backendRef.current.refreshSessions();
+      if (status === 200) {
+        setPending(null);
+        setNotice('已按新配置重载这台设备');
+        return;
+      }
+      setNotice(`重载没有成功（HTTP ${status}）：配置已保存，设备还在跑旧配置`);
+    } catch (error) {
+      setNotice(`重载失败：${(error as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 只把还没生效的段应用到运行中（主机连接不断）。 */
+  const applyToRunning = async () => {
+    const current = pending;
+    if (current === null || !current.canApply || sessionId === '') {
+      return;
+    }
+    setBusy(true);
+    try {
+      const applied = await backendRef.current.applyConfigSections(sessionId, current.sections);
+      if (applied === null) {
+        /* 请求本身没成：入口留着，用户可以再点一次 */
+        return;
+      }
+      if (applied.status === 200) {
+        setPending(null);
+        setNotice(effectNote(applied.effect, applied.reset, applied.pinsDropped, applied.plansKept));
+        return;
+      }
+      setNotice(`设备未生效：${applied.detail === '' ? applied.error : applied.detail}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   /**
@@ -410,12 +510,15 @@ export function useConfigDraft(
     busy,
     problems,
     notice,
+    pending,
     confirm,
     sections: ownedSections,
     setText,
     validate,
     save,
     reload,
+    reloadDevice,
+    applyToRunning,
     confirmPending,
     cancelPending: () => setConfirm(null),
   };

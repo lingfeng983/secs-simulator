@@ -92,8 +92,66 @@ export interface DeviceBatchResult {
   problems: string[];
 }
 
+/** 一条编辑声明（{@code GET /api/v2/devices/editing} 的元素）。 */
+export interface EditingClaim {
+  /** 设备（配置名去掉 .json 后缀，小写）。 */
+  device: string;
+  /** 操作者（界面声明的名字；没声明为 local）。 */
+  actor: string;
+  /** 第一次声明的时刻（epoch 毫秒）。 */
+  since: number;
+  /** 这次声明到期的时刻（epoch 毫秒）。 */
+  expiresAt: number;
+}
+
+/** 创建演示设备时真正建成的一台。 */
+export interface DemoDeviceCreated {
+  /** 配置文件名（demo-etch.json）。 */
+  name: string;
+  deviceName: string;
+  port: number;
+  deviceId: number;
+  /** 演示类型（etch / cvd）。 */
+  kind: string;
+  /** 演示类型的中文名。 */
+  label: string;
+}
+
+/** 创建演示设备时没建成的一台。 */
+export interface DemoDeviceFailed {
+  kind: string;
+  /** unknown-kind / resource-missing / invalid / failed */
+  error: string;
+  message: string;
+}
+
+/** 创建演示设备的结果。 */
+export interface DemoDeviceResult {
+  created: DemoDeviceCreated[];
+  failed: DemoDeviceFailed[];
+}
+
+/**
+ * 设备链路状态（GET /api/v2/devices/{id}/link）。
+ *
+ * <p>相位是链路的权威来源：清单里的会话状态只知道"在跑"，不知道"端口有没有在监听"。
+ * 连接诊断按相位判断卡在哪一步。</p>
+ */
+export interface DeviceLinkState {
+  deviceId: string;
+  /** STOPPED / STARTING / LISTENING / CONNECTED / DISCONNECTED / FAILED */
+  phase: string;
+  /** OFFLINE / COMMUNICATING / ONLINE */
+  controlState: string;
+  lastError: string;
+  configRevision: number;
+  connectedAt: number | null;
+  disconnectedAt: number | null;
+}
+
 /** 工作台批量动作名：一次请求、逐项结果。 */
 export type DeviceBatchAction = 'start' | 'stop' | 'reload' | 'delete' | 'sync-config';
+
 
 /** 批量动作里单项的结果。 */
 export interface DeviceBatchActionItem {
@@ -180,6 +238,14 @@ export interface UpdateAsset {
   size: number;
 }
 
+/** 版本差异摘要里的一版（当前版本与最新版之间的某个发布）。 */
+export interface UpdateChange {
+  version: string;
+  name: string;
+  publishedAt: string;
+  notes: string;
+}
+
 /** 远程更新检查结果（GET /api/v2/system/update）。 */
 export interface UpdateStatus {
   ok: boolean;
@@ -195,7 +261,19 @@ export interface UpdateStatus {
   publishedAt: string;
   notes: string;
   assets: UpdateAsset[];
+  /** 当前版本与最新版之间的各个发布（新→旧，不含最新版本身）；读不到时为空。 */
+  changes: UpdateChange[];
   checkedAt: number;
+}
+
+/** 安装包下载结果（POST /api/v2/system/update/download）。 */
+export interface UpdateDownloadResult {
+  name: string;
+  /** 落盘位置（后端工作目录下的 updates/）。 */
+  path: string;
+  size: number;
+  /** 内容的 SHA-256（小写十六进制）。 */
+  sha256: string;
 }
 
 /** SSE 推送的报文事件（与后端 MessageEvent 对应）。 */

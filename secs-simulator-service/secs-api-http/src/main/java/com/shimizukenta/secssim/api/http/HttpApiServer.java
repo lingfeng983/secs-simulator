@@ -96,6 +96,10 @@ public final class HttpApiServer {
     private static final long REQUEST_TIMEOUT_MS =
             Long.getLong("secssim.http.requestTimeoutMs", 120_000L);
 
+    /** 下载安装包的截止时间：安装包几十上百兆，通用 120 秒在慢网下会把下了一半的请求掐掉。 */
+    private static final long DOWNLOAD_TIMEOUT_MS =
+            Long.getLong("secssim.http.downloadTimeoutMs", 10L * 60L * 1000L);
+
     /** SSE 线程数上限：每个连接一根线程，超出直接 503，而不是无限堆积。 */
     private static final int SSE_THREADS_MAX = 64;
 
@@ -767,6 +771,10 @@ public final class HttpApiServer {
         if (ApiPaths.UPDATE.equals(path)) {
             return true;
         }
+        /* 下载安装包可能好几分钟：同样走慢请求池 */
+        if (ApiPaths.UPDATE_DOWNLOAD.equals(path)) {
+            return true;
+        }
         return path.endsWith("/message")
                 || path.endsWith("/reload")
                 || path.endsWith("/burst")
@@ -788,6 +796,8 @@ public final class HttpApiServer {
         if (ApiPaths.EVENTS.equals(path)) {
             return null;
         }
+        /* 下载安装包按通用截止时间收口会把下了一半的请求掐掉：给它单独的宽限期 */
+        long timeoutMs = ApiPaths.UPDATE_DOWNLOAD.equals(path) ? DOWNLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
         return this.deadlines.schedule(() -> {
             try {
                 Log.warn("请求超时，主动关闭连接: " + ex.getRequestMethod() + " " + path);
@@ -795,7 +805,7 @@ public final class HttpApiServer {
             } catch (RuntimeException ignored) {
                 /* 交换已经结束：关闭失败无需处理 */
             }
-        }, REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        }, timeoutMs, TimeUnit.MILLISECONDS);
     }
 
     /* ===== 下面几个薄封装:让本类不必继承 HttpSupport 也能用共享设施 ===== */

@@ -1,8 +1,9 @@
+import { useEffect, useState } from 'react';
 import type { MouseEvent } from 'react';
-import type { UpdateAsset, UpdateStatus } from '../../api';
+import type { ApiClient, UpdateAsset, UpdateDownloadResult, UpdateStatus } from '../../api';
 import { Modal } from '../../shared/ui/Modal';
 import { Icon } from '../../shared/ui/Icon';
-import { inDesktopShell, openExternal } from '../../shared/lib/tauri';
+import { inDesktopShell, installUpdate, openExternal } from '../../shared/lib/tauri';
 
 export interface UpdateModalProps {
   open: boolean;
@@ -13,6 +14,8 @@ export interface UpdateModalProps {
   error: string;
   /** 后端当前版本：检查结果还没回来时先顶上。 */
   currentVersion: string;
+  /** 后端客户端：桌面版一键下载安装要用；浏览器环境可为空。 */
+  client?: ApiClient | null;
   onCheck: () => void;
   onClose: () => void;
 }
@@ -88,9 +91,11 @@ function openInShell(event: MouseEvent<HTMLAnchorElement>, url: string): void {
 }
 
 /**
- * 更新弹窗：显示当前/最新版本、更新说明与 GitHub 下载入口。
+ * 更新弹窗：当前/最新版本、更新说明、版本差异摘要、下载入口，桌面版还有一键安装。
  *
- * <p>只提示不代装：下载按钮指向 GitHub Release 产物，由用户决定何时安装。</p>
+ * <p>下载入口始终指向 GitHub Release 产物，由用户自己下载安装；桌面版多一条路：
+ * 让后端把安装包下到工作目录，再由用户点「启动安装程序并退出」——壳会复核路径
+ * 才启动（ADR-0024）。两条路都不自动安装：装不装、什么时候装是用户的事。</p>
  */
 export function UpdateModal({
   open,
@@ -98,6 +103,7 @@ export function UpdateModal({
   checking,
   error,
   currentVersion,
+  client,
   onCheck,
   onClose,
 }: UpdateModalProps): JSX.Element | null {
@@ -108,12 +114,60 @@ export function UpdateModal({
   const latestLabel = status === null ? '' : status.latestVersion;
   const orderedAssets = status === null ? [] : sortAssets(status.assets, platform);
   const publishedDate = status === null ? '' : status.publishedAt.slice(0, 10);
+  const changes = status === null ? [] : (status.changes ?? []);
+  const windowsAsset = orderedAssets.find((asset) => asset.platform === 'windows');
+  const canInstall = inDesktopShell
+    && client !== null && client !== undefined
+    && windowsAsset !== undefined;
+
+  const [downloading, setDownloading] = useState(false);
+  const [downloaded, setDownloaded] = useState<UpdateDownloadResult | null>(null);
+  const [downloadError, setDownloadError] = useState('');
+  const [launching, setLaunching] = useState(false);
+
+  /* 换一次检查结果（或重开弹窗）就把上一次的下载状态清掉：版本都变了，
+     旧安装包不该还摆在那儿等人点。 */
+  useEffect(() => {
+    setDownloaded(null);
+    setDownloadError('');
+    setDownloading(false);
+    setLaunching(false);
+  }, [open, status]);
+
+  const download = async (): Promise<void> => {
+    if (client === null || client === undefined || windowsAsset === undefined) {
+      return;
+    }
+    setDownloading(true);
+    setDownloadError('');
+    try {
+      setDownloaded(await client.downloadUpdateAsset(windowsAsset.name));
+    } catch (cause) {
+      setDownloadError((cause as Error).message);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const launch = async (): Promise<void> => {
+    if (downloaded === null) {
+      return;
+    }
+    setLaunching(true);
+    try {
+      await installUpdate(downloaded.path);
+      /* 成功的话应用已经退出，走不到这里 */
+    } catch (cause) {
+      setLaunching(false);
+      setDownloadError((cause as Error).message);
+    }
+  };
 
   return (
     <Modal
       open={open}
       title="检查更新"
-      hint="更新来自 GitHub Releases：这里只检查并提示，安装包由你下载后按原有方式安装。"
+      hint="更新来自 GitHub Releases：可以自己下载安装包，桌面版还能直接下载并启动安装程序。"
       width="min(620px, 94vw)"
       onClose={onClose}
       footer={
@@ -172,6 +226,32 @@ export function UpdateModal({
               </section>
             )}
 
+            {changes.length > 0 && (
+              <section className="update-changes">
+                <h3>从 {currentLabel} 到 {status.latestVersion} 之间的更新</h3>
+                <ul className="update-change-list">
+                  {changes.map((change) => (
+                    <li key={change.version}>
+                      <details>
+                        <summary>
+                          <span className="update-change-version">{change.version}</span>
+                          {change.name !== '' && change.name !== change.version && (
+                            <span className="update-change-name">{change.name}</span>
+                          )}
+                          {change.publishedAt !== '' && (
+                            <span className="update-change-date">{change.publishedAt.slice(0, 10)}</span>
+                          )}
+                        </summary>
+                        {change.notes.trim() !== ''
+                          ? <pre>{change.notes}</pre>
+                          : <p className="hint">这一版没有写说明。</p>}
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             <section className="update-downloads">
               <h3>下载</h3>
               {orderedAssets.length > 0 ? (
@@ -204,6 +284,47 @@ export function UpdateModal({
                 <p className="hint">这个版本没有附可下载的安装包，请到发布页查看。</p>
               )}
             </section>
+
+            {canInstall && (
+              <section className="update-install">
+                <h3>一键安装</h3>
+                {downloaded === null ? (
+                  <>
+                    <p className="hint">
+                      先把安装包下载到本机；下载完由你点「启动安装程序」，向导里再确认安装位置与选项。
+                      安装前请先保存正在编辑的配置。
+                    </p>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void download()}
+                      disabled={downloading}
+                    >
+                      {downloading ? '正在下载安装包…' : '下载安装包'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="hint">
+                      安装包已下载（{formatAssetSize(downloaded.size)}），
+                      校验值 {downloaded.sha256.slice(0, 12)}…；核对无误后点下面的按钮。
+                    </p>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void launch()}
+                      disabled={launching}
+                    >
+                      {launching ? '正在启动安装程序…' : '启动安装程序并退出'}
+                    </button>
+                    <p className="hint">启动后当前应用会关闭；回退办法是重新下载并安装之前的版本。</p>
+                  </>
+                )}
+                {downloadError !== '' && (
+                  <p className="update-error" role="alert">下载失败：{downloadError}</p>
+                )}
+              </section>
+            )}
           </>
         )}
 

@@ -26,6 +26,9 @@ import type {
   DeviceBatchActionOutcome,
   DeviceBatchParams,
   DeviceBatchResult,
+  DeviceLinkState,
+  EditingClaim,
+  DemoDeviceResult,
   EventPlanView,
   Health,
   HostPlan,
@@ -42,6 +45,7 @@ import type {
   SessionSummary,
   UiRegions,
   UpdateStatus,
+  UpdateDownloadResult,
 } from './types';
 
 /**
@@ -78,6 +82,24 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
    * 链路没建立时后端回 409（没有主机就没有"在线"可言）。</p>
    */
   setDeviceOnline(deviceId: string, online: boolean): Promise<number>;
+  /**
+   * 设备链路状态（相位 / 控制状态 / 最近错误）。
+   *
+   * <p>设备从来没启动过时后端回 404，这里返回 {@code null}——
+   * 「没启动过」是诊断里的一个明确结论，不该当成错误。</p>
+   */
+  deviceLink(deviceId: string): Promise<DeviceLinkState | null>;
+  /**
+   * 谁正在编辑哪些设备（协作提示，不是锁）。
+   *
+   * <p>配置页在打开期间定期声明，清单用它给被他人编辑的设备打标记；
+   * 45 秒没有续期的声明会自动消失。</p>
+   */
+  editingList(): Promise<EditingClaim[]>;
+  /** 声明我在编辑这台设备（心跳续期）。 */
+  claimEditing(device: string): Promise<number>;
+  /** 撤销我的编辑声明（重复调用无害）。 */
+  releaseEditing(device: string): Promise<number>;
   /** 按配置重载会话。 */
   reloadSession(sessionId: string): Promise<number>;
   trigger(sessionId: string, ceid: number): Promise<number>;
@@ -129,6 +151,13 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
    * {@code refresh=true} 跳过缓存强制刷新。</p>
    */
   checkUpdate(refresh?: boolean): Promise<UpdateStatus>;
+  /**
+   * 把最新发布里的 Windows 安装包下载到后端工作目录（只下载，不安装）。
+   *
+   * <p>失败时抛 {@code ApiError}，{@code message} 是后端给的人话原因
+   * （大小与发布页不一致、不是这次发布里的产物……）。</p>
+   */
+  downloadUpdateAsset(asset: string): Promise<UpdateDownloadResult>;
   /** 覆盖保存区域分组。 */
   saveRegions(regions: UiRegions): Promise<void>;
   /** 新建一份配置；templateId 缺省是空骨架，其余取内置设备模板目录里的 id。 */
@@ -140,6 +169,13 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
    * 不会留下半批设备。</p>
    */
   createDevicesBatch(params: DeviceBatchParams): Promise<DeviceBatchResult>;
+  /**
+   * 创建演示设备：用内置演示配置建一台能直接看到数据在动的设备。
+   *
+   * <p>名字与端口由后端挑没被占用的；只入库不启动。{@code kind} 留空 =
+   * 每种演示各建一台。</p>
+   */
+  createDemoDevices(kind?: string): Promise<DemoDeviceResult>;
   /** 删掉一台设备（软删，后端先停会话）；404 = 本来就没有。 */
   deleteConfig(name: string): Promise<number>;
   /** 内置设备模板目录（新建配置的选型列表）。 */

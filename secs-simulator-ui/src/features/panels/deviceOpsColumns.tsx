@@ -19,6 +19,19 @@ export interface DeviceOpsColumnsHandlers {
   onStop: (row: DeviceRow) => void;
   /** 单行「删除」：交由面板弹确认框。 */
   onDelete: (row: DeviceRow) => void;
+  /** 单行「诊断」：交由面板开连接诊断。 */
+  onDiagnose: (row: DeviceRow) => void;
+}
+
+/** 除自己之外正在编辑这台设备的人（配置名 stem → 名字）。 */
+export type EditingByDevice = Readonly<Record<string, readonly string[]>>;
+
+/** 这台设备上除自己之外正在编辑的人。 */
+function othersEditing(row: DeviceRow, editingByDevice?: EditingByDevice): readonly string[] {
+  if (editingByDevice === undefined || row.config === undefined || row.config === '') {
+    return [];
+  }
+  return editingByDevice[row.config.replace(/\.json$/i, '').toLowerCase()] ?? [];
 }
 
 /**
@@ -38,6 +51,8 @@ export function deviceOpsColumns({
   someSelected,
   onStop,
   onDelete,
+  onDiagnose,
+  editingByDevice,
 }: {
   backend: BackendController;
   goTo?: (id: string) => void;
@@ -47,6 +62,7 @@ export function deviceOpsColumns({
   setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>;
   allSelected: boolean;
   someSelected: boolean;
+  editingByDevice?: EditingByDevice;
 } & DeviceOpsColumnsHandlers): Column<DeviceRow>[] {
   return [
     {
@@ -94,19 +110,32 @@ export function deviceOpsColumns({
       key: 'device',
       header: '设备',
       sortValue: (row) => row.device,
-      render: (row) => (
-        <button
-          type="button"
-          className="link"
-          onClick={(event) => {
-            event.stopPropagation();
-            goTo?.(openTargetOf(row));
-          }}
-          title={row.configOnly === undefined ? '进入设备页' : '打开这台设备（还没启动，运行数据等启动后才有）'}
-        >
-          {row.device}
-        </button>
-      ),
+      render: (row) => {
+        const others = othersEditing(row, editingByDevice);
+        return (
+          <span className="device-cell">
+            <button
+              type="button"
+              className="link"
+              onClick={(event) => {
+                event.stopPropagation();
+                goTo?.(openTargetOf(row));
+              }}
+              title={row.configOnly === undefined ? '进入设备页' : '打开这台设备（还没启动，运行数据等启动后才有）'}
+            >
+              {row.device}
+            </button>
+            {others.length > 0 && (
+              <span
+                className="badge tone-warn"
+                title={`${others.join('、')} 正在编辑这台设备的配置；对方先保存的话，你的保存会被拦下来并提示重新载入`}
+              >
+                他人编辑中：{others.join('、')}
+              </span>
+            )}
+          </span>
+        );
+      },
     },
     {
       key: 'port',
@@ -204,6 +233,13 @@ export function deviceOpsColumns({
         const started = row.configOnly === undefined && status !== 'stopped';
         return (
           <div className="row-actions" onClick={(event) => event.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => onDiagnose(row)}
+              title="连接诊断：逐项检查设备启动、端口监听、主机连接、设备上线，并给出下一步"
+            >
+              诊断
+            </button>
             <button
               type="button"
               disabled={!started}

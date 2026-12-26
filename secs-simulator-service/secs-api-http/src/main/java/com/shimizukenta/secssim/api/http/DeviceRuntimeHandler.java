@@ -78,6 +78,19 @@ final class DeviceRuntimeHandler extends HttpSupport {
             this.handleDeviceBatchV2(ex);
             return;
         }
+        if (parts.length == 1 && "demo".equals(parts[0])
+                && "POST".equalsIgnoreCase(ex.getRequestMethod())) {
+            this.handleDemoDevicesV2(ex);
+            return;
+        }
+        if (parts.length == 1 && "editing".equals(parts[0])) {
+            this.handleEditingListV2(ex);
+            return;
+        }
+        if (parts.length == 2 && "editing".equals(parts[1]) && !parts[0].isBlank()) {
+            this.handleEditingClaimV2(ex, parts[0]);
+            return;
+        }
         if (parts.length == 1 && !parts[0].isBlank()
                 && "DELETE".equalsIgnoreCase(ex.getRequestMethod())) {
             /* DELETE /api/v2/devices/{id}：销毁会话（释放端口、清运行态）。
@@ -200,6 +213,119 @@ final class DeviceRuntimeHandler extends HttpSupport {
     private static int optionalInt(JsonHub root, String key, int fallback) {
         JsonHub value = root.get(key);
         return value == null ? fallback : value.optionalInt().orElse(fallback);
+    }
+
+    /**
+     * GET /api/v2/devices/editing：谁正在编辑哪些设备（协作提示）。
+     *
+     * <p>清单用它给"别人正在改"的设备打标记。它不是锁，不拦保存（ADR-0023）。</p>
+     */
+    private void handleEditingListV2(HttpExchange ex) throws IOException {
+        if (!requireRole(ex, ApiRole.VIEWER)) {
+            return;
+        }
+        if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
+            respondMethodNotAllowed(ex, "GET");
+            return;
+        }
+        respond(ex, 200, this.context.editingListJson());
+    }
+
+    /**
+     * POST /api/v2/devices/{id}/editing：声明我在编辑这台设备（心跳续期）。
+     * DELETE 同路径：撤销声明（离开配置页时调用，重复调用无害）。
+     *
+     * <p>操作者取请求里声明的名字（{@code X-Secs-Actor} 头），没声明记 {@code local}。
+     * 不落审计：声明本身不改任何状态，审计留给真正改东西的动作。</p>
+     */
+    private void handleEditingClaimV2(HttpExchange ex, String device) throws IOException {
+        if (!requireRole(ex, ApiRole.OPERATOR)) {
+            return;
+        }
+        String method = ex.getRequestMethod().toUpperCase(Locale.ROOT);
+        AccessControl.Principal principal = authenticate(ex);
+        String actor = principal == null ? "local" : principal.name();
+        if ("POST".equals(method)) {
+            respond(ex, 200, this.context.editingClaimJson(device, actor));
+            return;
+        }
+        if ("DELETE".equals(method)) {
+            this.context.editingRelease(device, actor);
+            respond(ex, 200, "{\"ok\":true}");
+            return;
+        }
+        respondMethodNotAllowed(ex, "POST, DELETE");
+    }
+
+    /**
+     * POST /api/v2/devices/demo：创建演示设备。
+     *
+     * <p>体可为空（全部类型各建一台）或 {@code {"kind":"etch"}}（只建一种）。
+     * 名字与端口由后端挑没被占用的，设备只入库不启动——
+     * 演示设备是给第一次打开界面的人看的，不该让人先查端口再起名字。</p>
+     */
+    private void handleDemoDevicesV2(HttpExchange ex) throws IOException {
+        if (!requireRole(ex, ApiRole.OPERATOR)) {
+            return;
+        }
+        String body = readBody(ex, MAX_BODY_BYTES);
+        String kind = "";
+        if (!body.isBlank()) {
+            JsonHub root;
+            try {
+                root = JsonHub.fromJson(body);
+            } catch (RuntimeException e) {
+                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
+                return;
+            }
+            if (root == null || !root.isObject()) {
+                respond(ex, 400, "{\"ok\":false,\"error\":\"bad-body\"}");
+                return;
+            }
+            kind = str(root, "kind").trim();
+        }
+        DemoDevice.Result result = this.context.createDemoDevices(kind);
+        audit(ex, "device-demo-create", kind.isEmpty() ? "all" : kind,
+                "created=" + result.created().size() + " failed=" + result.failed().size());
+        if (result.created().isEmpty()) {
+            /* 未知类型是调用方传错了（400）；其余「一台都没建成」是建不出来（422） */
+            boolean unknownKind = result.failed().stream()
+                    .anyMatch(item -> "unknown-kind".equals(item.error()));
+            respond(ex, unknownKind ? 400 : 422, demoJson(result));
+            return;
+        }
+        respond(ex, 201, demoJson(result));
+    }
+
+    /** 创建演示设备的结果 JSON。 */
+    private static String demoJson(DemoDevice.Result result) {
+        StringBuilder sb = new StringBuilder(128);
+        sb.append("{\"ok\":true,\"created\":[");
+        for (int i = 0; i < result.created().size(); i++) {
+            DemoDevice.Created item = result.created().get(i);
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append("{\"name\":\"").append(json(item.name()))
+                    .append("\",\"deviceName\":\"").append(json(item.deviceName()))
+                    .append("\",\"port\":").append(item.port())
+                    .append(",\"deviceId\":").append(item.deviceId())
+                    .append(",\"kind\":\"").append(json(item.kind()))
+                    .append("\",\"label\":\"").append(json(item.label()))
+                    .append("\"}");
+        }
+        sb.append("],\"failed\":[");
+        for (int i = 0; i < result.failed().size(); i++) {
+            DemoDevice.Failed item = result.failed().get(i);
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append("{\"kind\":\"").append(json(item.kind()))
+                    .append("\",\"error\":\"").append(json(item.error()))
+                    .append("\",\"message\":\"").append(json(item.message()))
+                    .append("\"}");
+        }
+        return sb.append("]}").toString();
     }
 
     /**
