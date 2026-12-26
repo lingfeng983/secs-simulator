@@ -242,6 +242,9 @@ const ERROR_CODE_TEXT: Readonly<Record<string, string>> = {
   'invalid-collector-config': '采集配置不合法',
   'missing-id': '缺少 id',
   'missing-id-parameter': '缺少 id 参数',
+  'update-check-failed': '检查更新失败',
+  'update-check-unavailable': '当前后端不支持检查更新',
+  'bad-refresh': '刷新参数不合法',
 };
 
 /**

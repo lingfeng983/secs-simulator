@@ -152,6 +152,9 @@ public final class HttpApiServer {
     /** 运维域（总览/报文/审计/日志级别）。 */
     private final OpsHandler ops;
 
+    /** 系统域（远程更新检查）。 */
+    private final UpdateHandler updates;
+
     private final Instant startedAt = Instant.now();
 
     private AutoCloseable eventSubscription;
@@ -215,6 +218,7 @@ public final class HttpApiServer {
         this.previews = new PreviewHandler(context, access, audit);
         this.hostSims = new HostSimHandler(context, access, audit);
         this.ops = new OpsHandler(context, access, audit, this.streams);
+        this.updates = new UpdateHandler(context, access, audit);
     }
 
     /**
@@ -414,6 +418,7 @@ public final class HttpApiServer {
         http.createContext(ApiPaths.MESSAGES, withCors(this.ops::handleMessages));
         http.createContext(ApiPaths.AUDIT, withCors(this.ops::handleAudit));
         http.createContext(ApiPaths.METRICS, withCors(this.ops::handleMetrics));
+        http.createContext(ApiPaths.UPDATE, withCors(this.updates::handleUpdate));
         http.createContext(ApiPaths.LOG_LEVEL, withCors(this.ops::handleLogLevel));
         /* 集合路径要注册在实例前缀之前：HttpServer 按注册顺序匹配上下文，
            "/api/v1/host-sims"（无尾斜杠）先撞上前缀处理器，
@@ -756,6 +761,10 @@ public final class HttpApiServer {
             return true;
         }
         if (path.equals(ApiPaths.CONFIG_PREVIEW) || path.equals(ApiPaths.MESSAGES)) {
+            return true;
+        }
+        /* 更新检查要访问 GitHub（最长 10 秒）：走慢请求池，不占通用请求线程 */
+        if (ApiPaths.UPDATE.equals(path)) {
             return true;
         }
         return path.endsWith("/message")

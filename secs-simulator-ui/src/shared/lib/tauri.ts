@@ -62,3 +62,22 @@ const WINDOW_COMMANDS: Record<WindowCommand, string> = {
 export function windowCommand(command: WindowCommand): Promise<unknown> {
   return tauriInvoke(WINDOW_COMMANDS[command], { label: currentWindowLabel() });
 }
+
+/**
+ * 用系统浏览器打开外部链接（只放行 http/https）。
+ *
+ * <p>桌面壳里直接跳转会把 webview 导航走、界面回不来，所以走壳命令交给系统浏览器；
+ * 浏览器环境直接新标签页打开。</p>
+ */
+export function openExternal(url: string): void {
+  if (!/^https?:\/\//i.test(url)) {
+    return;
+  }
+  if (inDesktopShell) {
+    void tauriInvoke('open_external', { url }).catch(() => {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    });
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}

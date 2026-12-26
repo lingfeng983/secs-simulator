@@ -13,9 +13,13 @@ import com.shimizukenta.secssim.api.http.SessionCreateRequest;
 import com.shimizukenta.secssim.api.http.SessionCreated;
 import com.shimizukenta.secssim.api.http.SessionOutcome;
 import com.shimizukenta.secssim.api.http.TriggerOutcome;
+import com.shimizukenta.secssim.api.http.UpdateCheckResult;
 import com.shimizukenta.secssim.app.audit.AuditLog;
 import com.shimizukenta.secssim.app.event.MessageLog;
 import com.shimizukenta.secssim.app.session.SessionManager;
+import com.shimizukenta.secssim.app.update.GitHubReleaseFetcher;
+import com.shimizukenta.secssim.app.update.UpdateCheckOutcome;
+import com.shimizukenta.secssim.app.update.UpdateChecker;
 
 import com.shimizukenta.secssim.store.ConfigRepository;
 
@@ -73,6 +77,8 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
     private final HostV2Delegates hostV2;
     /** 界面偏好（区域分组）仓储：与设备配置同库，换机器打开界面也一致。 */
     private final UiPreferencesRepository uiPreferences;
+    /** 远程更新检查（GitHub Releases，带缓存）；仓库与 API 地址可用系统属性覆盖。 */
+    private final UpdateChecker updateChecker;
 
     RuntimeContext(String mode, String version, java.util.function.Supplier<String> extraHealthJson, Runnable shutdown,
             SessionManager sessions, SessionLauncher launcher, ConfigStore configs,
@@ -108,6 +114,11 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
                 this.persister, configRepository);
         this.batches = new DeviceBatchActions(this.deviceV2, this.devices, this.api, configs);
         this.hostV2 = new HostV2Delegates(this.hosts, hostRepository, this.bursts, messages);
+        this.updateChecker = new UpdateChecker(
+                System.getProperty("secssim.update.repo", UpdateChecker.DEFAULT_REPO),
+                this.version,
+                new GitHubReleaseFetcher(
+                        System.getProperty("secssim.update.apiBase", GitHubReleaseFetcher.DEFAULT_API_BASE)));
     }
 
     /**
@@ -703,6 +714,12 @@ final class RuntimeContext implements ApiContext, AutoCloseable {
         return ",\"threads\":" + Thread.getAllStackTraces().size()
                 + ",\"sessions\":" + this.sessions.list().size()
                 + ",\"persistFailures\":" + RuntimePersister.persistFailures();
+    }
+
+    @Override
+    public UpdateCheckResult updateCheck(boolean force) {
+        UpdateCheckOutcome outcome = this.updateChecker.check(force);
+        return new UpdateCheckResult(outcome.status(), outcome.json());
     }
 
     @Override

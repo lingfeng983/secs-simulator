@@ -2202,6 +2202,43 @@ paths:
           description: 正在停机
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+  /api/v2/system/update:
+    get:
+      tags: [system]
+      summary: 检查 GitHub 最新发布版本
+      description: |
+        后端代理读取 `https://api.github.com/repos/<repo>/releases/latest`（默认仓库
+        `lingfeng983/secs-simulator`，可用系统属性 `secssim.update.repo` / `secssim.update.apiBase` 覆盖），
+        与当前运行版本比较后返回。只检查并提示，不下载也不安装。
+        成功结果缓存 10 分钟；`refresh=1` 跳过缓存强制刷新。GitHub 不可达、匿名配额受限
+        （403/429）或发布信息异常时返回 502，正文带 `error=update-check-failed` 与可读原因。
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          description: 传 `1` / `true` 跳过缓存强制刷新；`0` / `false` 或缺省走缓存。
+          schema: { type: string, enum: ['0', '1', 'false', 'true'] }
+      responses:
+        '200':
+          description: 检查结果（是否有新版本、更新说明与各平台下载产物）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '502':
+          description: GitHub 不可达、匿名配额受限或发布信息异常
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: 当前运行时未装配更新检查
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 components:
   parameters:
     SessionId:
@@ -2296,6 +2333,32 @@ components:
         role: { $ref: '#/components/schemas/Role' }
         vm: { type: string }
         utf8: { type: boolean }
+    UpdateAsset:
+      type: object
+      required: [name, platform, url, size]
+      properties:
+        name: { type: string, example: SECS.Simulator_3.8.0_x64-setup.exe }
+        platform: { type: string, enum: [windows, linux, macos, other] }
+        url: { type: string }
+        size: { type: integer, format: int64, description: 字节数；取不到时为 0 }
+    UpdateStatus:
+      type: object
+      required: [ok, source, repo, currentVersion, latestVersion, updateAvailable, releaseName, releaseUrl, publishedAt, notes, assets, checkedAt]
+      properties:
+        ok: { type: boolean }
+        source: { type: string, example: github }
+        repo: { type: string, example: lingfeng983/secs-simulator }
+        currentVersion: { type: string, example: 3.7.1 }
+        latestVersion: { type: string, example: 3.8.0 }
+        updateAvailable: { type: boolean }
+        releaseName: { type: string }
+        releaseUrl: { type: string }
+        publishedAt: { type: string, description: GitHub 原文（ISO 8601） }
+        notes: { type: string, description: 发布说明正文（GitHub 原文，可能是 Markdown） }
+        assets:
+          type: array
+          items: { $ref: '#/components/schemas/UpdateAsset' }
+        checkedAt: { type: integer, format: int64, description: 检查时刻（epoch 毫秒） }
     Counters:
       type: object
       additionalProperties: { type: integer, format: int64 }

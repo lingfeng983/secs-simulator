@@ -171,6 +171,33 @@ export interface Health {
   role?: ApiRole;
 }
 
+/** 更新包下载项：来自 GitHub Release 的一个产物。 */
+export interface UpdateAsset {
+  name: string;
+  /** windows / linux / macos / other（按文件名归类）。 */
+  platform: string;
+  url: string;
+  size: number;
+}
+
+/** 远程更新检查结果（GET /api/v2/system/update）。 */
+export interface UpdateStatus {
+  ok: boolean;
+  /** 更新来源，当前固定为 github。 */
+  source: string;
+  /** owner/name。 */
+  repo: string;
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseName: string;
+  releaseUrl: string;
+  publishedAt: string;
+  notes: string;
+  assets: UpdateAsset[];
+  checkedAt: number;
+}
+
 /** SSE 推送的报文事件（与后端 MessageEvent 对应）。 */
 export interface WireMessage {
   /** 后端单调序号；历史补拉与 SSE 用它去重（旧日志行可能没有）。 */

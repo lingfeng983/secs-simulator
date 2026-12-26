@@ -14,6 +14,7 @@ import { paramTemplateApi } from './paramTemplates';
 import { regionsApi } from './regions';
 import { runtimeEditApi } from './runtimeEdits';
 import { sessionApi } from './sessions';
+import { updateApi } from './update';
 
 export * from './types';
 export * from './base';
@@ -31,5 +32,6 @@ export function createClient(): ApiClient {
     ...paramTemplateApi,
     ...regionsApi,
     ...runtimeEditApi,
+    ...updateApi,
   };
 }

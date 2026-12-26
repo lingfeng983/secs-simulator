@@ -191,7 +191,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![connection_info, switch_backend])
+        .invoke_handler(tauri::generate_handler![connection_info, switch_backend, open_external])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -522,6 +522,42 @@ fn switch_backend(
         *state.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(next.clone());
         Ok(next)
     }
+}
+
+/// 用系统默认浏览器打开外部链接（只允许 http/https）。
+///
+/// <p>更新弹窗里的发布页与安装包下载链接要走这里：桌面壳的 webview 直接跳转会
+/// 把整个界面导航走，用户回不到应用里。链接先按 URL 解析，再交给系统打开，
+/// 不走 cmd 之类的命令行解释器（URL 里的 `&` 等字符不会被当成命令分隔符）。</p>
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let parsed: url::Url = url.trim().parse().map_err(|error| format!("链接无效: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("只支持 http/https 链接".to_string());
+    }
+    let target = parsed.as_str();
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", target])
+            .spawn()
+            .map_err(|error| format!("打开浏览器失败: {error}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map_err(|error| format!("打开浏览器失败: {error}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(target)
+            .spawn()
+            .map_err(|error| format!("打开浏览器失败: {error}"))?;
+    }
+    Ok(())
 }
 
 // ---- 安装包自检：从 resources 拉起后端读 READY ----

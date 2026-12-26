@@ -202,6 +202,18 @@ public interface ApiContextObservationOps {
     }
 
     /**
+     * 远程更新检查（{@code GET /api/v2/system/update}）。
+     *
+     * <p>默认返回 503：测试里的假上下文不需要实现更新检查，也不该悄悄发起网络请求。</p>
+     *
+     * @param force {@code true} 跳过缓存强制刷新
+     * @return 状态码 + JSON 正文
+     */
+    default UpdateCheckResult updateCheck(boolean force) {
+        return new UpdateCheckResult(503, "{\"ok\":false,\"error\":\"update-check-unavailable\"}");
+    }
+
+    /**
      * 服务端压测（schema v6）：同一条报文/事件在服务端循环发送。
      *
      * @param sessionId   会话标识

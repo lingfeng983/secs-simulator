@@ -41,6 +41,9 @@ final class ApiPaths {
     /** 运行指标（线程/会话/SSE 连接/队列与丢弃/持久化失败）。 */
     static final String METRICS = "/api/v1/metrics";
 
+    /** 远程更新检查（GitHub Release 最新版本）。 */
+    static final String UPDATE = "/api/v2/system/update";
+
     /** 日志级别。 */
     static final String LOG_LEVEL = "/api/v1/log-level";
 

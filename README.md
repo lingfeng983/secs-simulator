@@ -171,6 +171,7 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 | `GET /api/v1/messages` | 报文历史（`session`/`host`/`perspective`/`direction`/`limit`/`before`/`beforeSeq`/类型过滤；`history=1` 回读对象日志；`format=jsonl` 下载） |
 | `GET /api/v1/audit` | 审计记录（`limit` 默认 200、最大 1000；支持 `action`/`actor` 过滤） |
 | `GET /api/v1/metrics` | 运行指标：线程数、会话数、SSE 连接/待发帧/丢帧、运行态落库失败累计 |
+| `GET /api/v2/system/update` | 检查 GitHub 最新发布版本（`refresh=1` 跳过 10 分钟缓存）；只提示下载，不代装 |
 | `GET /api/v1/preview` | 曲线预览：`session/from/to/buckets`，返回分桶 min/max/avg + `svidTotal`/`truncated` |
 | `GET /api/v1/preview.bin` | 同一份预览的 SCSP v1 二进制（见 [格式说明](docs/guides/preview-binary.md)） |
 | `POST /api/v1/config-preview` | 按配置**草稿文本**算曲线（不落盘、不需要运行中的会话） |
@@ -345,6 +346,8 @@ $env:E2E_REAL_URL='http://127.0.0.1:5000'; npm run test:e2e:real      # 真实�
   报告/事件、Trace、终端），选中只是填模板。Trace（S2F23）与 S1F3 采集是**方案库**；**S6F1 只在设备 ONLINE 后上报**。
 - **曲线**：事件效果层叠进值来源再算图，事件跳变与「发送事件」的竖线对得上；Canvas / uPlot / 多轴三种渲染，
   支持框选放大、滚轮缩放、Shift 平移、双击复位。
+- **远程更新**：启动后后端可用时自动检查 GitHub Releases 最新版本；有新版本时顶栏下载按钮出现提示点，
+  点开可看当前/最新版本、更新说明与按当前平台排序的安装包下载入口（只提示不代装，见 [ADR-0022](docs/adr/0022-remote-update-check.md)）。
 - **通用交互**：`Ctrl+K` 命令面板跳页面/执行动作；`1..6` 跳导航、`R` 刷新、`/` 聚焦搜索、`[` 收起导航、`?` 快捷键表；
   表格支持搜索/排序/拖列宽/导出 CSV；主题浅色/深色/跟随系统，密度紧凑/宽松（令牌见 `src/styles/tokens.css`，见 [ADR-0016](docs/adr/0016-layout-and-layer-consolidation.md)）。
 
@@ -390,6 +393,9 @@ git tag v3.6.2 && git push origin v3.6.2
 流水线：版本一致性校验（tag 必须与 `pom.xml` 相等）→ 后端双平台测试 + 前端测试 → Windows 原生镜像冒烟
 （READY + `/api/v1/health`）与 NSIS 打包 → Linux 原生镜像冒烟与 tar 包 → 两个产物挂到同一个 Release。
 重发/补包用 `workflow_dispatch` 并填 tag，已有 Release 会被补传资产并覆盖。
+
+已安装的客户端/服务端通过顶栏更新入口检查同一个 Release 源：默认仓库 `lingfeng983/secs-simulator`，
+可用 `-Dsecssim.update.repo=owner/name` 覆盖、`-Dsecssim.update.apiBase=...` 切换 API 地址（测试/镜像）。
 
 ## 能力边界
 

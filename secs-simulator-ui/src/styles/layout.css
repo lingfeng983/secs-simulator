@@ -513,6 +513,218 @@ body.sidenav-resizing .app-body {
   color: var(--chrome-close-fg);
 }
 
+/* ===== 远程更新：顶栏提示点与更新弹窗 ===== */
+button.icon-btn.update-btn {
+  position: relative;
+}
+
+button.icon-btn.update-btn.has-update {
+  color: var(--accent);
+}
+
+/* 有新版本时的提示点：贴在图标右上角，外圈用标题栏底色隔开 */
+.update-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+
+.update-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.update-versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  color: var(--muted);
+  font-size: var(--fs-body);
+}
+
+.update-versions strong {
+  color: var(--ink);
+  font-family: var(--font-mono);
+}
+
+.update-error {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--fs-body);
+}
+
+.update-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.update-banner svg {
+  flex: 0 0 auto;
+  margin-top: 0.1rem;
+  color: var(--accent);
+}
+
+.update-banner div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.update-banner strong {
+  font-size: var(--fs-strong);
+}
+
+.update-banner span {
+  color: var(--muted);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+}
+
+.update-release {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-body);
+}
+
+.update-notes,
+.update-downloads {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.update-notes h3,
+.update-downloads h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-strong);
+}
+
+.update-notes pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-asset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.update-asset {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: var(--fs-body);
+  text-decoration: none;
+  transition: border-color var(--fast), background var(--fast);
+}
+
+.update-asset:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.update-asset.recommended {
+  border-color: var(--accent-line);
+}
+
+.update-asset svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.update-asset-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.update-asset-meta {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: var(--fs-aux);
+  white-space: nowrap;
+}
+
+.update-asset-tag {
+  flex: 0 0 auto;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-aux);
+  white-space: nowrap;
+}
+
+.update-latest {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: var(--fs-body);
+}
+
+.update-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: var(--fs-aux);
+}
+
+.update-links a {
+  color: var(--accent);
+}
+
 /* ===== 页面级骨架 ===== */
 .panel-stack {
   display: flex;

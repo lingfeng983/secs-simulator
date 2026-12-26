@@ -29,8 +29,10 @@ import { parseHash, toHash, useRoute, type DevicePage, type DeviceZone, type Hos
 import { buildCommandItems } from './commandItems';
 import { useHostsV2, hostPhaseLabel, hostPhaseTone } from '../state/useHostsV2';
 import { useRegions } from '../state/useRegions';
+import { useUpdateCheck } from '../state/useUpdateCheck';
 import { TabBar, type TabCloseMode } from './layout/TabBar';
 import { GeneralSettingsModal } from './layout/GeneralSettingsModal';
+import { UpdateModal } from './layout/UpdateModal';
 import { MONITOR_W_DEFAULT } from './layout/monitorWidth';
 import { DEVICE_STATUS_LABEL, deviceStatus } from '../shared/lib/deviceStatus';
 import { nextTabAfterClose, canonicalizeDeviceTabs, deviceTabLabel, tabIdForRoute, upsertTab, type AppTab } from './layout/tabs';
@@ -95,6 +97,7 @@ const SHORTCUTS: readonly ShortcutHint[] = [
 export function App(): JSX.Element {
   const [connOpen, setConnOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
   /** 打开过的页面标签；工作台标签常驻，其余可关闭。 */
   const [tabs, setTabs] = usePersistentState<AppTab[]>('secs.ui.tabs', [WORKBENCH_TAB]);
   /** 关标签前待确认：标签里还有未保存的配置改动。 */
@@ -116,6 +119,8 @@ export function App(): JSX.Element {
   /* 明细轮询按页面需要：设备页才 3 秒一拉目录与事件计划，其余页面降到 30 秒
      （命令面板的「查看 SVID」也从目录取条目，所以不是完全停掉）。 */
   const backend = useBackend(client, notifier, { sessionDetailHot: route.name === 'device' });
+  /* 启动后自动查一次 GitHub 最新版本；后端可用后才查，失败不主动打扰 */
+  const updateCheck = useUpdateCheck(client, backend.health !== null);
 
   const hostV2 = useHostsV2(client);
   /* 稳定引用：SSE 回调的依赖数组里不能放每次渲染都新建的 hostV2 对象 */
@@ -753,6 +758,9 @@ export function App(): JSX.Element {
         onShowHelp={() => setHelpOpen(true)}
         monitorOpen={monitorOpen}
         toggleMonitor={() => setMonitorOpen((previous) => !previous)}
+        updateAvailable={updateCheck.status?.updateAvailable === true}
+        latestVersion={updateCheck.status?.latestVersion ?? ''}
+        onOpenUpdate={() => setUpdateOpen(true)}
       />
 
       <div className="app-body">
@@ -956,6 +964,16 @@ export function App(): JSX.Element {
         logLevel={backend.logLevel}
         onLogLevel={(level) => void backend.setLogLevel(level)}
         onResetMonitorWidth={() => setMonitorWidth(MONITOR_W_DEFAULT)}
+      />
+
+      <UpdateModal
+        open={updateOpen}
+        status={updateCheck.status}
+        checking={updateCheck.checking}
+        error={updateCheck.error}
+        currentVersion={backend.health?.version ?? ''}
+        onCheck={() => void updateCheck.refresh()}
+        onClose={() => setUpdateOpen(false)}
       />
     </div>
   );

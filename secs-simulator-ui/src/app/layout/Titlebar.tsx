@@ -17,6 +17,12 @@ export interface TitlebarProps {
   monitorOpen: boolean;
   /** 展开/隐藏消息监控。 */
   toggleMonitor: () => void;
+  /** 是否检测到比当前更新的版本（顶栏按钮出现提示点）。 */
+  updateAvailable: boolean;
+  /** 最新版本号；没有检查结果时为空串。 */
+  latestVersion: string;
+  /** 打开「检查更新」弹窗。 */
+  onOpenUpdate: () => void;
 }
 
 /**
@@ -42,6 +48,9 @@ export function Titlebar({
   onShowHelp,
   monitorOpen,
   toggleMonitor,
+  updateAvailable,
+  latestVersion,
+  onOpenUpdate,
 }: TitlebarProps): JSX.Element {
   return (
     <header className="titlebar" data-tauri-drag-region>
@@ -82,6 +91,17 @@ export function Titlebar({
           aria-label="命令面板"
         >
           <Icon name="search" size={16} />
+        </button>
+
+        <button
+          type="button"
+          className={`icon-btn update-btn${updateAvailable ? ' has-update' : ''}`}
+          onClick={onOpenUpdate}
+          title={updateAvailable ? `发现新版本 ${latestVersion}，点击查看` : '检查更新'}
+          aria-label={updateAvailable ? `发现新版本 ${latestVersion}` : '检查更新'}
+        >
+          <Icon name="download" size={16} />
+          {updateAvailable && <span className="update-dot" aria-hidden="true" />}
         </button>
 
         <span className="titlebar-divider" aria-hidden="true" />

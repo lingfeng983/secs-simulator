@@ -78,3 +78,4 @@
 /api/v2/hosts/{hostId}/variables
 /api/v2/param-templates
 /api/v2/param-templates/{templateId}
+/api/v2/system/update

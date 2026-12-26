@@ -41,6 +41,7 @@ import type {
   SessionOverrides,
   SessionSummary,
   UiRegions,
+  UpdateStatus,
 } from './types';
 
 /**
@@ -121,6 +122,13 @@ export interface ApiClient extends ApiClientHostsV2, ApiClientParamTemplates {
   configs(): Promise<ConfigEntry[]>;
   /** 设备/主机的区域分组（落 config.db；换机器打开界面也一致）。 */
   regions(): Promise<UiRegions>;
+  /**
+   * 检查 GitHub 上是否有新版本。
+   *
+   * <p>只查最新 Release 并比较版本，不下载也不安装；后端会缓存结果，
+   * {@code refresh=true} 跳过缓存强制刷新。</p>
+   */
+  checkUpdate(refresh?: boolean): Promise<UpdateStatus>;
   /** 覆盖保存区域分组。 */
   saveRegions(regions: UiRegions): Promise<void>;
   /** 新建一份配置；templateId 缺省是空骨架，其余取内置设备模板目录里的 id。 */
