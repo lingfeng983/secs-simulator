@@ -4,9 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ServerSocket;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -50,7 +49,8 @@ class Secs1OverTcpTest {
                 new ManualEngineClock(0L));
 
         EventBus bus = new EventBus();
-        List<MessageEvent> events = Collections.synchronizedList(new ArrayList<>());
+        /* 事件总线在收发线程上异步投递：用写时复制列表，轮询与断言期间不会被并发写打断 */
+        List<MessageEvent> events = new CopyOnWriteArrayList<>();
         bus.subscribe(events::add);
         device.eventBus(bus);
         device.open();
@@ -65,8 +65,16 @@ class Secs1OverTcpTest {
             assertTrue(reply.get("ok").booleanValue(), "SECS-I 主机发送失败: " + reply.toJson());
             assertEquals(2, reply.get("replyFunction").intValue(), "应收到 S1F2 应答");
 
-            com.shimizukenta.secssim.testsupport.Await.until("SECS-I 会话出现 S1F2 事件", 5_000,
-                    () -> events.stream().anyMatch(e -> e.stream() == 1 && e.function() == 2));
+            /* 三个视角事件都是异步落到总线上的，且先后顺序不固定（主机侧 S1F2 可能先于
+             * 设备侧 S1F1 发布）：等到三个条件全部到齐再断言，避免只等到任意一条 S1F2
+             * 就提前检查而偶发失败。 */
+            com.shimizukenta.secssim.testsupport.Await.until("SECS-I 双视角 S1F1/S1F2 事件到齐", 5_000,
+                    () -> events.stream().anyMatch(e ->
+                                    "device".equals(e.perspective()) && e.stream() == 1 && e.function() == 1)
+                            && events.stream().anyMatch(e ->
+                                    "device".equals(e.perspective()) && e.stream() == 1 && e.function() == 2)
+                            && events.stream().anyMatch(e ->
+                                    "host".equals(e.perspective()) && "host-s1".equals(e.hostId())));
             assertTrue(events.stream().anyMatch(e ->
                             "device".equals(e.perspective()) && e.stream() == 1 && e.function() == 1),
                     () -> "设备侧没看到主机发来的 S1F1: " + describe(events));
