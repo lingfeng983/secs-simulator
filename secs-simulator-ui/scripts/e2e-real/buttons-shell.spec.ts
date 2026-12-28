@@ -130,13 +130,18 @@ test.afterAll(async ({ request }) => {
 
 /* ───────────────────────── 1. 顶栏 ───────────────────────── */
 
-test('顶栏：7 个图标按钮可见且刷新会触发后端拉取', async ({ page, request }) => {
+test('顶栏：8 个图标按钮可见且刷新会触发后端拉取', async ({ page, request }) => {
   const errors = watchErrors(page);
   await gotoWorkbench(page);
 
-  for (const name of ['消息监控', '刷新', '命令面板', '连接设置', '切换主题', '通用设置', '快捷键帮助']) {
+  for (const name of ['消息监控', '刷新', '命令面板', '连接设置', '切换主题', '通用设置', '帮助与快捷键']) {
     await expect(page.locator('.titlebar').getByRole('button', { name, exact: true })).toBeVisible();
   }
+  /* 检查更新按钮：无新版本时叫「检查更新」，有新版本时带版本号，按 class 定位更稳 */
+  await expect(page.locator('.titlebar').locator('button.update-btn')).toBeVisible();
+  await expect(page.locator('.titlebar .titlebar-actions .icon-btn')).toHaveCount(8);
+  /* 署名入口（不做登录）：未署名时显示「未署名」，已署名时显示名字 */
+  await expect(page.locator('.titlebar').locator('button.actor-chip')).toBeVisible();
   /* 浏览器环境不渲染窗口三键 */
   await expect(page.locator('.window-controls')).toHaveCount(0);
 
@@ -281,11 +286,13 @@ test('连接设置：打开 / 取消 / 地址未变化时保存提示', async ({
 
 /* ───────────────────────── 4. 快捷键说明 ───────────────────────── */
 
-test('快捷键帮助：顶栏按钮 / ? 切换 / Esc 与关闭按钮', async ({ page }) => {
+test('帮助与快捷键：顶栏按钮 / ? 切换 / Esc 与关闭按钮', async ({ page }) => {
   await gotoWorkbench(page);
-  await page.locator('.titlebar').getByRole('button', { name: '快捷键帮助', exact: true }).click();
-  const help = page.getByRole('dialog', { name: '快捷键' });
+  await page.locator('.titlebar').getByRole('button', { name: '帮助与快捷键', exact: true }).click();
+  const help = page.getByRole('dialog', { name: '帮助' });
   await expect(help).toBeVisible();
+  /* 同一张卡片上半是当前页面的情境帮助，下半是快捷键表 */
+  await expect(help).toContainText('这一页能做什么');
   await expect(help.locator('tbody tr')).toHaveCount(9);
   await expect(help).toContainText('Ctrl+K');
   await help.getByRole('button', { name: '关闭', exact: true }).click();
