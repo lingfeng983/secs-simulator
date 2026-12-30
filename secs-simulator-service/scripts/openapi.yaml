@@ -2470,7 +2470,7 @@ components:
       type: object
       required: [name, platform, url, size]
       properties:
-        name: { type: string, example: SECS.Simulator_3.8.1_x64-setup.exe }
+        name: { type: string, example: SECS.Simulator_3.9.0_x64-setup.exe }
         platform: { type: string, enum: [windows, linux, macos, other] }
         url: { type: string }
         size: { type: integer, format: int64, description: 字节数；取不到时为 0 }
@@ -2481,8 +2481,8 @@ components:
         ok: { type: boolean }
         source: { type: string, example: github }
         repo: { type: string, example: lingfeng983/secs-simulator }
-        currentVersion: { type: string, example: 3.8.1 }
-        latestVersion: { type: string, example: 3.8.1 }
+        currentVersion: { type: string, example: 3.9.0 }
+        latestVersion: { type: string, example: 3.9.0 }
         updateAvailable: { type: boolean }
         releaseName: { type: string }
         releaseUrl: { type: string }
