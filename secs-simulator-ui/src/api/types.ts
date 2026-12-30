@@ -499,6 +499,12 @@ export interface BurstRequest {
 export interface BurstResult {
   sent: number;
   failed: number;
+  /** 未真正发出的条数（未上线 / CEID 被禁用跳过，不计入失败也不计入延迟）。 */
+  skipped?: number;
+  skippedDisabled?: number;
+  skippedOffline?: number;
+  firstError?: string;
+  firstErrorIndex?: number;
   durationMs: number;
   latencyP50: number;
   latencyP95: number;

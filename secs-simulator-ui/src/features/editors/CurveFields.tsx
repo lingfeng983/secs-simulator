@@ -43,7 +43,7 @@ export function CurveFields({ curve, mutateCurve }: {
             }
           }}
         >
-          {type === null && <option value="">未知:{rawType}</option>}
+          {type === null && <option value="">未知：{rawType}</option>}
           {CURVE_TYPES.map((item) => (
             <option key={item.type} value={item.type}>{item.label}</option>
           ))}

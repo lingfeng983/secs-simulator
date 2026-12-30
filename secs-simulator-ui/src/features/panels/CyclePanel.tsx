@@ -29,17 +29,6 @@ export function CyclePanel(props: PanelBaseProps & { sessionId?: string; configN
       panelId="panel-cycle"
       sections={['cycle']}
       title="周期参数与片内事件"
-      footer={({ save, busy }) => (
-        <button
-          type="button"
-          className="primary"
-          disabled={busy}
-          title="整份周期定义（时长/片数/片内事件）配置完点一次保存，只提交 cycle 段"
-          onClick={() => void save()}
-        >
-          保存
-        </button>
-      )}
     >
       {({ root, edit, text }) => (
         <CycleEditor root={root} edit={edit} text={text} backend={backend} />
@@ -130,7 +119,7 @@ export function CycleRunCard({ backend, notifier, deviceId }: {
   }, [deviceId, backend.client, load]);
 
   /* N6：1.5 秒轮询走 visibility hook（后台标签页跳过，回页立即补拉一次）。 */
-  useVisibilityInterval(load, 1_500);
+  useVisibilityInterval(load, cycle?.state === 'RUNNING' ? 1_500 : 10_000);
 
   const session = backend.sessions.find((item) => item.id === deviceId);
   const online = session !== undefined && session.controlState === 'ONLINE';

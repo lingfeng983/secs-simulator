@@ -24,6 +24,7 @@ url = "2"
 [target.'cfg(windows)'.dependencies]
 # Win32_Security 是 CreateJobObjectW 的前置（它声明在 Security 特性下）
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 strip = true

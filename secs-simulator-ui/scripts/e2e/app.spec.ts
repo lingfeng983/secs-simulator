@@ -552,7 +552,7 @@ test('顶栏刷新按钮触发一次全量拉取', async ({ page }) => {
 
 /* ---------------- 独立工具 ---------------- */
 
-test('设备模板页：每行都有编辑，编辑器与校验/保存全在弹框里', async ({ page }) => {
+test('设备模板页：内置模板查看另存、自定义可编辑，编辑器与校验/保存全在弹框里', async ({ page }) => {
   await page.goto('/#/templates');
   const panel = page.locator('#panel-templates');
   await expect(panel).toBeVisible();
@@ -561,11 +561,12 @@ test('设备模板页：每行都有编辑，编辑器与校验/保存全在弹�
   /* 表格下方不再挂编辑器：校验/导入/导出/保存都只出现在弹框里 */
   await expect(panel.getByRole('button', { name: '校验' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: '保存' })).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: '编辑' })).toHaveCount(2);
+  await expect(panel.getByRole('button', { name: '查看 / 另存' })).toHaveCount(2);
+  await expect(panel.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0);
 
-  await panel.getByRole('button', { name: '编辑' }).first().click();
+  await panel.getByRole('button', { name: '查看 / 另存' }).first().click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('编辑设备模板');
+  await expect(dialog).toContainText('查看设备模板');
   await expect(dialog).toContainText('内置模板 · 只能另存');
   await expect(dialog.getByRole('button', { name: '校验' })).toBeEnabled();
   await expect(dialog.getByRole('button', { name: '导入 JSON' })).toBeEnabled();

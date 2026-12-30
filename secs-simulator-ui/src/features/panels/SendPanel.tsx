@@ -19,13 +19,21 @@ const REMOTE_COMMANDS: ReadonlyArray<{ label: string; rcmdid: number; note: stri
 ];
 
 const EXAMPLES: ReadonlyArray<{ label: string; sml: string }> = [
-  { label: '示例 S1F1', sml: 'S1F1 W.' },
   {
-    label: '示例 S5F1',
+    label: 'S6F11 事件上报',
+    sml: 'S6F11 W\n<L\n  <U4 0>\n  <U4 2001>\n  <L>.\n>.',
+  },
+  {
+    label: 'S6F1 Trace 数据',
+    sml: 'S6F1 W\n<L\n  <U2 1>\n  <U2 1>\n  <L\n    <F4 181.5>\n  >\n>.',
+  },
+  {
+    label: 'S5F1 报警',
     sml: 'S5F1 W\n<L\n  <B 0x81>\n  <U2 1001>\n  <A "ON FIRE">\n>.',
   },
-  { label: '示例 S2F41', sml: 'S2F41 W\n<L\n  <U4 1>\n  <A "SIM">\n>.' },
-  { label: '时钟同步 S2F17', sml: 'S2F17 W.' },
+  { label: 'S1F1（测试链路）', sml: 'S1F1 W.' },
+  { label: '时钟同步 S2F17（测试链路）', sml: 'S2F17 W.' },
+  { label: 'S2F41（测试链路）', sml: 'S2F41 W\n<L\n  <U4 1>\n  <A "SIM">\n>.' },
 ];
 
 /** 远程命令的 SML 骨架:填 RCMID 即可发送。 */
@@ -105,13 +113,13 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
         count,
         intervalMs: Number.parseInt(burstInterval, 10) || 0,
       }, controller.signal);
-      notifier.info(`压测完成:成功 ${stats.sent} / 失败 ${stats.failed}`);
+      notifier.info(`压测完成：成功 ${stats.sent} / 失败 ${stats.failed}${(stats.skipped ?? 0) > 0 ? ` / 跳过 ${stats.skipped}` : ''}`);
     } catch (error) {
       if ((error as Error).name === 'AbortError') {
         /* 被取消：明确说一声，别让用户对着一个不再动的进度发愣 */
         notifier.info('CEID 压测已取消');
       } else {
-        notifier.error(`压测失败: ${(error as Error).message}`);
+        notifier.error(`压测失败：${(error as Error).message}`);
       }
     } finally {
       if (burstAbortRef.current === controller) {
@@ -148,13 +156,13 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
         count,
         intervalMs: Number.parseInt(stressInterval, 10) || 0,
       }, controller.signal);
-      setStressResult(`压测完成:成功 ${stats.sent} / 失败 ${stats.failed} / 总耗时 ${stats.durationMs}ms / P50 ${stats.latencyP50}ms / P95 ${stats.latencyP95}ms`);
-      notifier.info(`压测完成:成功 ${stats.sent} / 失败 ${stats.failed}`);
+      setStressResult(`压测完成：成功 ${stats.sent} / 失败 ${stats.failed} / 跳过 ${stats.skipped ?? 0}（未上线 ${stats.skippedOffline ?? 0}、禁用 ${stats.skippedDisabled ?? 0}）/ 总耗时 ${stats.durationMs}ms / P50 ${stats.latencyP50}ms / P95 ${stats.latencyP95}ms`);
+      notifier.info(`压测完成：成功 ${stats.sent} / 失败 ${stats.failed}${(stats.skipped ?? 0) > 0 ? ` / 跳过 ${stats.skipped}` : ''}`);
     } catch (burstError) {
       if ((burstError as Error).name === 'AbortError') {
         notifier.info('压测发送已取消');
       } else {
-        notifier.error(`压测失败: ${(burstError as Error).message}`);
+        notifier.error(`压测失败：${(burstError as Error).message}`);
       }
     } finally {
       if (stressAbortRef.current === controller) {
@@ -276,7 +284,7 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
           className="primary"
           disabled={disabled || stressRunning || draft.trim() === ''}
           onClick={() => void runStress()}
-          title="在服务端循环发送编辑框里这条 SML,消除 HTTP 往返失真"
+          title="在服务端循环发送编辑框里这条 SML，消除 HTTP 往返失真"
         >
           {stressRunning ? '压测中…' : '压测发送'}
         </button>
@@ -315,7 +323,7 @@ export function SendPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
           className="primary"
           disabled={disabled || burstRunning || burstCeid === ''}
           onClick={() => void runBurst()}
-          title="在服务端循环上报该 CEID(走手动上报路径,不受 events.maxPerSec 限制)"
+          title="在服务端循环上报该 CEID（走手动上报路径，不受 events.maxPerSec 限制）"
         >
           {burstRunning ? '压测中…' : '开始压测'}
         </button>

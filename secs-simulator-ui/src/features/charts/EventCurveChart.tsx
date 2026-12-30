@@ -1,3 +1,4 @@
+import { niceScale } from './niceScale';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { PreviewData, PreviewEventMark, PreviewSeries } from '../../api';
@@ -288,15 +289,13 @@ export function EventCurveChart({
     const padY = (high - low) * 0.08;
     low -= padY;
     high += padY;
+    const scale = niceScale(low, high, 4);
     const y = (value: number) => PAD_TOP + plotHeight
-      - ((value - low) / Math.max(1e-9, high - low)) * plotHeight;
+      - ((value - scale.min) / Math.max(1e-9, scale.max - scale.min)) * plotHeight;
 
     context.font = `${tickSize}px ${readFontFamily(canvas)}`;
-    /* 刻度位数跟着步长走：步长 1.47 时写 28.0 / 26.5，不要两位小数的噪声 */
-    const stepY = (high - low) / 4;
-    const axisDigits = stepY >= 10 ? 0 : stepY >= 1 ? 1 : stepY >= 0.1 ? 2 : 3;
-    for (let line = 0; line <= 4; line += 1) {
-      const ratioY = line / 4;
+    for (const tickValue of scale.values) {
+      const ratioY = (tickValue - scale.min) / Math.max(1e-9, scale.max - scale.min);
       const at = PAD_TOP + plotHeight - ratioY * plotHeight;
       context.globalAlpha = 0.6;
       context.strokeStyle = palette.grid;
@@ -309,7 +308,7 @@ export function EventCurveChart({
       context.fillStyle = palette.axis;
       context.textAlign = 'right';
       context.textBaseline = 'middle';
-      context.fillText((low + ratioY * (high - low)).toFixed(axisDigits), PAD_LEFT - 6, at);
+      context.fillText(tickValue.toFixed(scale.digits), PAD_LEFT - 6, at);
     }
 
     /* --- X 轴：时间刻度（模拟时间，从窗口起点算） --- */
@@ -363,11 +362,19 @@ export function EventCurveChart({
       context.globalAlpha = 1;
 
       context.beginPath();
+      let penDown = false;
       for (let index = 0; index < count; index += 1) {
+        const raw = item.avg[bounds.start + index];
+        if (raw === null || raw === undefined || !Number.isFinite(raw)) {
+          /* 数据断档处断开，不用一条斜线假装连着 */
+          penDown = false;
+          continue;
+        }
         const px = x(index);
-        const py = y(item.avg[bounds.start + index]);
-        if (index === 0) {
+        const py = y(raw);
+        if (!penDown) {
           context.moveTo(px, py);
+          penDown = true;
         } else {
           context.lineTo(px, py);
         }

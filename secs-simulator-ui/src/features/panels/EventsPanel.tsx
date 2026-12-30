@@ -1,3 +1,4 @@
+import { deviceStatus } from '../../shared/lib/deviceStatus';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { filterRows } from '../../shared/lib/table';
 import { setPlansEnabled, type PlanBatchResult } from './eventBatch';
@@ -107,6 +108,8 @@ export function EventsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
 
   /* 执行台账：累计次数 / 下次触发（3.3 起由后端 nextFireInMs 直出）/ 单步试跑 */
   const exec = usePlanExecutions(activeSession, liveEvents);
+  const previewSessionRow = backend.sessions.find((item) => item.id === activeSession);
+  const previewStandby = previewSessionRow === undefined || deviceStatus(previewSessionRow) !== 'online';
   const [stepping, setStepping] = useState('');
 
   const stats = useMemo(() => {
@@ -344,8 +347,8 @@ export function EventsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
             title={!row.enabled && !online
               ? '设备离线：先上线再启动'
               : row.enabled
-                ? '停止后不再触发;已排队的延迟事件会清掉'
-                : '启动后立即按锚点重新计时;周期计划启动即触发一次'}
+                ? '停止后不再触发；已排队的延迟事件会清掉'
+                : '启动后立即按锚点重新计时；周期计划启动即触发一次'}
           >
             {row.enabled ? '停止' : '启动'}
           </button>
@@ -448,7 +451,8 @@ export function EventsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
       {/* 事件预览：默认看全部计划，行内「预览」可缩到一条。
           外观（参数下拉 / 时间窗 / 可点图例 / 一张叠线图）与配置区一致。 */}
       <PreviewCard
-        title={previewPlanId === '' ? '事件预览（当前运行）' : `计划预览 · ${previewPlanId}`}
+        title={previewPlanId === '' ? (previewStandby ? '事件预览（待机值）' : '事件预览（当前运行）') : `计划预览 · ${previewPlanId}`}
+        standby={previewPlanId === '' && previewStandby}
         hint={previewPlanId === ''
           ? '画的是这台设备最近这段时间的实跑曲线：横轴是距窗口起点的秒数（最右端 = 现在）、纵轴是参数值，竖虚线是所有事件计划的触发时刻。默认只画第一个参数，需要对比时在「参数」里再勾选；点图例可以隐藏/显示某条曲线或某类事件。工艺周期的片内事件不在本图，去运行区「工艺周期」页看。'
           : '只看这一条计划：其它计划的竖线不在图上，一眼看出它自己什么时候发。要点回全部计划，点左上角的「查看全部计划」。'}

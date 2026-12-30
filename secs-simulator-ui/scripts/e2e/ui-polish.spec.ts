@@ -92,8 +92,8 @@ test('禁用态的危险按钮掉成中性灰，不再是红色（P1-1）', asyn
     const style = getComputedStyle(element);
     return { color: style.color, opacity: Number(style.opacity) };
   });
-  /* 未勾选 = 禁用：不透明度小于 1，且颜色不是危险色（红） */
-  expect(disabled.opacity).toBeLessThan(1);
+  /* 未勾选 = 禁用：不再用半透明压暗文字（保证禁用文案对比度 ≥ 4.5），颜色仍是中性灰而非危险红 */
+  expect(disabled.opacity).toBe(1);
   const [r, g, b] = disabled.color.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
   /* 中性灰：三个通道几乎一样；危险红是 r 明显高于 g/b */
   expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(40);
@@ -214,9 +214,14 @@ test.describe('900×600（P1-12）', () => {
     const scroll = page.locator('.table-scroll').first();
     await expect(scroll).toBeVisible();
 
-    /* 表格必须真的横向溢出——不溢出的宽屏下这条断言没有意义 */
+    /* 精简吞吐列后 900px 下一屏即可放下：操作列不横向滚也在可见范围（P2-11） */
     const overflow = await scroll.evaluate((element) => element.scrollWidth - element.clientWidth);
-    expect(overflow, '900 下设备清单应当横向溢出，否则粘性列无从验证').toBeGreaterThan(1);
+    expect(overflow, '900 下精简列后设备清单应能一屏放下').toBeLessThanOrEqual(1);
+
+    /* 更窄到 640px 让表格重新溢出，验证粘性「操作」列仍然钉在右缘 */
+    await page.setViewportSize({ width: 640, height: 600 });
+    const narrowOverflow = await scroll.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(narrowOverflow, '640 下设备清单应当横向溢出，否则粘性列无从验证').toBeGreaterThan(1);
 
     /* 没滚过：操作列的表头仍在滚动容器可见范围内 */
     const scrollLeft = await scroll.evaluate((element) => element.scrollLeft);

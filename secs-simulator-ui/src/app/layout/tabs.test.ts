@@ -141,3 +141,18 @@ describe('顶部页面标签', () => {
     expect(nextTabAfterClose([workbench], 'workbench')).toBeNull();
   });
 });
+
+describe('页签对会话 id 的回退保护', () => {
+  it('会话 id 还没解析到配置时不把 ULID / ses_ 当页签名显示', () => {
+    const ulid = '01JXYZABCDEFGHJKMNPQRSTVW';
+    expect(deviceTabLabel(ulid, [], [])).toBe('设备详情');
+    expect(deviceTabLabel('ses_abc123', [], [])).toBe('设备详情');
+    expect(deviceTabLabel('etch-clean', [], [])).toBe('etch-clean');
+  });
+
+  it('见过一次会话与配置的对应关系后，旧会话 id 重建也能归到同一个配置标签', () => {
+    const sessions = [{ id: 'ses_old_mem_1', config: 'etch-memory.json', device: 'ETCH-M' }];
+    expect(deviceTabKey('ses_old_mem_1', sessions, [])).toBe('etch-memory.json');
+    expect(deviceTabKey('ses_old_mem_1', [], [])).toBe('etch-memory.json');
+  });
+});

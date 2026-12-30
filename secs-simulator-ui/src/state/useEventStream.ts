@@ -291,7 +291,7 @@ export function useEventStream(
         const now = Date.now();
         if (now - lastTicketErrorAt > 10_000) {
           lastTicketErrorAt = now;
-          handlersRef.current.onNotice?.(`获取事件流票据失败: ${(error as Error).message}`);
+          handlersRef.current.onNotice?.(`获取事件流票据失败：${(error as Error).message}`);
         }
         handlersRef.current.onState?.('reconnecting', '等待重连');
         scheduleReconnect();

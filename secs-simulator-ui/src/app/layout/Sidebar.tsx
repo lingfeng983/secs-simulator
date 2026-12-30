@@ -29,7 +29,7 @@ import {
   deviceStatus,
   deviceStatusHint,
 } from '../../shared/lib/deviceStatus';
-import { hostPhaseLabel, hostPhaseTone } from '../../state/useHostsV2';
+import { hostPhaseLabelFor, hostPhaseTone } from '../../state/useHostsV2';
 
 /** 侧栏「设备清单」动态组里的一台设备。 */
 export interface SidebarDevice {
@@ -396,7 +396,7 @@ export function Sidebar({
                 const active = route.name === 'host' && route.hostId === host.id;
                 const expanded = expandedHosts.has(host.id);
                 const tone = hostPhaseTone(host.phase);
-                const phase = hostPhaseLabel(host.phase);
+                const phase = hostPhaseLabelFor(host);
                 return (
                   <div className="nav-device" key={host.id}>
                     <div className="nav-device-row">

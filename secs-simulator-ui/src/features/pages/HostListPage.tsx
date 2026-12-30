@@ -5,7 +5,7 @@ import { Modal } from '../../shared/ui/Modal';
 import { FieldLabel } from '../../shared/ui/FieldLabel';
 import { ConfirmModal } from '../../shared/ui/ConfirmModal';
 import { DataTable, type Column } from '../../shared/ui/DataTable';
-import { hostPhaseLabel, hostPhaseTone, type HostsV2State } from '../../state/useHostsV2';
+import { hostPhaseLabelFor, hostPhaseTone, type HostsV2State } from '../../state/useHostsV2';
 import type { HostV2 } from '../../api';
 import { HostTemplatePicker } from '../panels/hostsim/HostTemplatePicker';
 import type { HostTemplate } from '../../state/hostTemplates';
@@ -208,7 +208,7 @@ export function HostListPage({
       header: '状态',
       sortValue: (row) => row.phase,
       render: (row) => (
-        <span className={`badge tone-${hostPhaseTone(row.phase)}`}>{hostPhaseLabel(row.phase)}</span>
+        <span className={`badge tone-${hostPhaseTone(row.phase)}`}>{hostPhaseLabelFor(row)}</span>
       ),
     },
     {
@@ -232,7 +232,11 @@ export function HostListPage({
       key: 'error',
       header: '最后错误',
       sortValue: (row) => row.lastError ?? '',
-      render: (row) => (row.lastError ? <span className="danger">{row.lastError}</span> : <span className="hint-inline">—</span>),
+      render: (row) => (row.lastError
+        ? <span className="danger" title={row.lastError}>{row.lastError}</span>
+        : row.phase === 'FAILED'
+          ? <span className="danger">连接未建立：目标端口未监听或网络不可达</span>
+          : <span className="hint-inline">—</span>),
     },
     {
       key: 'actions',
@@ -376,7 +380,7 @@ export function HostListPage({
             { header: '实例', value: (row) => row.id },
             { header: '名称', value: (row) => row.name },
             { header: '区域', value: (row) => regions?.hostRegion(row.id) ?? DEFAULT_REGION },
-            { header: '状态', value: (row) => hostPhaseLabel(row.phase) },
+            { header: '状态', value: (row) => hostPhaseLabelFor(row) },
             { header: '目标', value: (row) => row.target },
             { header: 'Device ID', value: (row) => row.deviceId },
           ]}
@@ -558,7 +562,17 @@ function CreateHostModal({
   const targetError = hostKey !== '' && portOk && targetClash !== undefined
     ? `同一个 IP 的端口不能重复：${targetKey} 已被「${targetClash.name}」占用`
     : '';
-  const valid = hostKey !== '' && portOk && nameError === '' && targetError === '';
+  const portError = portOk
+    ? ''
+    : port.trim() === '' ? '请填写端口（1–65535）' : `端口 ${port} 超出范围，应为 1–65535 的整数`;
+  const deviceIdNumber = Number(deviceId);
+  const deviceIdOk = deviceId.trim() !== '' && Number.isInteger(deviceIdNumber)
+    && deviceIdNumber >= 0 && deviceIdNumber <= 32767;
+  const deviceIdError = deviceIdOk
+    ? ''
+    : `Device ID 应为 0–32767 的整数，当前为「${deviceId}」`;
+  const valid = hostKey !== '' && portOk && deviceIdOk
+    && nameError === '' && targetError === '';
 
   return (
     <Modal
@@ -572,7 +586,7 @@ function CreateHostModal({
             type="button"
             className="primary"
             disabled={busy || !valid}
-            title={valid ? '创建这台主机（留在清单里，不跳转）' : (nameError || targetError || '名称、目标地址、端口都要填对')}
+            title={valid ? '创建这台主机（留在清单里，不跳转）' : (nameError || targetError || portError || deviceIdError || '请把名称、目标地址、端口和 Device ID 填对')}
             onClick={() => onCreate({
               name: trimmedName === '' ? undefined : trimmedName,
               host: hostKey,
@@ -652,15 +666,20 @@ function CreateHostModal({
             max={65535}
             value={port}
             aria-label="端口"
-            aria-invalid={targetError !== ''}
+            aria-invalid={targetError !== '' || portError !== ''}
             onChange={(event) => setPort(event.target.value)}
           />
+          {portError !== '' && <span className="modal-field-error">{portError}</span>}
           {targetError !== '' && <span className="modal-field-error">{targetError}</span>}
+          <span className="field-constraint">范围 1–65535；同一 IP 下不能与其他主机重复，且须与设备监听端口一致。</span>
         </label>
         <label className="field modal-field">
           <FieldLabel text="Device ID" help="目标设备的 Device ID（0–32767，HSMS / SECS-I 通用），两侧必须一致。" />
           <input type="number" min={0} max={32767} value={deviceId}
+            aria-label="Device ID" aria-invalid={!deviceIdOk}
             onChange={(event) => setDeviceId(event.target.value)} />
+          {deviceIdError !== '' && <span className="modal-field-error">{deviceIdError}</span>}
+          <span className="field-constraint">范围 0–32767；必须与设备侧配置的 Device ID 完全一致，否则会话建立后被拒绝。</span>
         </label>
         <label className="field modal-field">
           <FieldLabel text="所属区域" help="主机归入的区域分组，用于列表筛选与侧栏归类。" />

@@ -136,7 +136,7 @@ test('操作栏带目标端点；新建主机可从已启动设备快速填入',
   const tag = page.locator('.detail-bar .endpoint-tag');
   /* target 后端已经拼成 host:port，这里只补 Device ID，不重复端口 */
   await expect(tag).toContainText('127.0.0.1:5000');
-  await expect(tag).toContainText('| 10');
+  await expect(tag).toContainText('Device ID 10');
 
   await openHosts(page);
   await page.locator('#panel-hosts-v2').getByRole('button', { name: '＋ 新建主机' }).click();

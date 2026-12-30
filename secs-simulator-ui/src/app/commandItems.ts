@@ -2,7 +2,7 @@ import type { CommandItem } from '../shared/lib/command';
 import type { Catalog, SessionSummary } from '../api';
 import type { ThemePreference } from '../state/usePreferences';
 import { DEVICE_STATUS_LABEL, deviceStatus } from '../shared/lib/deviceStatus';
-import { hostPhaseLabel } from '../state/useHostsV2';
+import { hostPhaseLabelFor } from '../state/useHostsV2';
 import type { HostV2 } from '../api/hostsV2';
 import { NAV_ITEMS } from './layout/navigation';
 
@@ -26,13 +26,15 @@ export interface CommandItemsDeps {
     sidebarCollapsed?: boolean;
   }) => void;
   openShortcuts: () => void;
+  /** 配置目录里的设备（含未启动的）：纳入可打开命令。 */
+  configs?: readonly { name: string }[];
 }
 
 /** 一次构建命令面板的全部条目：导航、设备/主机直达、全局动作、目录 SVID。 */
 export function buildCommandItems(deps: CommandItemsDeps): CommandItem[] {
   const {
     sessions, hosts, catalog, activeSession, refreshAll, goTo,
-    resolvedTheme, preferences, update, openShortcuts,
+    resolvedTheme, preferences, update, openShortcuts, configs = [],
   } = deps;
   const items: CommandItem[] = [];
 
@@ -54,7 +56,7 @@ export function buildCommandItems(deps: CommandItemsDeps): CommandItem[] {
       /* 状态用界面上同一套中文四态（停止 / 启动 / 离线 / 在线）：
          以前这里直接显示后端的 controlState（"ONLINE"），是全应用唯一一处
          冒英文状态的地方，用户在清单里看「在线」、在命令面板里看 "ONLINE"。 */
-      hint: DEVICE_STATUS_LABEL[deviceStatus(session)],
+      hint: `${DEVICE_STATUS_LABEL[deviceStatus(session)]} · 设备`,
       keywords: ['device', session.id, session.device],
       run: () => goTo(`device-open:${session.id}`),
     });
@@ -76,12 +78,28 @@ export function buildCommandItems(deps: CommandItemsDeps): CommandItem[] {
     });
   }
 
+  const listedConfigs = new Set(sessions.map((session) => session.config).filter(Boolean));
+  for (const entry of configs) {
+    if (listedConfigs.has(entry.name)) {
+      continue;
+    }
+    const stem = entry.name.replace(/\.json$/i, '');
+    items.push({
+      id: `device:${entry.name}`,
+      label: `打开设备 ${stem}`,
+      group: '设备',
+      hint: '未启动 · 设备',
+      keywords: ['device', entry.name, stem, '未启动'],
+      run: () => goTo(`device-open:${entry.name}`),
+    });
+  }
+
   for (const host of hosts) {
     items.push({
       id: `host:${host.id}`,
       label: `打开主机 ${host.name}（${host.id}）`,
       group: '主机',
-      hint: hostPhaseLabel(host.phase),
+      hint: `${hostPhaseLabelFor(host)} · 主机`,
       keywords: ['host', host.id, host.name],
       run: () => goTo(`host-open:${host.id}`),
     });

@@ -49,7 +49,8 @@ export function CycleRuntimePanel({backend, notifier, liveEvents}: PanelBaseProp
             )}
             <CycleRunCard backend={backend} notifier={notifier} deviceId={deviceId}/>
             <PreviewCard
-                title="周期预览（当前运行）"
+                title={backend.sessions.some((s) => s.id === deviceId && s.controlState === 'ONLINE') ? "周期预览（当前运行）" : "周期预览（待机值）"}
+                standby={!backend.sessions.some((s) => s.id === deviceId && s.controlState === 'ONLINE')}
                 hint="画的是这台设备最近这段时间的实跑曲线：横轴是距窗口起点的秒数（最右端 = 现在）、纵轴是参数值，竖虚线是片内事件的发送时刻。默认只画第一个参数，需要对比时在「参数」里再勾选；点图例可以隐藏/显示某条曲线或某类事件。按时间窗自动刷新，跟着运行往前走。"
                 eventLabel="片内事件"
                 scope="cycle"

@@ -56,6 +56,10 @@ final class BurstRunner {
     /** 主机实例 → 最近一次压测结果/运行状态（GET /host-sims/{id}/burst 用）。 */
     private final ConcurrentMap<String, BurstState> hostStates = new ConcurrentHashMap<>();
 
+    /** 压测幂等键序号基值：跨轮递增，保证不同轮、同毫秒条目都不撞键。 */
+    private final java.util.concurrent.atomic.AtomicLong burstSeqBase =
+            new java.util.concurrent.atomic.AtomicLong();
+
     BurstRunner(SessionManager sessions, HostSimRegistry hosts) {
         this.sessions = sessions;
         this.hosts = hosts;
@@ -174,6 +178,7 @@ final class BurstRunner {
         final String burstText = text;
         final int burstCategory = category;
 
+        final long seqBase = this.burstSeqBase.getAndAdd(count + 1L);
         try {
             this.executor.execute(() -> {
                 long startedAt = System.currentTimeMillis();
@@ -181,16 +186,33 @@ final class BurstRunner {
                     BurstStats stats = runBurst(count, intervalMs, sendable,
                             () -> state.cancelRequested, index -> {
                         switch (burstKind) {
-                            case "message" -> runtime.sendSml(burstSml);
-                            case "ceid" -> runtime.emitCeid(burstCeid);
-                            case "alarm" -> runtime.emitAlarm(burstAlid, index % 2 == 0, burstText, burstCategory);
-                            default -> { }
+                            case "message" -> {
+                                runtime.sendSml(burstSml);
+                                return BurstItemResult.SENT;
+                            }
+                            case "ceid" -> {
+                                com.shimizukenta.secssim.runtime.session.CeidBurstOutcome outcome =
+                                        runtime.emitCeidBurst(burstCeid, seqBase + index);
+                                return switch (outcome) {
+                                    case SENT -> BurstItemResult.SENT;
+                                    case SKIPPED_DISABLED -> BurstItemResult.SKIPPED_DISABLED;
+                                    case SKIPPED_OFFLINE -> BurstItemResult.SKIPPED_OFFLINE;
+                                };
+                            }
+                            case "alarm" -> {
+                                runtime.emitAlarm(burstAlid, index % 2 == 0, burstText, burstCategory);
+                                return BurstItemResult.SENT;
+                            }
+                            default -> {
+                                return BurstItemResult.SENT;
+                            }
                         }
                     });
                     state.finish(burstResultJson(stats, count, System.currentTimeMillis() - startedAt));
                 } catch (RuntimeException e) {
                     Log.error("压测执行异常（会话 " + sessionId + "）", e);
                     state.finish("{\"ok\":false,\"error\":\"burst-failed\",\"sent\":0,\"failed\":0"
+                            + ",\"skippedDisabled\":0,\"skippedOffline\":0"
                             + ",\"durationMs\":" + (System.currentTimeMillis() - startedAt)
                             + ",\"latencyP50\":0,\"latencyP95\":0,\"latencyMax\":0}");
                 } finally {
@@ -207,7 +229,7 @@ final class BurstRunner {
            缺字段会显示 undefined；真实统计随后从 GET 取。 */
         return "{\"ok\":true,\"accepted\":true,\"running\":true"
                 + ",\"count\":" + count
-                + ",\"sent\":0,\"failed\":0,\"skipped\":0,\"aborted\":false"
+                + ",\"sent\":0,\"failed\":0,\"skipped\":0,\"skippedDisabled\":0,\"skippedOffline\":0,\"aborted\":false"
                 + ",\"durationMs\":0,\"latencyP50\":0,\"latencyP95\":0,\"latencyMax\":0}";
     }
 
@@ -299,7 +321,10 @@ final class BurstRunner {
                 long startedAt = System.currentTimeMillis();
                 try {
                     BurstStats stats = runBurst(count, intervalMs, handle.open(),
-                            () -> state.cancelRequested, index -> handle.send(burstSml));
+                            () -> state.cancelRequested, index -> {
+                                handle.send(burstSml);
+                                return BurstItemResult.SENT;
+                            });
                     state.finish(burstResultJson(stats, count, System.currentTimeMillis() - startedAt));
                 } catch (RuntimeException e) {
                     Log.error("主机压测执行异常（实例 " + hostId + "）", e);
@@ -397,19 +422,26 @@ final class BurstRunner {
         }
     }
 
+    /** 单条压测动作的真实结果（未抛异常不等于真的发出去了）。 */
+    private enum BurstItemResult {
+        SENT, SKIPPED_DISABLED, SKIPPED_OFFLINE,
+    }
+
     /** 压测动作：第 {@code index} 条（0 起）。 */
     @FunctionalInterface
     private interface BurstAction {
 
-        void perform(int index) throws Exception;
+        BurstItemResult perform(int index) throws Exception;
     }
 
-    /** 一次压测的统计中间量。 */
+    /** 一次压测的统计中间量（延迟内部以纳秒累计，输出时换算成小数毫秒）。 */
     private static final class BurstStats {
 
-        final List<Long> latencies = new ArrayList<>();
+        final List<Long> latenciesNanos = new ArrayList<>();
         int failed;
         int skipped;
+        int skippedDisabled;
+        int skippedOffline;
         boolean aborted;
 
         /** 首条失败原因（{@code null} 表示没有失败）。 */
@@ -436,13 +468,21 @@ final class BurstRunner {
                 stats.aborted = true;
                 break;
             }
-            long t0 = System.currentTimeMillis();
+            long t0 = System.nanoTime();
             if (!sendable) {
                 stats.failed++;
             } else {
                 try {
-                    action.perform(i);
-                    stats.latencies.add(System.currentTimeMillis() - t0);
+                    BurstItemResult result = action.perform(i);
+                    if (result == BurstItemResult.SENT) {
+                        stats.latenciesNanos.add(System.nanoTime() - t0);
+                    } else if (result == BurstItemResult.SKIPPED_DISABLED) {
+                        stats.skipped++;
+                        stats.skippedDisabled++;
+                    } else if (result == BurstItemResult.SKIPPED_OFFLINE) {
+                        stats.skipped++;
+                        stats.skippedOffline++;
+                    }
                 } catch (InterruptedException e) {
                     /* 中断不是"这一条失败"：恢复中断标志并中止整轮压测，
                        否则清掉标志后循环会继续把剩余条目发完 */
@@ -471,17 +511,19 @@ final class BurstRunner {
         return stats;
     }
 
-    /** 统计 JSON；sent/failed/durationMs/latencyP50/P95/Max 与前端 BurstResult 对齐。 */
+    /** 统计 JSON；sent 只计真实写入链路的条数，延迟为纳秒采样换算的小数毫秒。 */
     private static String burstResultJson(BurstStats stats, int count, long durationMs) {
-        List<Long> latencies = stats.latencies;
+        List<Long> latencies = stats.latenciesNanos;
         latencies.sort(Long::compare);
-        IntFunction<Long> pick = rank -> latencies.isEmpty()
-                ? 0L : latencies.get(Math.min(latencies.size() - 1, rank));
+        IntFunction<Double> pick = rank -> latencies.isEmpty()
+                ? 0.0 : toMillis(latencies.get(Math.min(latencies.size() - 1, rank)));
         return "{\"ok\":true,\"accepted\":true,\"running\":false"
                 + ",\"count\":" + count
                 + ",\"sent\":" + latencies.size()
                 + ",\"failed\":" + stats.failed
                 + ",\"skipped\":" + stats.skipped
+                + ",\"skippedDisabled\":" + stats.skippedDisabled
+                + ",\"skippedOffline\":" + stats.skippedOffline
                 + ",\"aborted\":" + stats.aborted
                 + ",\"durationMs\":" + durationMs
                 + ",\"latencyP50\":" + pick.apply((int) (latencies.size() * 0.5))
@@ -491,6 +533,11 @@ final class BurstRunner {
                 + ",\"firstError\":\"" + jsonEscape(stats.firstError) + "\""
                 + ",\"firstErrorIndex\":" + stats.firstErrorIndex
                 + "}";
+    }
+
+    /** 纳秒 → 毫秒（保留 3 位小数，即微秒精度；避免压测短往返全被截成 0ms）。 */
+    private static double toMillis(long nanos) {
+        return Math.round(nanos / 1_000.0) / 1_000.0;
     }
 
     /**

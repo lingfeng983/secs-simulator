@@ -56,6 +56,7 @@ export function deviceTabKey(
   sessions: readonly SessionKeyLike[],
   configs: readonly ConfigKeyLike[],
 ): string {
+  rememberSessionConfigs(sessions);
   if (routeKey === '') {
     return routeKey;
   }
@@ -73,7 +74,11 @@ export function deviceTabKey(
     return byConfig.config as string;
   }
   const config = configs.find((entry) => wanted.includes(entry.name));
-  return config === undefined ? routeKey : config.name;
+  if (config !== undefined) {
+    return config.name;
+  }
+  /* 会话重建后旧 session id 已不在 sessions 里：用记忆过的「旧 id → 配置文件」关系归到同一标签 */
+  return sessionConfigHints.get(routeKey) ?? routeKey;
 }
 
 /**
@@ -89,7 +94,14 @@ export function deviceTabLabel(
   const key = deviceTabKey(routeKey, sessions, configs);
   const session = sessions.find((item) => item.id === key || (item.config ?? '') === key);
   const name = session?.device ?? '';
-  return name !== '' ? name : key.replace(/\.json$/i, '');
+  if (name !== '') {
+    return name;
+  }
+  /* 绝不能把会话 ULID / ses_ 前缀当标签名露出来 */
+  if (isSessionIdLike(key)) {
+    return '设备详情';
+  }
+  return key.replace(/\.json$/i, '');
 }
 
 /** 页签身份：设备走 {@link deviceTabKey}，其余仍按对象/页面。 */export function tabIdForRoute(
@@ -193,4 +205,25 @@ export function nextTabAfterClose(tabs: readonly AppTab[], closedId: string): Ap
     return null;
   }
   return rest[Math.min(index, rest.length - 1)];
+}
+
+/** 最近见过的「会话 id → 配置文件名」映射：设备重建会话换 id 时用来找回原配置。 */
+const sessionConfigHints = new Map<string, string>();
+
+/** 记录当前会话表里的 id → config 关系（每次算标签或查设备页时顺手更新）。 */
+export function rememberSessionConfigs(sessions: readonly SessionKeyLike[]): void {
+  for (const session of sessions) {
+    if ((session.config ?? '') !== '') {
+      sessionConfigHints.set(session.id, session.config as string);
+    }
+  }
+}
+
+/** 查一个旧会话 id 对应的配置文件名（查不到返回 undefined）。 */
+export function rememberedConfigFor(sessionId: string): string | undefined {
+  return sessionConfigHints.get(sessionId);
+}
+
+function isSessionIdLike(key: string): boolean {
+  return key.startsWith('ses_') || /^[0-9A-HJKMNP-TV-Z]{20,}$/i.test(key);
 }

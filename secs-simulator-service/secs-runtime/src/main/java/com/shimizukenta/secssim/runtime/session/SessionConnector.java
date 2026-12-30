@@ -45,11 +45,40 @@ final class SessionConnector {
      */
     static final float LINKTEST_SECONDS = 30.0F;
 
-    /** 会话规格。 */
-    private final SessionSpec spec;
+    /** 会话规格（热更新超时/Trace 后同步刷新，保证手动停启也用最新参数）。 */
+    private volatile SessionSpec spec;
+
+    /** 当前通信器持有的超时对象：协议层每次收发实时读取它，原地改值即生效。 */
+    private volatile com.shimizukenta.secs.SecsTimeout liveTimeout;
 
     SessionConnector(SessionSpec spec) {
         this.spec = spec;
+    }
+
+    /**
+     * 原地热更新 HSMS 超时（T3/T5/T6/T7/T8）与 Trace 容量，不断开现有链路。
+     *
+     * <p>清成空（null）的键回写协议层默认值（T3=45s、T5=10s、T6=5s、T7=10s、T8=6s），
+     * 避免上次显式设过的值残留在通信器里。</p>
+     */
+    void applyHotSession(com.shimizukenta.secssim.app.session.HsmsTimeouts timeouts,
+                         com.shimizukenta.secssim.app.session.TraceLimits traceLimits) {
+        SessionSpec current = this.spec;
+        com.shimizukenta.secssim.app.session.HsmsTimeouts nextTimeouts =
+                timeouts == null ? com.shimizukenta.secssim.app.session.HsmsTimeouts.DEFAULTS : timeouts;
+        this.spec = new SessionSpec(current.id(), current.passive(), current.bindHost(), current.port(),
+                current.deviceId(), current.seed(), current.equipment(), nextTimeouts,
+                traceLimits == null ? com.shimizukenta.secssim.app.session.TraceLimits.DEFAULTS : traceLimits,
+                current.protocol(), current.secs1());
+
+        com.shimizukenta.secs.SecsTimeout timeout = this.liveTimeout;
+        if (timeout != null) {
+            timeout.t3((float) (nextTimeouts.t3() != null ? nextTimeouts.t3().doubleValue() : 45.0));
+            timeout.t5((float) (nextTimeouts.t5() != null ? nextTimeouts.t5().doubleValue() : 10.0));
+            timeout.t6((float) (nextTimeouts.t6() != null ? nextTimeouts.t6().doubleValue() : 5.0));
+            timeout.t7((float) (nextTimeouts.t7() != null ? nextTimeouts.t7().doubleValue() : 10.0));
+            timeout.t8((float) (nextTimeouts.t8() != null ? nextTimeouts.t8().doubleValue() : 6.0));
+        }
     }
 
     /**
@@ -120,6 +149,7 @@ final class SessionConnector {
         config.isEquip(true);
         config.linktest(LINKTEST_SECONDS);
         applyTimeouts(config.timeout(), this.spec.timeouts());
+        this.liveTimeout = config.timeout();
         return HsmsSsCommunicator.newInstance(config);
     }
 
@@ -155,6 +185,7 @@ final class SessionConnector {
         config.isMaster(options.master());
         config.retry(options.retry());
         applyTimeouts(config.timeout(), this.spec.timeouts());
+        this.liveTimeout = config.timeout();
         if (options.t1() != null) {
             config.timeout().t1(options.t1().floatValue());
         }

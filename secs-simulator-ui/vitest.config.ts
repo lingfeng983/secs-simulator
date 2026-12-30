@@ -12,10 +12,10 @@ export default defineConfig({
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'src/vite-env.d.ts'],
       thresholds: {
-        statements: 37,
+        statements: 40,
         branches: 75,
-        functions: 46,
-        lines: 37,
+        functions: 47,
+        lines: 40,
       },
     },
   },

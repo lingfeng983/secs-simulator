@@ -5,6 +5,7 @@ import { ApiError } from '../../api/base';
 import type { ActiveAlarm } from '../../api';
 import type { PanelBaseProps } from './types';
 import { mergeActiveAlarms } from './alarmRows';
+import { openMonitorDrawer } from '../../shared/lib/monitorEvents';
 
 /** 报警文本会进 SECS-II 的 A 类型，只接受 US-ASCII。 */
 function hasNonAscii(text: string): boolean {
@@ -97,7 +98,7 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
         count,
         intervalMs: Number.parseInt(stormInterval, 10) || 0,
       }, controller.signal, (progress) => setStormProgress(progress));
-      notifier.info(`报警风暴完成:成功 ${stats.sent} / 失败 ${stats.failed}`);
+      notifier.info(`报警风暴完成：成功 ${stats.sent} / 失败 ${stats.failed}${(stats.skipped ?? 0) > 0 ? ` / 跳过 ${stats.skipped}` : ''}`);
     } catch (error) {
       /* 409 = 后端互斥保护：同一设备已有一轮压测/风暴在跑，不是失败。
          译成可操作的提示，而不是抛 "409 Conflict" 这种资源加载错误。 */
@@ -108,7 +109,7 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
       } else if (error instanceof ApiError && error.status === 409) {
         notifier.info('已有压测正在进行', '请等当前这一轮结束后再点「报警风暴」');
       } else {
-        notifier.error(`报警风暴失败: ${(error as Error).message}`);
+        notifier.error(`报警风暴失败：${(error as Error).message}`);
       }
     } finally {
       if (abortRef.current === controller) {
@@ -141,19 +142,25 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
   return (
     <div className="panel-stack">
       <Panel id="panel-active-alarms" title="当前活动报警" headless>
-        <p className="hint">
-          当前活动报警 <b>{alarmRows.length}</b> 条。
-        </p>
         {loadError !== '' && (
-          <p className="hint">活动报警拉取失败:{loadError}。收到的置位/清除通知仍会即时反映在下面。</p>
+          <p className="hint">活动报警拉取失败：{loadError}。收到的置位/清除通知仍会即时反映在下面。</p>
         )}
         {alarmRows.length === 0 ? (
-          <p className="hint">
-            {loading
-              ? '正在读取活动报警…'
-              : '当前没有活动报警。历史 S5F1/S5F2 报文请打开右侧消息监控查看。'}
-          </p>
+          loading ? (
+            <p className="hint">正在读取活动报警…</p>
+          ) : (
+            <p className="hint">
+              当前活动报警 0 条：置位报警后会出现在这里；历史 S5F1/S5F2 报文可
+              <button type="button" className="link" onClick={openMonitorDrawer}>打开消息监控</button>
+              查看。
+            </p>
+          )
         ) : (
+          <p className="hint">
+            当前活动报警 <b>{alarmRows.length}</b> 条。
+          </p>
+        )}
+        {alarmRows.length > 0 && (
           <table className="effects-table">
             <thead>
               <tr><th>ALID</th><th>状态</th><th>类别</th><th>文本</th><th>时间</th></tr>
@@ -179,6 +186,8 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
         id="panel-alarms"
         title="报警"
         headless
+        actionsAt="top"
+        status={<span className="hint-inline">报警参数（用于置位 / 清除，也是风暴的报文模板）</span>}
         actions={
           <>
             <button
@@ -243,6 +252,9 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
           </label>
         </div>
 
+        <div className="alarm-storm-group">
+          <h3 className="sub-title">报警风暴（压测）</h3>
+          <p className="hint">按上面这组 ALID / 类别 / 报警文本参数，在服务端交替置位与清除，压测主机接收能力。</p>
         <div className="toolbar">
           <label className="field">
             风暴次数
@@ -257,7 +269,7 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
             className="primary"
             disabled={disabled || stormRunning}
             onClick={requestStorm}
-            title="在服务端对上面编辑好的报警交替置位/清除,观察主机侧压力"
+            title="在服务端对上面编辑好的报警交替置位/清除，观察主机侧压力"
           >
             报警风暴
           </button>
@@ -276,6 +288,7 @@ export function AlarmsPanel({ backend, notifier, liveEvents }: PanelBaseProps): 
               </button>
             </>
           )}
+        </div>
         </div>
         </Panel>
 

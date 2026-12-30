@@ -33,7 +33,7 @@ button:active:not(:disabled) {
   --btn-bg: var(--surface-3);
 }
 
-/* 禁用态：先掉色、再掉不透明度。
+/* 禁用态：只靠中性灰文字与边框表达，不再叠 0.55 透明度（否则浅色下对比度只有 2.2:1）。
    以前只写 opacity，危险按钮禁用时仍是 --danger 的红，深色下看起来像"可以点的危险操作"。
    统一掉成中性灰（--faint / --muted），颜色由 --btn-* 驱动，不新增颜色字面量。
 
@@ -45,7 +45,7 @@ button:disabled {
   --btn-bg: transparent;
   --btn-line: var(--line-soft);
   color: var(--btn-fg);
-  opacity: 0.55;
+  opacity: 1;
   cursor: not-allowed;
 }
 

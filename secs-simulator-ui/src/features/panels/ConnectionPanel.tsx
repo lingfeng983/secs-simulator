@@ -23,20 +23,10 @@ export function ConnectionPanel({ backend, sessionId, configName }: PanelBasePro
       confirmOnSave={{
         title: '保存连接参数并重启会话？',
         message: '端口 / 绑定地址 / Device ID 改完要按新参数重建会话：端口会重新监听，'
-          + '当前连接会断开，手动设定的变量、计划启用态、周期进度等运行状态全部清空。',
+          + '当前连接会断开，手动设定的变量、计划启用态、周期进度等运行状态全部清空。'
+          + '只改超时（T3–T8）或 Trace 容量会直接热生效，不会断连。',
         confirmLabel: '保存并重启会话',
       }}
-      footer={({ save, busy }) => (
-        <button
-          type="button"
-          className="primary"
-          disabled={busy}
-          title="保存连接参数；设备启动中会先问一次是否按新参数重启会话"
-          onClick={() => void save()}
-        >
-          保存
-        </button>
-      )}
     >
       {({ root, edit }) => <SessionForm root={root} edit={edit} />}
     </ConfigEditShell>

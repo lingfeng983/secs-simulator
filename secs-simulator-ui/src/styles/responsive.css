@@ -42,6 +42,15 @@
 }
 
 @media (max-width: 1180px) {
+  /* 1024 宽度下吞吐统计三列收起，避免 sticky「操作」列切在半个表头上；窄屏精简非核心列 */
+  .data-table .col-throughput {
+    display: none;
+  }
+
+  .table-toolbar {
+    justify-content: flex-start;
+  }
+
   .form-row {
     grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
   }
@@ -107,6 +116,13 @@
   }
 
   .nav-group-title {
+    display: none;
+  }
+
+  /* 横排导航里不内联展开 16 个子页（会把导航条撑到 500px 高盖住主内容）：
+     窄屏点设备名进入详情页后，顶部已有完整的子页页签（subtabs）。 */
+  .sidenav .nav-caret,
+  .sidenav .nav-subpages {
     display: none;
   }
 

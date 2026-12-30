@@ -676,15 +676,32 @@ final class RuntimeApi {
     }
 
     /** 分段保存的审计（HTTP 层另有 config-save-section 记录，这里补段名与级别）。 */
-    private void announceSectionSave(String name, List<ConfigSection> changed) {
+    private void announceSectionSave(String name, List<ConfigSection> changed, ConfigSection.Effect effect) {
         try {
             String sections = changed.stream().map(ConfigSection::wire)
                     .reduce((a, b2) -> a + "," + b2).orElse("");
             this.audit.record("local", "system", "config-section-save", name,
-                    "sections=" + sections + " effect=" + ConfigSection.effectOf(changed).wire());
+                    "sections=" + sections + " effect=" + effect.wire());
         } catch (RuntimeException e) {
             Log.error("记录分段保存审计失败: " + name, e);
         }
+    }
+
+    /** session 段若只改了可热应用的子键（timeouts/trace），影响级别降为 hot。 */
+    private static ConfigSection.Effect effectOf(List<ConfigSection> changed, String oldText, String nextText) {
+        boolean sessionHot = changed.contains(ConfigSection.SESSION)
+                && ConfigSectionPatcher.sessionHotOnly(oldText, nextText);
+        return effectOf(changed, sessionHot);
+    }
+
+    private static ConfigSection.Effect effectOf(List<ConfigSection> changed, boolean sessionHot) {
+        ConfigSection.Effect effect = ConfigSection.Effect.HOT;
+        for (ConfigSection section : changed) {
+            ConfigSection.Effect own = section == ConfigSection.SESSION && sessionHot
+                    ? ConfigSection.Effect.HOT : section.effect();
+            effect = effect.max(own);
+        }
+        return effect;
     }
 
     /**
@@ -771,13 +788,15 @@ final class RuntimeApi {
         ConfigResult result = this.configs.saveSections(name, next, expectedModifiedMs, note);
         Long newRevision = this.configs.revision(name);
         switch (result.outcome()) {
-            case OK:
-                this.announceSectionSave(name, changed);
+            case OK: {
+                ConfigSection.Effect effect = effectOf(changed, old, next);
+                this.announceSectionSave(name, changed, effect);
                 return new SectionsSave(200, "{\"ok\":true,\"revision\":" + (newRevision == null ? 0 : newRevision)
                         + ",\"modifiedMs\":" + SectionsJson.number(this.configs.modifiedMs(name))
                         + ",\"changed\":" + SectionsJson.sectionsJson(changed)
-                        + ",\"effect\":\"" + ConfigSection.effectOf(changed).wire() + "\""
+                        + ",\"effect\":\"" + effect.wire() + "\""
                         + ",\"warnings\":" + warnings + "}");
+            }
             case INVALID:
                 return new SectionsSave(422, SectionsJson.problemsJson(result.problems()));
             case CONFLICT:
@@ -830,7 +849,37 @@ final class RuntimeApi {
                     + "\"reset\":[],\"preserved\":[],\"plansKept\":0,\"pinsDropped\":0}");
         }
 
-        /* 连接段：端口/Device ID 变了只能断链重建（运行态全清，设计 §2.2） */
+        /* 连接段：仅超时 / Trace 容量变化走原地热更新（不断链、不清周期/钉值）；
+           端口/绑定/Device ID 等连接标识变化才断链重建。 */
+        if (changed.contains(ConfigSection.SESSION) && this.launcher.sessionSectionHotOnly(deviceId)) {
+            try {
+                this.launcher.applySessionHot(deviceId);
+                List<ConfigSection> rest = new ArrayList<>();
+                for (ConfigSection section : changed) {
+                    if (section != ConfigSection.SESSION) {
+                        rest.add(section);
+                    }
+                }
+                com.shimizukenta.secssim.runtime.session.SectionApplyOutcome outcome = rest.isEmpty()
+                        ? com.shimizukenta.secssim.runtime.session.SectionApplyOutcome.nothing()
+                        : this.launcher.applySections(deviceId, rest);
+                if (outcome == null) {
+                    return new SectionsApply(409, SectionsJson.sectionsError("not-running",
+                            "连接超时/容量已热应用，但其余段没有可应用的运行实例"));
+                }
+                ConfigSection.Effect effect = effectOf(changed, true);
+                return new SectionsApply(200, "{\"ok\":true,\"effect\":\"" + effect.wire() + "\",\"changed\":"
+                        + SectionsJson.sectionsJson(changed)
+                        + ",\"reset\":" + SectionsJson.resetJson(outcome)
+                        + ",\"preserved\":" + SectionsJson.preservedJson(outcome)
+                        + ",\"plansKept\":" + outcome.plansKept()
+                        + ",\"pinsDropped\":" + outcome.pinsDropped() + "}");
+            } catch (ConfigException e) {
+                return new SectionsApply(422, SectionsJson.problemsJson(List.of(String.valueOf(e.getMessage()))));
+            } catch (IOException e) {
+                return new SectionsApply(500, SectionsJson.sectionsError("apply-failed", String.valueOf(e.getMessage())));
+            }
+        }
         if (changed.contains(ConfigSection.SESSION)) {
             SessionOutcome outcome = this.reloadSession(deviceId);
             if (outcome != SessionOutcome.OK) {

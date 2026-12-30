@@ -103,25 +103,77 @@ final class StaticAssets {
 
         FileTime modified = Files.getLastModifiedTime(target);
         long size = Files.size(target);
-        String etag = "\"" + size + "-" + modified.toMillis() + "\"";
+        boolean gzip = isCompressible(target) && acceptsGzip(ex.getRequestHeaders().getFirst("Accept-Encoding"));
+        /* 压缩与未压缩表示的 ETag 必须区分，否则换浏览器编码偏好时会误吃 304 */
+        String etag = "\"" + size + "-" + modified.toMillis() + (gzip ? "-gz" : "") + "\"";
 
         if (etag.equals(ex.getRequestHeaders().getFirst("If-None-Match"))) {
             ex.getResponseHeaders().add("ETag", etag);
             ex.getResponseHeaders().add("Cache-Control", "no-cache");
+            if (gzip) {
+                ex.getResponseHeaders().add("Content-Encoding", "gzip");
+            }
+            ex.getResponseHeaders().add("Vary", "Accept-Encoding");
             ex.sendResponseHeaders(304, -1);
             ex.close();
             return;
         }
 
         byte[] body = Files.readAllBytes(target);
+        if (gzip) {
+            body = gzip(body);
+        }
         ex.getResponseHeaders().add("Content-Type", contentType(target));
         ex.getResponseHeaders().add("Cache-Control", "no-cache");
         ex.getResponseHeaders().add("ETag", etag);
         ex.getResponseHeaders().add("X-Content-Type-Options", "nosniff");
+        ex.getResponseHeaders().add("Vary", "Accept-Encoding");
+        if (gzip) {
+            ex.getResponseHeaders().add("Content-Encoding", "gzip");
+        }
         ex.sendResponseHeaders(200, body.length);
         try (OutputStream out = ex.getResponseBody()) {
             out.write(body);
         }
+    }
+
+    /** 文本类资源才压缩：png/woff2 本身已压缩，压了反而变大还费 CPU。 */
+    private static boolean isCompressible(Path file) {
+        String type = contentType(file);
+        return type.startsWith("text/") || type.startsWith("application/json")
+                || type.startsWith("application/wasm") || type.startsWith("image/svg+xml");
+    }
+
+    /** 解析 Accept-Encoding：包含 gzip 且未显式 q=0 时启用。 */
+    static boolean acceptsGzip(String header) {
+        if (header == null) {
+            return false;
+        }
+        for (String part : header.toLowerCase(Locale.ROOT).split(",")) {
+            String token = part.trim();
+            if (token.startsWith("gzip") || token.startsWith("*")) {
+                int qIdx = token.indexOf("q=");
+                if (qIdx >= 0) {
+                    String q = token.substring(qIdx + 2).trim();
+                    if (q.startsWith("0") && !q.startsWith("0.")) {
+                        continue;
+                    }
+                    if (q.equals("0") || q.equals("0.0") || q.equals("0.00") || q.equals("0.000")) {
+                        continue;
+                    }
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] gzip(byte[] raw) throws IOException {
+        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(Math.max(256, raw.length / 3));
+        try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(buffer)) {
+            gz.write(raw);
+        }
+        return buffer.toByteArray();
     }
 
     /** 路径最后一段是不是已知的静态资源（{@code /a/b.js} 是，{@code /device/lot.1} 不是）。 */

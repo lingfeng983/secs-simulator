@@ -296,7 +296,7 @@ function TracePlanFields({ form, update, svidChoices, catalogError, manual, onTo
         )
         : (
           <label className="field field-wide">
-            采集变量(SVID，逗号/空格分隔)
+            采集变量（SVID，逗号/空格分隔）
             <input value={form.svids} onChange={(event) => update({ svids: event.target.value })} />
           </label>
         )}

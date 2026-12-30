@@ -361,9 +361,6 @@ export function DataTable<T>({
           {toolbarEnd !== undefined && <span className="spacer" aria-hidden="true" />}
           <span className="toolbar-tail">
             {toolbarEnd !== undefined && <span className="toolbar-end">{toolbarEnd}</span>}
-            <span className="table-count">
-              {searching ? `${filtered.length} / ${rows.length}` : `${rows.length}`} 条
-            </span>
             {exportName !== undefined && (
               <button
                 type="button"
@@ -401,6 +398,9 @@ export function DataTable<T>({
                 />
               </>
             )}
+            <span className="table-count">
+              {searching ? `${filtered.length} / ${rows.length}` : `${rows.length}`} 条
+            </span>
           </span>
         </div>
       )}

@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { rememberSessionConfigs, rememberedConfigFor } from '../../app/layout/tabs';
 import type { PanelBaseProps } from '../panels/types';
 import type { BackendController } from '../../state/useBackend';
 import { deviceStatus, DEVICE_STATUS_LABEL } from '../../shared/lib/deviceStatus';
+import { formatBytes } from '../../shared/lib/format';
 import { diffLines, foldUnchanged } from '../../shared/lib/textDiff';
 import { isJsonObject, numberField, parseConfigDocument, type JsonObject } from '../editors/templateConfig';
 import { useDraftSnapshot, loadDraft } from '../../state/configDraftStore';
@@ -56,11 +58,16 @@ export function DevicePage({
   liveEvents,
   messages,
 }: PanelBaseProps & { sessionId: string; zone: DeviceZone; page: DevicePage }): JSX.Element {
+  rememberSessionConfigs(backend.sessions);
   const summary = backend.sessions.find((session) => session.id === sessionId);
-  /* 数据库里还没启动的设备没有会话行：路由 key 允许是配置文件名（带或不带 .json）。
-     只要配置库里找得到，这台设备的页面就照常展示——不卡设备状态。 */
+  /* 旧会话 id（例如保存连接参数重建会话前的地址）不在当前会话表里时，
+     按记忆过的配置文件名找回同一份配置，不显示「设备 ses_... 不存在」。 */
+  const rememberedConfig = summary === undefined ? rememberedConfigFor(sessionId) : undefined;
+  /* 数据库里还没启动的设备没有会话行：路由 key 允许是配置文件名（带或不带 .json）。 */
   const configOnly = summary === undefined
-    ? (backend.configList.find((entry) => entry.name === sessionId || entry.name === `${sessionId}.json`) ?? null)
+    ? (backend.configList.find(
+      (entry) => entry.name === sessionId || entry.name === `${sessionId}.json` || (rememberedConfig !== undefined && entry.name === rememberedConfig),
+    ) ?? null)
     : null;
   const configOnlyName = configOnly?.name ?? '';
   /* 从设备清单点进来时路由 key 是配置文件名；在这页点「启动设备」之后会话 id
@@ -216,8 +223,8 @@ export function DevicePage({
           zone={zone}
           onChange={(next) => goTo?.(`device-zone:${sessionId}:${next}`)}
           panelId={panelId}
-          configNote="修改的是设备定义;保存后需重启设备才会进入运行。"
-          runtimeNote="这里的操作只对本次运行有效;重启后按配置恢复。"
+          configNote="修改的是设备定义；保存后按段生效（结构改动需重启设备）。"
+          runtimeNote="这里的操作只对本次运行有效；重启后按配置恢复。"
         />
         {runningRevision > 0 && (
           <span
@@ -568,7 +575,7 @@ function DeviceOverviewPanel({
           <tr><th>配置文件</th><td className="mono">{configName || '—'}</td></tr>
           <tr><th>模板</th><td>{config?.template ?? '—'}</td></tr>
           <tr><th>大小 / 修改时间</th><td className="mono">
-            {config ? `${config.sizeBytes} B` : '—'}{config ? ` · ${new Date(config.modifiedMs).toLocaleString()}` : ''}
+            {config ? `${formatBytes(config.sizeBytes)}` : '—'}{config ? ` · ${new Date(config.modifiedMs).toLocaleString()}` : ''}
           </td></tr>
         </tbody>
       </table>
@@ -748,7 +755,7 @@ function DeviceRevisionsPanel({
         </div>
       )}
       {revisions.length === 0 && error === '' ? (
-        <p className="hint">还没有版本记录;在「全量配置」保存一次就会留一个版本(每设备保留最近 200 版)。</p>
+        <p className="hint">还没有版本记录；在「全量配置」保存一次就会留一个版本（每设备保留最近 200 版）。</p>
       ) : (
         <table className="effects-table">
           <thead>

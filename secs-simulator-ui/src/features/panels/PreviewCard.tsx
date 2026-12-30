@@ -97,6 +97,8 @@ export interface PreviewCardProps {
    * 默认按时间窗内的绝对时刻（草稿预览从 0 起算）。
    */
   relativeTime?: boolean;
+  /** 设备当前没在跑（未上线 / 周期未运行）：标题下方说明「待机值」避免把水平线当成卡死。 */
+  standby?: boolean;
 }
 
 /**
@@ -122,6 +124,7 @@ export function PreviewCard({
   invalidText = '草稿暂时编译不过（配置有错或还没写完），修好后预览会自动出现。',
   actions,
   relativeTime = false,
+  standby = false,
 }: PreviewCardProps): JSX.Element {
   const [windowMs, setWindowMs] = useState(defaultWindowMs);
   const [preview, setPreview] = useState<PreviewData | null>(null);
@@ -283,6 +286,11 @@ export function PreviewCard({
         </div>
       </div>
 
+      {standby && !invalid && (
+        <p className="hint standby-note" role="note">
+          当前显示待机值：设备尚未上线（或周期未运行），曲线处于水平基线；上线并启动周期后曲线随片内时间变化。
+        </p>
+      )}
       {invalid ? (
         <p className="hint">{invalidText}</p>
       ) : scoped === null ? (

@@ -20,6 +20,8 @@ export interface ConfigEditContext {
   save: () => Promise<void>;
   /** 保存请求在途。 */
   busy: boolean;
+  /** 本页拥有的段是否有未保存改动。 */
+  dirty: boolean;
 }
 
 /**
@@ -94,6 +96,10 @@ export function ConfigEditShell({
      只有真的读到了（ready）才谈得上"解析失败"。 */
   const loading = draft.status === 'idle' || draft.status === 'loading';
 
+  /* 分段配置页统一用顶部状态条：状态 + 放弃 + 唯一「保存」按钮；
+     未声明 sections 的调用方（测试或自定义外壳）保留底部 footer 槽。 */
+  const unifiedBar = sections !== undefined && draft.configName !== '' && !loading && draft.status !== 'missing' && parsed.ok;
+
   return (
     <Panel
       id={panelId}
@@ -103,6 +109,39 @@ export function ConfigEditShell({
       status={
         draft.configName === ''
           ? <span className="state-pill" data-tone="muted">无配置来源</span>
+          : unifiedBar
+            ? (
+              <span className="state-pill" data-tone={draft.dirty ? 'warn' : 'muted'}>
+                {draft.dirty ? '有未保存改动' : '已保存'}
+              </span>
+            )
+            : undefined
+      }
+      actions={
+        unifiedBar
+          ? (
+            <>
+              {draft.dirty && (
+                <button
+                  type="button"
+                  disabled={draft.busy}
+                  onClick={draft.discardOwned}
+                  title="放弃本页未保存的改动，恢复到上次保存的内容"
+                >
+                  放弃
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary"
+                disabled={!draft.dirty || draft.busy}
+                title={draft.dirty ? '保存本页改动（Ctrl+S）' : '本页没有未保存改动'}
+                onClick={() => void save()}
+              >
+                保存
+              </button>
+            </>
+          )
           : undefined
       }
     >
@@ -127,13 +166,13 @@ export function ConfigEditShell({
             </ul>
           )}
           {(() => {
-            const context: ConfigEditContext = { root: parsed.config.root, edit, text: draft.text, save, busy: draft.busy };
+            const context: ConfigEditContext = {
+              root: parsed.config.root, edit, text: draft.text, save, busy: draft.busy, dirty: draft.dirty,
+            };
             return (
               <>
                 {children(context)}
-                {/* 保存槽：面板末尾、右下角。表单型页面把「保存」放这里，
-                    不再各自摆在小标题旁边或表单中间。 */}
-                {footer !== undefined && (
+                {sections === undefined && footer !== undefined && (
                   <div className="cfg-footer">{footer(context)}</div>
                 )}
               </>

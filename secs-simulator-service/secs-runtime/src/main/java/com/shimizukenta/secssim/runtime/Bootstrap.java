@@ -707,6 +707,17 @@ public final class Bootstrap {
             }
 
             @Override
+            public void commitWithFire(PlanExecutionRepository.Execution execution,
+                                       PlanExecutionRepository.FireRecord fire) {
+                /* cycle 不是计划（D5），不计 fire_count；其余合并成一个队列元素，绝不跨批拆开 */
+                if (fire == null || "cycle".equals(fire.planId())) {
+                    executions.append(execution);
+                } else {
+                    executions.appendWithFire(execution, fire);
+                }
+            }
+
+            @Override
             public void recordFire(String planId, boolean succeeded, String error) {
                 /* D5（2026-11-16 设计）：cycle 不是计划——台账（plan_execution）照记，
                    但不进 runtime_plan_state（它没有启停粒度，也不该出现在计划统计里） */

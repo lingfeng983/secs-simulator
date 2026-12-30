@@ -18,7 +18,7 @@ export function SmlResult({
   result,
   peerLabel,
 }: {
-  /** 结果区首行,如 `发送 line1  S1F1 W` 或 `发送 line1(主机)  S1F13 W`。 */
+  /** 结果区首行,如 `发送 line1  S1F1 W` 或 `发送 line1（主机）  S1F13 W`。 */
   header: string;
   result: SentMessageResult;
   /** T3 超时文案里的对端称呼(主机 / 设备)。 */

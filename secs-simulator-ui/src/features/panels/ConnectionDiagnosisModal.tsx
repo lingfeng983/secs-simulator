@@ -13,18 +13,6 @@ import type { DeviceRow } from './deviceOpsRows';
  * 每步给状态与下一步，能直接点的动作就放在那一步旁边。</p>
  */
 
-const STATUS_LABEL: Record<DiagnosisStep['status'], string> = {
-  ok: '已通过',
-  fail: '卡在这里',
-  wait: '还轮不到',
-};
-
-const STATUS_TONE: Record<DiagnosisStep['status'], string> = {
-  ok: 'ok',
-  fail: 'danger',
-  wait: 'muted',
-};
-
 const ACTION_LABEL: Record<DiagnosisStep['action'], string> = {
   '': '',
   start: '启动',
@@ -162,17 +150,17 @@ export function ConnectionDiagnosisModal({
       {error !== '' && <p className="inline-note">{error}</p>}
       <ol className="diagnosis-steps">
         {steps.map((step) => (
-          <li key={step.key} className={`diagnosis-step ${step.status}`}>
+          <li key={step.key} className={`diagnosis-step ${step.fault ? 'fault' : step.status}`}>
             <div className="diagnosis-head">
               <span className="diagnosis-title">{step.title}</span>
-              <span className={`badge tone-${STATUS_TONE[step.status]}`}>{STATUS_LABEL[step.status]}</span>
+              <span className={`badge tone-${step.fault ? 'danger' : step.status === 'ok' ? 'ok' : step.badge === '未启动' ? 'warn' : 'muted'}`}>{step.badge}</span>
             </div>
             <p className="diagnosis-detail">{step.detail}</p>
             {step.next !== '' && <p className="diagnosis-next">下一步：{step.next}</p>}
             {step.action !== '' && (
               <button
                 type="button"
-                className={step.status === 'fail' ? 'primary' : undefined}
+                className={step.fault || step.action === 'start' || step.action === 'online' ? 'primary' : undefined}
                 disabled={busy || loading}
                 onClick={() => void runAction(step.action)}
               >

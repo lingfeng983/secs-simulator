@@ -147,12 +147,12 @@ export function EndpointTag({
   hint?: string;
 }): JSX.Element {
   return (
-    <span className={`endpoint-tag${port === null ? ' pending' : ''}`} title={hint ?? `${label}地址：端口 | Device ID`}>
+    <span className={`endpoint-tag${port === null ? ' pending' : ''}`} title={hint ?? `${label}地址：host:port，以及 Device ID`}>
       <span className="endpoint-tag-label">{label}</span>
       <span className="mono">
         {host}
         {port === null ? '' : `:${port}`}
-        {deviceId === null ? '' : ` | ${deviceId}`}
+        {deviceId === null ? '' : ` · Device ID ${deviceId}`}
       </span>
     </span>
   );

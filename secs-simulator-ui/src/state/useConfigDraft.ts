@@ -9,9 +9,13 @@ import {
   sectionLabel,
   sectionLabels,
   sectionPayload,
+  sessionChangeIsHotOnly,
 } from '../shared/lib/configSections';
 import {
   DRAFT_SAVE_EVENT,
+  beginSelfSave,
+  discardSections,
+  endSelfSave,
   getDraftSnapshot,
   loadDraft,
   markAllSaved,
@@ -85,6 +89,8 @@ export interface ConfigDraftState {
   validate: () => Promise<void>;
   save: (options?: { confirmOverwrite?: boolean; confirmed?: boolean }) => Promise<void>;
   reload: () => Promise<void>;
+  /** 放弃本页拥有段的未保存改动（回滚到磁盘基线，不影响其它页草稿）。 */
+  discardOwned: () => void;
   /** 按新配置重载这台设备：与主机的连接会断，临时固定的数值与计划启用状态会清掉。 */
   reloadDevice: () => Promise<void>;
   /** 只把还没生效的段应用到运行中（主机连接不断）。 */
@@ -205,9 +211,22 @@ export function useConfigDraft(
     const targetName = configName;
     const generation = generationRef.current;
     const owned = sectionsRef.current;
-    /* 设备启动着 + 这页保存会重建会话：先让操作员确认一次（连接页改端口） */
+    /* 先判空改动：干净表单绝不弹重启确认、也不发请求 */
+    const snapBefore = getDraftSnapshot(targetName);
+    const dirtyNow = owned.length > 0
+      ? snapBefore.parseable && changedSections(snapBefore.current, snapBefore.baseline, owned).length > 0
+      : snapBefore.text !== snapBefore.baselineText;
+    if (!dirtyNow) {
+      setNotice('本页没有改动，没有保存');
+      return;
+    }
+    /* 设备启动着 + 这页保存会重建会话：先让操作员确认一次。
+       只改超时（T3–T8）或 Trace 容量属于热生效，不断链、无需确认。 */
     const restart = confirmOnSaveRef.current;
-    if (!confirmed && restart !== undefined && sessionStarted()) {
+    const hotSessionOnly = owned.length === 1
+      && owned[0] === 'session'
+      && sessionChangeIsHotOnly(snapBefore.current.session, snapBefore.baseline.session);
+    if (!confirmed && restart !== undefined && sessionStarted() && !hotSessionOnly) {
       setConfirm({
         kind: 'save-restart',
         title: restart.title,
@@ -218,8 +237,9 @@ export function useConfigDraft(
       return;
     }
     /* 用仓库里的最新快照：闭包里的 snapshot 可能落后于最后一次输入提交 */
-    const snap = getDraftSnapshot(targetName);
+    const snap = snapBefore;
     setBusy(true);
+    beginSelfSave(targetName);
     try {
       if (owned.length === 0) {
         await saveWhole(targetName, snap.text, snap.modifiedMs);
@@ -229,11 +249,6 @@ export function useConfigDraft(
       const parsed = parseConfigDocument(snap.text);
       if (!parsed.ok) {
         setNotice(`配置原文不是合法 JSON，没有保存：${parsed.error}`);
-        return;
-      }
-      /* 本页没有任何实际改动：不发请求，也别推进基线 */
-      if (changedSections(snap.current, snap.baseline, owned).length === 0) {
-        setNotice('本页没有改动，没有保存');
         return;
       }
       const payload = sectionPayload(owned, parsed.config.root);
@@ -269,6 +284,7 @@ export function useConfigDraft(
       }
       setNotice(`保存失败（HTTP ${result.status}）${result.detail === '' ? '' : `：${result.detail}`}`);
     } finally {
+      endSelfSave(targetName);
       /* 只有还是当前这份配置时才放下 busy：换配置后由换配置那个 effect 负责 */
       if (generationRef.current === generation) {
         setBusy(false);
@@ -277,14 +293,17 @@ export function useConfigDraft(
   };
 
   /* Ctrl+S（全局广播）：只在有未保存改动时真的保存，避免对干净页面发无意义请求。
-     用 ref 拿最新的 save / dirty，监听器只注册一次。 */
+     现场从仓库读最新快照算脏：同一拍里输入框刚提交的值也要算进去。 */
   const saveRef = useRef(save);
   saveRef.current = save;
-  const dirtyHereRef = useRef(dirtyHere);
-  dirtyHereRef.current = dirtyHere;
   useEffect(() => {
     const onSaveRequest = () => {
-      if (dirtyHereRef.current) {
+      const snap = getDraftSnapshot(configNameRef.current);
+      const owned = sectionsRef.current;
+      const dirtyNow = owned.length > 0
+        ? snap.parseable && changedSections(snap.current, snap.baseline, owned).length > 0
+        : snap.text !== snap.baselineText;
+      if (dirtyNow) {
         void saveRef.current();
       }
     };
@@ -319,10 +338,22 @@ export function useConfigDraft(
 
   /** 保存成功后重新取一次 modifiedMs：下一次 If-Match 才是新的快照。 */
   const refreshModifiedMs = async (targetName: string) => {
-    const fresh = await backend.readConfig(targetName);
+    const fresh = await backendRef.current.readConfig(targetName);
     if (fresh !== null) {
       setDraftModifiedMs(targetName, fresh.modifiedMs);
     }
+  };
+
+  /** 放弃本页段的未保存改动：只回滚本页拥有的段，别页的草稿保留。 */
+  const discardOwned = () => {
+    const targetName = configNameRef.current;
+    if (targetName === '') {
+      return;
+    }
+    discardSections(targetName, sectionsRef.current);
+    setProblems([]);
+    setPending(null);
+    setNotice('已放弃本页未保存的改动');
   };
 
   /** 把刚保存的段应用到设备，返回要显示在页面上的提示（'' = 不用写）。 */
@@ -517,6 +548,7 @@ export function useConfigDraft(
     validate,
     save,
     reload,
+    discardOwned,
     reloadDevice,
     applyToRunning,
     confirmPending,

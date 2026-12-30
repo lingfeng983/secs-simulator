@@ -1,13 +1,13 @@
 /**
- * 设备运行状态的统一四态：停止 / 启动 / 离线 / 在线。
+ * 设备运行状态的统一四态：未启动 / 监听中 / 离线 / 在线。
  *
  * <p>后端有两层状态：{@code SessionState}（端口有没有打开）和
  * {@code EquipmentControlState}（链路与 GEM 控制状态）。界面按操作员关心的
  * 顺序把它们压成四档：</p>
  *
  * <ul>
- *   <li><b>停止</b>（灰）：端口没监听，主机连不上；</li>
- *   <li><b>启动</b>（灰）：端口已在监听，等主机 SELECT；</li>
+ *   <li><b>未启动</b>（灰）：端口没监听，主机连不上；</li>
+ *   <li><b>监听中</b>（灰）：端口已在监听，等主机 SELECT；</li>
  *   <li><b>离线</b>（黄）：HSMS 已连接（{@code COMMUNICATING}），但设备还没 ONLINE
  *       ——严格 GEM 下此时<b>不能</b>主动上报 S6F11 / S6F1；</li>
  *   <li><b>在线</b>（绿）：{@code ONLINE}，事件按规则正常发。</li>
@@ -66,8 +66,8 @@ export function deviceStatus(source: DeviceStatusSource): DeviceStatus {
 }
 
 export const DEVICE_STATUS_LABEL: Record<DeviceStatus, string> = {
-  stopped: '停止',
-  started: '启动',
+  stopped: '未启动',
+  started: '监听中',
   offline: '离线',
   online: '在线',
 };

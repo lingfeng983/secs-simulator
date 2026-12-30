@@ -99,23 +99,25 @@
 }
 
 /* 同一台设备的两个分支：配置区 / 运行区 */
+/* 配置区 / 运行区 是可点的跳转分支，但视觉上用纯文本链接而不是胶囊按钮，避免被当成状态徽标 */
 .command-branch {
   flex: 0 0 auto;
-  padding: 2px 7px;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: var(--surface);
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
   color: var(--muted);
   font-size: var(--fs-aux);
   line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-strong);
 }
 
 .command-branch:hover {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
   color: var(--accent);
+  text-decoration-color: var(--accent);
 }
 
 .command-label {
@@ -129,7 +131,9 @@
 
 .command-hint {
   color: var(--faint);
-  font: var(--fs-aux)/1.4 var(--font-mono);
+  font-size: var(--fs-aux);
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 .command-item.active .command-hint {

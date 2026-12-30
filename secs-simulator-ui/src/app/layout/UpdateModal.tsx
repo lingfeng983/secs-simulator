@@ -4,6 +4,7 @@ import type { ApiClient, UpdateAsset, UpdateDownloadResult, UpdateStatus } from 
 import { Modal } from '../../shared/ui/Modal';
 import { Icon } from '../../shared/ui/Icon';
 import { inDesktopShell, installUpdate, openExternal } from '../../shared/lib/tauri';
+import { formatBytes } from '../../shared/lib/format';
 
 export interface UpdateModalProps {
   open: boolean;
@@ -62,13 +63,7 @@ export function formatAssetSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
     return '';
   }
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${Math.round(bytes / 1024)} KB`;
-  }
-  return `${bytes} B`;
+  return formatBytes(bytes);
 }
 
 function pad2(value: number): string {

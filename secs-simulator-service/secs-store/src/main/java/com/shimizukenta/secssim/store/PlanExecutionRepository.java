@@ -100,6 +100,26 @@ public final class PlanExecutionRepository implements Closeable {
         enqueue(Objects.requireNonNull(fire, "fire"));
     }
 
+    /**
+     * 台账行与触发计数作为<strong>同一个队列元素</strong>入队。
+     *
+     * <p>分开两次 {@code offer} 时，写线程可能先 poll 走台账、在计数入队前就开始
+     * {@code drainTo} 并提交事务，导致「台账已落库、fire_count 还没落库」的中间态
+     * （在写锁被占用后释放、CPU 抢占等场景下稳定暴露）。合并成一个元素后，
+     * 两者要么同批同事务落库，要么队列满时一起丢弃。</p>
+     *
+     * @param execution 台账行
+     * @param fire      触发计数
+     */
+    public void appendWithFire(Execution execution, FireRecord fire) {
+        enqueue(new LedgerAndFire(Objects.requireNonNull(execution, "execution"),
+                Objects.requireNonNull(fire, "fire")));
+    }
+
+    /** 成对入队的台账与触发计数。 */
+    private record LedgerAndFire(Execution execution, FireRecord fire) {
+    }
+
     private void enqueue(Object item) {
         if (this.queue.offer(item)) {
             return;
@@ -159,6 +179,9 @@ public final class PlanExecutionRepository implements Closeable {
                 executions.add(execution);
             } else if (item instanceof FireRecord fire) {
                 fires.add(fire);
+            } else if (item instanceof LedgerAndFire pair) {
+                executions.add(pair.execution());
+                fires.add(pair.fire());
             }
         }
         if (executions.isEmpty() && fires.isEmpty()) {

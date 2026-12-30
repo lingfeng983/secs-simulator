@@ -311,16 +311,24 @@ export function isHostPhase(value: unknown): value is HostV2['phase'] {
  * 不该和报警红抢同一个视觉信号；故障信息由实例头动作按钮与错误行承担。
  * 调用方把返回值直接拼成 `tone-${tone}` / `conn-dot ${tone}`。</p>
  */
-export function hostPhaseTone(phase: HostV2['phase']): 'ok' | 'muted' {
-  return phase === 'CONNECTED' ? 'ok' : 'muted';
+export function hostPhaseTone(phase: HostV2['phase']): 'ok' | 'muted' | 'danger' {
+  return phase === 'CONNECTED' ? 'ok' : phase === 'FAILED' ? 'danger' : 'muted';
+}
+
+export function hostPhaseToneFor(host: Pick<HostV2, 'phase'> & Partial<Pick<HostV2, 'autoReconnect' | 'retryCount'>>): 'ok' | 'muted' | 'danger' {
+  return hostPhaseTone(host.phase);
 }
 
 const HOST_PHASE_LABELS: Record<HostV2['phase'], string> = {
   CONNECTED: '已连接',
   CONNECTING: '连接中',
   DISCONNECTED: '未连接',
-  FAILED: '重连中',
+  FAILED: '连接失败',
 };
+
+function isRetrying(host: Partial<Pick<HostV2, 'autoReconnect' | 'retryCount'>>): boolean {
+  return host.autoReconnect === true || (host.retryCount ?? 0) > 0;
+}
 
 /**
  * 主机相位 → 中文（四态，各自对应一个真实相位，不把中间态塞进「停止」）。
@@ -331,4 +339,15 @@ const HOST_PHASE_LABELS: Record<HostV2['phase'], string> = {
  */
 export function hostPhaseLabel(phase: HostV2['phase']): string {
   return HOST_PHASE_LABELS[phase];
+}
+
+/**
+ * 主机状态文案（带主机重连参数）：FAILED 且开了自动重连或已有重试次数才叫「重连中」，
+ * 没有开启自动重连的一次性连接失败如实显示「连接失败」。
+ */
+export function hostPhaseLabelFor(host: Pick<HostV2, 'phase'> & Partial<Pick<HostV2, 'autoReconnect' | 'retryCount'>>): string {
+  if (host.phase === 'FAILED') {
+    return isRetrying(host) ? '重连中' : '连接失败';
+  }
+  return HOST_PHASE_LABELS[host.phase];
 }

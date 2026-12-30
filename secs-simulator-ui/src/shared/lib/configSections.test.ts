@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG_SECTIONS, effectNote, sectionLabels, sectionPayload, sectionLabel } from './configSections';
+import { CONFIG_SECTIONS, effectNote, sectionLabels, sectionPayload, sectionLabel, sessionChangeIsHotOnly } from './configSections';
 
 const root = {
   session: { id: 'D1', port: 5000 },
@@ -116,5 +116,17 @@ describe('effectNote', () => {
 
   it('什么都没重置就不写提示（右下角已有保存 toast）', () => {
     expect(effectNote('hot', [], 0, 0)).toBe('');
+  });
+});
+
+describe('sessionChangeIsHotOnly', () => {
+  it('只改 timeouts / trace / id 判为热生效，改 port / deviceId / 其它段判为断链重建', () => {
+    const base = JSON.stringify({ id: 'D1', port: 5000, deviceId: 1, timeouts: { T3: 45 }, trace: { max: 100 } });
+    expect(sessionChangeIsHotOnly(base, base)).toBe(true);
+    expect(sessionChangeIsHotOnly(JSON.stringify({ id: 'D1-renamed', port: 5000, deviceId: 1, timeouts: { T3: 50 }, trace: { max: 200 } }), base)).toBe(true);
+    expect(sessionChangeIsHotOnly(JSON.stringify({ id: 'D1', port: 5001, deviceId: 1 }), base)).toBe(false);
+    expect(sessionChangeIsHotOnly(JSON.stringify({ id: 'D1', port: 5000, deviceId: 2 }), base)).toBe(false);
+    expect(sessionChangeIsHotOnly('not-json', base)).toBe(false);
+    expect(sessionChangeIsHotOnly('123', base)).toBe(false);
   });
 });

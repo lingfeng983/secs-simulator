@@ -59,8 +59,9 @@ describe('RuntimeEditPanel', () => {
     renderPanel({ catalog, pinSvidValue, unpinSvidValue: vi.fn(async () => 200) });
 
     await screen.findByText('TEMP');
+    await user.click(screen.getByRole('button', { name: '设定值' }));
     await user.type(screen.getByLabelText('SVID 3001 的设定值'), '12.5');
-    await user.click(screen.getByRole('button', { name: '设定' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(pinSvidValue).toHaveBeenCalledWith('dev-1', 3001, 12.5));
     /* 设定后重新拉目录，列表里的“已设定”才跟后端一致 */
@@ -73,8 +74,9 @@ describe('RuntimeEditPanel', () => {
     renderPanel({ catalog: vi.fn(async () => CATALOG), pinSvidValue, unpinSvidValue: vi.fn() });
 
     await screen.findByText('TEMP');
+    await user.click(screen.getByRole('button', { name: '设定值' }));
     await user.type(screen.getByLabelText('SVID 3001 的设定值'), 'abc');
-    await user.click(screen.getByRole('button', { name: '设定' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
     expect(pinSvidValue).not.toHaveBeenCalled();
     expect(notifier.error).toHaveBeenCalled();
@@ -108,9 +110,10 @@ describe('RuntimeEditPanel', () => {
     renderPanel({ catalog: vi.fn(async () => CATALOG), removeCatalogEntry, pinSvidValue: vi.fn(), unpinSvidValue: vi.fn() });
 
     await screen.findByText('TEMP');
-    await user.click(screen.getAllByRole('button', { name: '删' })[0]);
+    await user.click(screen.getAllByRole('button', { name: '删除' })[0]);
     expect(removeCatalogEntry).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '删除' }));
+    const buttons = screen.getAllByRole('button', { name: '删除' });
+    await user.click(buttons[buttons.length - 1]);
 
     await waitFor(() => expect(removeCatalogEntry).toHaveBeenCalledWith('dev-1', 'svid', 3001));
   });

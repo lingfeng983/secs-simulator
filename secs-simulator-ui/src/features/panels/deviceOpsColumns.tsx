@@ -185,25 +185,22 @@ export function deviceOpsColumns({
       },
     },
     {
-      key: 'role',
-      header: '角色',
-      sortValue: (row) => (row.hostSim ? '主机模拟' : '设备'),
-      render: (row) => (row.hostSim ? <span className="badge tone-info">主机模拟</span> : <span className="hint-inline">设备</span>),
-    },
-    {
       key: 'msgs',
+      className: 'col-throughput',
       header: '报文/分',
       sortValue: (row) => row.msgsPerMin,
       render: (row) => (row.msgsPerMin > 0 ? <strong>{row.msgsPerMin}</strong> : <span className="hint-inline">0</span>),
     },
     {
       key: 'events',
+      className: 'col-throughput',
       header: '事件/分',
       sortValue: (row) => row.s6f11PerMin,
       render: (row) => (row.s6f11PerMin > 0 ? <strong>{row.s6f11PerMin}</strong> : <span className="hint-inline">0</span>),
     },
     {
       key: 'emitted',
+      className: 'col-throughput',
       header: '已上报',
       sortValue: (row) => row.counters.emitted ?? 0,
       render: (row) => formatCount(row.counters.emitted),

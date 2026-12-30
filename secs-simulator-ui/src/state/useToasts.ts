@@ -22,7 +22,7 @@ const TIMEOUT: Record<ToastKind, number> = {
 };
 
 /** 同时最多显示几条；再多就顶掉最旧的。 */
-const MAX_VISIBLE = 4;
+const MAX_VISIBLE = 3;
 
 /** 通知接口：面板只管喊一声，呈现细节由宿主统一管。 */
 export interface Notifier {
@@ -50,9 +50,16 @@ export function useToasts(): Notifier {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(1);
   const timers = useRef(new Map<number, number>());
+  const idsByKey = useRef(new Map<string, number>());
 
   const dismiss = useCallback((id: number) => {
-    setToasts((previous) => previous.filter((toast) => toast.id !== id));
+    setToasts((previous) => {
+      const target = previous.find((toast) => toast.id === id);
+      if (target !== undefined && idsByKey.current.get(`${target.kind}|${target.title}`) === id) {
+        idsByKey.current.delete(`${target.kind}|${target.title}`);
+      }
+      return previous.filter((toast) => toast.id !== id);
+    });
     const timer = timers.current.get(id);
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -62,10 +69,21 @@ export function useToasts(): Notifier {
 
   const notify = useCallback(
     (kind: ToastKind, title: string, detail?: string) => {
-      const id = nextId.current;
-      nextId.current += 1;
+      const key = `${kind}|${title}`;
+      /* 同类型同标题的重复提示合并：刷新计时与补充说明，不再叠出一排「已保存」 */
+      const existingId = idsByKey.current.get(key);
+      const id = existingId ?? nextId.current;
+      if (existingId === undefined) {
+        nextId.current += 1;
+        idsByKey.current.set(key, id);
+      }
+      const oldTimer = timers.current.get(id);
+      if (oldTimer !== undefined) {
+        window.clearTimeout(oldTimer);
+      }
       setToasts((previous) => {
-        const next = [...previous, { id, kind, title, detail, at: Date.now() }];
+        const filtered = existingId === undefined ? previous : previous.filter((toast) => toast.id !== existingId);
+        const next = [...filtered, { id, kind, title, detail, at: Date.now() }];
         return next.length > MAX_VISIBLE ? next.slice(next.length - MAX_VISIBLE) : next;
       });
       const timer = window.setTimeout(() => dismiss(id), TIMEOUT[kind]);
@@ -80,6 +98,7 @@ export function useToasts(): Notifier {
       window.clearTimeout(timer);
     }
     timers.current.clear();
+    idsByKey.current.clear();
   }, []);
 
   /* 组件卸载时把定时器清干净：留着会对着已卸载的组件 setState */

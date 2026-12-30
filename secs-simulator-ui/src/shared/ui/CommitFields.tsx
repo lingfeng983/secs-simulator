@@ -59,6 +59,10 @@ export function TextField({ value, allowBlank = false, wide = false, placeholder
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           event.currentTarget.blur();
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+          /* React 的 keyDown 先于 window 上的快捷键监听触发：
+             先把输入框里还没失焦提交的草稿写进仓库，随后的 Ctrl+S 保存才拿得到新值 */
+          commit();
         }
       }}
     />
@@ -126,6 +130,10 @@ export function NumberField({ value, integer = false, step, list, title, onClear
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           event.currentTarget.blur();
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+          /* React 的 keyDown 先于 window 上的快捷键监听触发：
+             先把输入框里还没失焦提交的草稿写进仓库，随后的 Ctrl+S 保存才拿得到新值 */
+          commit();
         }
       }}
     />

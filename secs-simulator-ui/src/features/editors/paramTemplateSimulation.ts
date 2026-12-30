@@ -423,7 +423,7 @@ class ExpressionParser {
     const node = this.expression();
     this.spaces();
     if (this.pos !== this.src.length) {
-      throw new Error(`表达式尾部有多余内容: ${this.src.slice(this.pos)}`);
+      throw new Error(`表达式尾部有多余内容：${this.src.slice(this.pos)}`);
     }
     return node;
   }
@@ -565,7 +565,7 @@ class ExpressionParser {
         }
         const value = Number.parseFloat(this.src.slice(start, this.pos));
         if (!Number.isFinite(value)) {
-          throw new Error(`非法数字: ${this.src.slice(start, this.pos)}`);
+          throw new Error(`非法数字：${this.src.slice(start, this.pos)}`);
         }
         return () => value;
       }
@@ -620,7 +620,7 @@ class ExpressionParser {
       throw new Error(`${name} 至少需要 1 个参数`);
     }
     if (FIXED_ARITY[name] === undefined && !VARIADIC.has(name)) {
-      throw new Error(`未知函数: ${name}`);
+      throw new Error(`未知函数：${name}`);
     }
     return (env) => applyFunction(name, args.map((arg) => arg(env)));
   }

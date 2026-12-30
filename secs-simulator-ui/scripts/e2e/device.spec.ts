@@ -31,12 +31,12 @@ test('配置区·概览：设备定义摘要一眼读完', async ({ page }) => {
   await expect(table).toContainText('line1.json');
 });
 
-test('操作栏带监听端点：地址:端口 | DeviceID', async ({ page }) => {
+test('操作栏带监听端点：地址:端口 · Device ID', async ({ page }) => {
   await page.goto('/#/device/line1/runtime/plans');
   const tag = page.locator('.detail-bar .endpoint-tag');
   /* 监听地址取配置 session 段；没写 bindHost 时按后端默认的 0.0.0.0 */
   await expect(tag).toContainText('0.0.0.0:5000');
-  await expect(tag).toContainText('| 10');
+  await expect(tag).toContainText('Device ID 10');
 });
 
 test('配置区·连接配置：14 个字段，保存要确认重启会话', async ({ page }) => {

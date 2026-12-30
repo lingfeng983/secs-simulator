@@ -56,17 +56,22 @@ const INTERVAL = {
    * 所以不是停，而是降到 30 秒：数据还新鲜，后端少干 9 成的活。</p>
    */
   sessionDetailIdle: 30_000,
-  /** 审计：低频。 */
-  audit: 5000,
-  /** 工作台聚合：低频（与审计同节奏，但各自独立可调）。 */
-  overview: 5000,
+  /** 审计：非审计页只兜底（SSE / 手动刷新为主），审计页保持 5s。 */
+  audit: 60_000,
+  auditHot: 5_000,
+  /** 工作台聚合：低频兜底，非当前页不催；与配置目录/审计各自独立可调。 */
+  overview: 10_000,
   /** 配置目录：低频。 */
-  config: 5000,
+  config: 15_000,
 } as const;
 
 /** 明细轮询的间隔：设备页盯得紧，其它页面降到 20 秒。 */
 function detailIntervalOf(hot: boolean): number {
   return hot ? INTERVAL.sessionDetail : INTERVAL.sessionDetailIdle;
+}
+
+function auditIntervalOf(hot: boolean): number {
+  return hot ? INTERVAL.auditHot : INTERVAL.audit;
 }
 
 /** useBackend 的可选行为开关。 */
@@ -79,6 +84,8 @@ export interface BackendOptions {
    * 单页用法都不受影响）。</p>
    */
   sessionDetailHot?: boolean;
+  /** 当前是不是审计页：审计页 5s 兜底，其它页降到 60s（不拉空闲审计列表）。 */
+  auditHot?: boolean;
 }
 
 /**
@@ -238,6 +245,7 @@ export function useBackend(
 ): BackendController {
   /* 明细轮询的热度：设备页才需要 2 秒级的目录/事件刷新 */
   const sessionDetailHot = options?.sessionDetailHot ?? true;
+  const auditHot = options?.auditHot ?? false;
 
   const [health, setHealth] = useState<Health | null>(null);
   /** 后端不可达时的最后错误；空串 = 正常。全局横幅靠它。 */
@@ -262,6 +270,8 @@ export function useBackend(
   /** 明细轮询的热度也要一份镜像：调度器不能因为它变了就整体重跑。 */
   const sessionDetailHotRef = useRef(sessionDetailHot);
   sessionDetailHotRef.current = sessionDetailHot;
+  const auditHotRef = useRef(auditHot);
+  auditHotRef.current = auditHot;
 
   /* 轮询序号：请求可能叠 4 期（8s 超时 × 2s 节奏），过期响应既不能覆盖
      新快照，也不能把旧的失败写回 backendError（新一次已成功）。 */
@@ -428,6 +438,9 @@ export function useBackend(
         detailInterval = nextInterval;
         due.detail = sessionDetailHotRef.current ? now : now + nextInterval;
       }
+      if (auditHotRef.current) {
+        due.audit = Math.min(due.audit, now + INTERVAL.auditHot);
+      }
 
       /* 换设备了：立刻拉新设备的目录/事件计划，不等下一个节奏点 */
       const session = activeSessionRef.current;
@@ -446,8 +459,9 @@ export function useBackend(
         due.detail = now + detailInterval;
         void runResource('detail', () => refreshSessionDetail(activeSessionRef.current));
       }
+      const nextAuditInterval = auditIntervalOf(auditHotRef.current);
       if (now >= due.audit && !inFlightRef.current.audit) {
-        due.audit = now + INTERVAL.audit;
+        due.audit = now + nextAuditInterval;
         void runResource('audit', audit.refresh);
       }
       if (now >= due.config && !inFlightRef.current.config) {
@@ -567,7 +581,7 @@ export function useBackend(
           `${hot} 个已重启（连接标识未变的走热生效）；没生效的仍在用旧配置，回设备清单点「重启」重试`,
         );
       } else if (hot > 0) {
-        notifierRef.current.info(`配置已生效：${hot} 个会话已重启（连接标识未变的走热生效，主机不断连）`);
+        notifierRef.current.info(`配置已生效：${hot} 个会话已按新配置运行（未改连接标识的主机不断连）`);
       }
       await refreshSessions();
     },

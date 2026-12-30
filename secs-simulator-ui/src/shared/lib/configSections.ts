@@ -237,6 +237,36 @@ export function sectionsFromText(text: string): {
   return { ok: true, canonicals: allSectionCanonicals(parsed.config.root) };
 }
 
+/**
+ * session 段改动是否只涉及可热应用的参数（T3–T8 超时、Trace 容量）。
+ *
+ * <p>与后端 {@code ConfigSectionPatcher.sessionHotOnly} 同一判据：剔除
+ * {@code timeouts}、{@code trace} 与展示用 {@code id} 后，连接身份字段完全一致。
+ * 只改这些参数时保存直接热生效，不断链、不弹重启确认。</p>
+ */
+export function sessionChangeIsHotOnly(currentCanonical: string, baselineCanonical: string): boolean {
+  if (currentCanonical === baselineCanonical) {
+    return true;
+  }
+  try {
+    const current = objectOf(JSON.parse(currentCanonical));
+    const baseline = objectOf(JSON.parse(baselineCanonical));
+    if (current === null || baseline === null) {
+      return false;
+    }
+    const strip = (obj: JsonObject): JsonObject => {
+      const copy: JsonObject = { ...obj };
+      delete copy.id;
+      delete copy.timeouts;
+      delete copy.trace;
+      return copy;
+    };
+    return canonicalJson(strip(current)) === canonicalJson(strip(baseline));
+  } catch {
+    return false;
+  }
+}
+
 /** 某几段里，当前值与基线不同的那些（保持段声明顺序）。 */
 export function changedSections(
   current: Record<ConfigSectionName, string>,

@@ -114,6 +114,11 @@ export function useServerOps(client: ApiClient | null): ServerOps {
           return {
             sent: status.sent ?? 0,
             failed: status.failed ?? 0,
+            skipped: status.skipped ?? 0,
+            skippedDisabled: status.skippedDisabled ?? 0,
+            skippedOffline: status.skippedOffline ?? 0,
+            firstError: status.firstError,
+            firstErrorIndex: status.firstErrorIndex,
             durationMs: status.durationMs ?? 0,
             latencyP50: status.latencyP50 ?? 0,
             latencyP95: status.latencyP95 ?? 0,

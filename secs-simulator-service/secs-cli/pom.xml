@@ -81,6 +81,8 @@
               <mainClass>com.shimizukenta.secssim.cli.CliMain</mainClass>
               <buildArgs>
                 <buildArg>-H:+ReportExceptionStackTraces</buildArg>
+                <!-- sqlite-jdbc 通过 System.load 释放本地库：显式声明 native access，消除启动 stderr 4 行受限方法警告 -->
+                <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
                 <buildArg>-Dfile.encoding=UTF-8</buildArg>
                 <buildArg>-Os</buildArg>
                 <buildArg>-H:IncludeResources=defaults/.*</buildArg>

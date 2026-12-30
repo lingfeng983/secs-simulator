@@ -76,7 +76,7 @@ export function EquipmentForm({ root, edit, onPreviewSvid, onMutated, onSave, bu
             labelId={globalHintIds.labelId}
             helpId={globalHintIds.helpId}
           >
-            设备全局
+            设备全局（草稿保存）
           </HintTitle>
         </h3>
         {onSave !== undefined && (
@@ -97,6 +97,7 @@ export function EquipmentForm({ root, edit, onPreviewSvid, onMutated, onSave, bu
       <IdSpaceForm equipment={equipment} edit={edit} />
       <EventThrottleForm root={root} edit={edit} />
 
+      <div className="cfg-instant-section">
       <div className="template-head" style={{ marginTop: '1.25rem' }}>
         <h3
           aria-labelledby={unitHintIds.labelId}
@@ -107,7 +108,7 @@ export function EquipmentForm({ root, edit, onPreviewSvid, onMutated, onSave, bu
             labelId={unitHintIds.labelId}
             helpId={unitHintIds.helpId}
           >
-            单元
+            单元（立即生效）
           </HintTitle>
         </h3>
         {typeof units !== 'string' && (
@@ -122,7 +123,8 @@ export function EquipmentForm({ root, edit, onPreviewSvid, onMutated, onSave, bu
         )}
       </div>
       <p className="hint">
-        单元只保留标识信息（unitId / 名称 / 是否自动注入 UNIT_ID），新增、修改与删除都立即保存；
+        以下单元区与上方「设备全局」的保存方式不同：新增、行内修改与删除在确认后立即生效，不走顶部「保存」按钮。
+        单元只保留标识信息（unitId / 名称 / 是否自动注入 UNIT_ID）；
         单元里的变量、报告、事件到「变量配置」「事件与报告」页维护，避免同一份数据在几个地方填。
       </p>
       {typeof units === 'string' ? (
@@ -160,6 +162,7 @@ export function EquipmentForm({ root, edit, onPreviewSvid, onMutated, onSave, bu
           }}
         />
       )}
+      </div>
     </div>
   );
 }
@@ -285,7 +288,7 @@ function IdSpaceForm({ equipment, edit }: { equipment: JsonObject; edit: Edit })
     <div className="template-card">
       <div className="template-card-head">
         <span className="template-label">
-          <HintTitle text="绝对 ID = 段起点 + (单元位置-1) × 步长 + offset。每个单元内最大 offset 必须小于步长。">
+          <HintTitle text="绝对 ID = 段起点 +（单元位置 − 1）× 步长 + offset。每个单元内最大 offset 必须小于步长。">
             号段规划（idSpace）
           </HintTitle>
         </span>
@@ -321,7 +324,7 @@ function IdSpaceForm({ equipment, edit }: { equipment: JsonObject; edit: Edit })
           <div className="template-subhead">
             <span>保留号段（禁止占用）</span>
           </div>
-          {/* reserve 是 [起, 止] 数字对，schema 没有 id；用值拼 key 会在编辑时换 key，
+          {/* reserve 是 [起、止] 数字对，schema 没有 id；用值拼 key 会在编辑时换 key，
               所以按行位置做 key（增删都走 splice，位置即身份）。 */}
           {reserve.map((pair, index) => (
             <div className="form-row" key={index}>
@@ -366,7 +369,7 @@ function IdSpaceForm({ equipment, edit }: { equipment: JsonObject; edit: Edit })
                   </button>
                 </>
               ) : (
-                <p className="problems">reserve[{index}] 不是 [起, 止] 数组</p>
+                <p className="problems">reserve[{index}] 不是 [起、止] 数组</p>
               )}
             </div>
           ))}

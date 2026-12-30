@@ -492,9 +492,11 @@ paths:
         同一条报文/事件在服务端循环发送（消除 HTTP 往返失真）。后台执行，
         受理即回 202（带 accepted/running 与全 0 统计），真实统计随后用
         `GET /api/v1/sessions/{id}/burst` 取；同一会话同时只允许一个压测。
-        kind=message 需要 sml；kind=ceid 需要 ceid（走手动上报路径，不受
-        events.maxPerSec 限制）；kind=alarm 交替置位/清除。count 上限 5000，
-        intervalMs 上限 60000。总时长超预算时中止剩余条目（skipped/aborted）。
+        kind=message 需要 sml；kind=ceid 需要 ceid（走压测专用同步发送通道，带递增序号
+        避免同毫秒幂等去重，不受 events.maxPerSec 限制；GEM 非 ONLINE 或被 S2F37 禁用时
+        计入 skipped 并分列 skippedOffline/skippedDisabled，不虚报 sent）；
+        kind=alarm 交替置位/清除。count 上限 5000，intervalMs 上限 60000。
+        总时长超预算时中止剩余条目（计入 skipped/aborted）。
       parameters:
         - $ref: '#/components/parameters/SessionId'
       requestBody:
@@ -1091,8 +1093,9 @@ paths:
         请求体 {"sections":["plans","throttle"]}，段名与分段保存
         （PUT /api/v1/configs/{name}/sections）响应的 changed 一一对应。
         服务端以磁盘内容为准重新编译，再按段最小应用：只改事件计划 → 未改动的计划
-        保留启用态；设备模型段变化才做全量热重置；连接段（session）变化直接转重载
-        （断链重建，运行态全清）。sections 为空时幂等返回 200（effect=hot、changed=[]）。
+        保留启用态；设备模型段变化才做全量热重置；连接段（session）仅改 timeouts / trace
+        子键时原地热更新超时与 Trace 容量（不断链、不清运行态），改端口/绑定/Device ID 等
+        连接标识才转重载（断链重建，运行态全清）。sections 为空时幂等返回 200（effect=hot、changed=[]）。
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -2680,14 +2683,18 @@ components:
         accepted: { type: boolean, description: 后台任务已受理 }
         running: { type: boolean }
         count: { type: integer, description: 本次请求的循环次数 }
-        sent: { type: integer }
+        sent: { type: integer, description: 真实写入链路的条数（CEID 压测同步发送成功才计入） }
         failed: { type: integer }
-        skipped: { type: integer, description: 超出总时长预算而未执行 }
+        skipped: { type: integer, description: 未执行/未发送的跳过条数（超预算中止、离线跳过或 S2F37 禁用跳过） }
+        skippedDisabled: { type: integer, description: 因 CEID 被 S2F37 禁用而跳过的条数（可选，旧响应可缺省） }
+        skippedOffline: { type: integer, description: 因设备非 ONLINE 而跳过的条数（可选，旧响应可缺省） }
         aborted: { type: boolean, description: 是否因超预算中止 }
         durationMs: { type: integer, format: int64 }
-        latencyP50: { type: integer }
-        latencyP95: { type: integer }
-        latencyMax: { type: integer }
+        latencyP50: { type: number, description: 仅统计 sent 条目的延迟（毫秒，小数，纳秒计时换算） }
+        latencyP95: { type: number }
+        latencyMax: { type: number }
+        firstError: { type: string, description: 首条失败原因（无失败为空串） }
+        firstErrorIndex: { type: integer, description: 首条失败下标（无失败为 -1） }
     BurstStatus:
       description: GET /sessions/{id}/burst 的回包：运行中只有进度，结束后是最近一次统计
       allOf:

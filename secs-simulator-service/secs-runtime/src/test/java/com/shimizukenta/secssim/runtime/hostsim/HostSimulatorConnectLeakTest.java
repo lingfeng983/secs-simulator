@@ -30,12 +30,23 @@ class HostSimulatorConnectLeakTest {
                 new HostRepository.HostView("host-leak", "泄漏", "127.0.0.1", port, 1,
                         null, null, null, false, "", 1L, 0L, 0L),
                 null);
+        java.util.concurrent.atomic.AtomicReference<String> errorSeenAtPhaseChange =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        sim.onPhase((id, phase) -> {
+            if (phase == HostSimulator.HostLinkPhase.FAILED) {
+                errorSeenAtPhaseChange.set(sim.lastError());
+            }
+        });
 
         assertThrows(IOException.class, sim::connect, "连不上必须抛 IOException");
 
         assertEquals(0, sim.liveOpenerCount(), "建链失败后不得留下等待通信建立的线程");
         assertEquals(0, openerThreads(), "不得残留 hostsim-connect-* 线程");
         assertEquals(HostSimulator.HostLinkPhase.FAILED, sim.phase(), "失败相位必须落到位");
+        org.junit.jupiter.api.Assertions.assertFalse(sim.lastError().isBlank(),
+                "失败原因必须写入 lastError（评审 P2-2）");
+        org.junit.jupiter.api.Assertions.assertEquals(sim.lastError(), errorSeenAtPhaseChange.get(),
+                "相位通知发出时 lastError 必须已写好，前端收到 SSE 立即拉取才能读到原因");
     }
 
     /** 当前存活的建链等待线程数（按线程名找，模拟现场排查手法）。 */

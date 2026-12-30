@@ -192,6 +192,13 @@ function Find-Banned([string]$text, [switch]$BareOnly) {
         }
     }
 
+    # 中文句子里混入半角逗号/分号/括号/冒号：单独作为一类违规项提示
+    if (-not $BareOnly) {
+        if ($text -match '[一-龥][,;]|[,;][一-龥]|[一-龥]:(?![\d/])|\([一-龥][一-龥\s·/]*\)') {
+            $hits.Add('半角标点')
+        }
+    }
+
     return $hits
 }
 
@@ -263,6 +270,6 @@ foreach ($violation in ($violations | Sort-Object File, Line)) {
     Write-Host ("  {0}:{1}: [{2}] {3}" -f $violation.File, $violation.Line, $violation.Words, $violation.Snippet)
 }
 Write-Host ''
-Write-Host '改法：换成"用户能做的事/能看到的结果"，不写实现细节。'
+Write-Host '改法：换成"用户能做的事/能看到的结果"，不写实现细节；中文句子的逗号、分号、括号、冒号用全角。'
 if ($Fix) { exit 0 }
 exit 1

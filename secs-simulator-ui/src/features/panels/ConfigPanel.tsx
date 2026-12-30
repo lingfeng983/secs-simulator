@@ -154,7 +154,7 @@ export function ConfigPanel({ backend, sessionId, configName: configNameOverride
     setLocalNotice(
       newTemplate === 'bare'
         ? `已新建 ${name}，改完点「保存」才会写入文件`
-        : `已新建 ${name}（内置模板: ${newTemplate}），照着改参数后点「保存」`,
+        : `已新建 ${name}（内置模板：${newTemplate}），照着改参数后点「保存」`,
     );
   };
 

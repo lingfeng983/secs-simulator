@@ -88,7 +88,7 @@ export function AuditPanel({ backend, notifier }: PanelBaseProps): JSX.Element {
   return (
     <Panel id="panel-audit" title="审计" headless>
       {notAdmin ? (
-        <p className="hint">审计只对管理员开放;当前账号角色是「{health?.role}」。找管理员查操作留痕。</p>
+        <p className="hint">审计只对管理员开放；当前账号角色是「{health?.role}」。找管理员查操作留痕。</p>
       ) : (
         <>
           {auditError !== '' && (

@@ -35,7 +35,7 @@ export function useConfigCommands({
       try {
         const status = await client.createConfig(name, templateId);
         if (status === 201) {
-          const kind = templateId && templateId !== 'bare' ? `（模板: ${templateId}）` : '';
+          const kind = templateId && templateId !== 'bare' ? `（模板：${templateId}）` : '';
           notifierRef.current.success(`已新建 ${name}${kind}，改完点「保存」才会写入文件`);
         } else if (status === 409) {
           notifierRef.current.warn('已经有同名的配置了，直接从上面选它来改');

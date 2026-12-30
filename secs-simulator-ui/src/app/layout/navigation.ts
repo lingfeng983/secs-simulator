@@ -67,7 +67,7 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
       {
         id: 'host-templates',
         label: '主机模板',
-        description: 'Trace / 采集方案包,新建主机时套用',
+        description: 'Trace / 采集方案包，新建主机时套用',
         icon: 'hostsim',
         route: { name: 'host-templates' },
       },
@@ -81,7 +81,7 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
       {
         id: 'svid-templates',
         label: '参数模板',
-        description: '参数变化逻辑库,所有设备共享;设备配置时从中选择复制',
+        description: '参数变化逻辑库，所有设备共享；设备配置时从中选择复制',
         icon: 'param',
         route: { name: 'svid-templates' },
       },

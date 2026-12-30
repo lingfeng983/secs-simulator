@@ -447,6 +447,16 @@ class PlanExecutorTest {
                     repo.appendFire(new PlanExecutionRepository.FireRecord(
                             DEVICE, planId, succeeded, error));
                 }
+
+                @Override
+                public void commitWithFire(PlanExecutionRepository.Execution execution,
+                                           PlanExecutionRepository.FireRecord fire) {
+                    if (fire == null) {
+                        repo.append(execution);
+                    } else {
+                        repo.appendWithFire(execution, fire);
+                    }
+                }
             };
             PlanExecutor executor = new PlanExecutor(DEVICE, sink);
             long start = System.nanoTime();

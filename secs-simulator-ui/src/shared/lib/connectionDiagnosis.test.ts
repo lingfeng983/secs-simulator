@@ -87,3 +87,21 @@ describe('diagnose', () => {
     expect(steps[2].next).not.toContain('设备编号');
   });
 });
+
+describe('diagnose 徽标与故障底色标记', () => {
+  it('正常步徽标为正常，等待步为待前置项完成，单纯未启动不算故障红卡，真失败才是卡在这里', () => {
+    const offline = diagnose(input({ state: 'CLOSED', phase: 'STOPPED', controlState: 'OFFLINE', hasPeer: false }));
+    expect(offline[0].badge).toBe('未启动');
+    expect(offline[0].fault).toBe(false);
+    expect(offline[1].badge).toBe('待前置项完成');
+    expect(offline[1].fault).toBe(false);
+
+    const healthy = diagnose(input());
+    expect(healthy.map((s) => s.badge)).toEqual(['正常', '正常', '正常', '正常']);
+    expect(healthy.every((s) => !s.fault)).toBe(true);
+
+    const failed = diagnose(input({ phase: 'FAILED', controlState: '', hasPeer: false, lastError: 'Address already in use' }));
+    expect(failed[1].badge).toBe('卡在这里');
+    expect(failed[1].fault).toBe(true);
+  });
+});

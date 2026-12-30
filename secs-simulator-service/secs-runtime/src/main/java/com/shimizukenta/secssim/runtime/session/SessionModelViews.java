@@ -12,11 +12,18 @@ import com.shimizukenta.secssim.core.context.ContextTable;
 final class SessionModelViews {
 
     private final HsmsSessionRuntime host;
-    private final TraceLimits traceLimits;
+    private volatile TraceLimits traceLimits;
 
     SessionModelViews(HsmsSessionRuntime host, TraceLimits traceLimits) {
         this.host = host;
         this.traceLimits = traceLimits;
+    }
+
+    /** Trace 容量上限热更新（不断链，不清正在跑的采集计划以外的运行态）。 */
+    void traceLimits(TraceLimits next) {
+        this.traceLimits = next == null ? TraceLimits.DEFAULTS : next;
+        this.host.tracePump.traceLimits(this.traceLimits.maxTracesOrDefault(),
+                this.traceLimits.maxSvidCountOrDefault());
     }
 
     /**

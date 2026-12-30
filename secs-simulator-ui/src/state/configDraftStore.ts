@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { ConfigSectionName } from '../api';
-import { PAGE_SECTIONS, emptySectionCanonicals, sectionsFromText } from '../shared/lib/configSections';
+import { PAGE_SECTIONS, emptySectionCanonicals, sectionPayload, sectionsFromText } from '../shared/lib/configSections';
+import { parseConfigDocument } from '../features/editors/templateConfig';
 
 /**
  * 配置草稿的共享仓库（2026-11-18 P0）。
@@ -380,9 +381,126 @@ export function markAllSaved(name: string, submittedText: string): void {
   });
 }
 
-/** 保存后拿到新的 modifiedMs（下一次 If-Match 用它）；不动正文。 */
-export function setDraftModifiedMs(name: string, modifiedMs: number | null): void {
-  commit(name, { modifiedMs });
+/** 保存后拿到新的 modifiedMs（下一次 If-Match 用它）；给了 baselineText 一并刷新磁盘基线原文。 */
+export function setDraftModifiedMs(name: string, modifiedMs: number | null, baselineText?: string): void {
+  commit(name, baselineText === undefined ? { modifiedMs } : { modifiedMs, baselineText });
+}
+
+/**
+ * 放弃指定段的本页未保存改动：把这些段恢复为磁盘基线里的值，其它段的草稿保留。
+ */
+export function discardSections(name: string, sections: readonly ConfigSectionName[]): void {
+  const entry = entries.get(name);
+  if (entry === undefined || entry.snapshot.status !== 'ready') {
+    return;
+  }
+  const current = parseConfigDocument(entry.snapshot.text);
+  const baseline = parseConfigDocument(entry.snapshot.baselineText);
+  if (!current.ok || !baseline.ok) {
+    /* 原文坏了时没法按段精准回滚，退回整份磁盘原文 */
+    setDraftText(name, entry.snapshot.baselineText);
+    return;
+  }
+  const patch = sectionPayload(sections, baseline.config.root);
+  for (const [section, value] of Object.entries(patch)) {
+    applySectionValue(current.config.root, section as ConfigSectionName, value);
+  }
+  setDraftText(name, JSON.stringify(current.config.root, null, 2));
+}
+
+/** 把一段的提交载荷写回配置根对象（discardSections 用）。 */
+function applySectionValue(root: Record<string, unknown>, section: ConfigSectionName, value: unknown): void {
+  if (section === 'session') {
+    root.session = value;
+    return;
+  }
+  if (section === 'cycle') {
+    root.cycle = value;
+    return;
+  }
+  if (section === 'constants' || section === 'context') {
+    root[section === 'context' ? 'context' : 'equipment'] = section === 'context'
+      ? value
+      : { ...((root.equipment ?? {}) as Record<string, unknown>), constants: value };
+    return;
+  }
+  if (section === 'plans' || section === 'throttle') {
+    const events = { ...((root.events ?? {}) as Record<string, unknown>) };
+    if (section === 'plans') {
+      events.plans = value;
+    } else if (value !== null && typeof value === 'object') {
+      Object.assign(events, value);
+    }
+    root.events = events;
+    return;
+  }
+  const equipment = { ...((root.equipment ?? {}) as Record<string, unknown>) };
+  const currentUnits = Array.isArray(equipment.units) ? equipment.units as Array<Record<string, unknown>> : [];
+  if (section === 'structure') {
+    const incoming = (value ?? {}) as Record<string, unknown>;
+    const incomingUnits = Array.isArray(incoming.units) ? incoming.units as Array<Record<string, unknown>> : [];
+    /* 结构只拥有 unitId/name/injectUnitId：回滚时保留当前单元里的 svids/reports 等其它页草稿 */
+    const merged = incomingUnits.map((baseUnit) => {
+      const existing = currentUnits.find((unit) => unit.unitId === baseUnit.unitId);
+      return { ...(existing ?? {}), ...baseUnit };
+    });
+    equipment.name = incoming.name;
+    equipment.idSpace = incoming.idSpace;
+    equipment.units = merged;
+    root.equipment = equipment;
+    return;
+  }
+  /* svids / reports / ceids：把各单元对应字段恢复为基线值，其它字段不动 */
+  if (value !== null && typeof value === 'object') {
+    const payload = value as Record<string, unknown>;
+    const field = section === 'svids' ? 'svids' : section === 'reports' ? 'reports' : section === 'ceids' ? 'ceids' : null;
+    const payloadUnits = Array.isArray(payload.units) ? payload.units as Array<Record<string, unknown>> : [];
+    if (field !== null) {
+      equipment.units = currentUnits.map((unit) => {
+        const fromBase = payloadUnits.find((item) => item.unitId === unit.unitId);
+        return fromBase === undefined ? unit : { ...unit, [field]: fromBase[field] };
+      });
+    }
+    if ('globalSvids' in payload) equipment.globalSvids = payload.globalSvids;
+    if ('globalCeids' in payload) equipment.globalCeids = payload.globalCeids;
+    root.equipment = equipment;
+  }
+}
+
+/* ---------- 本端自写保护：保存请求与随后 SSE 回声之间别让外部更新误判 ---------- */
+const selfSaveCounts = new Map<string, number>();
+const selfSaveWaiters = new Map<string, Array<() => void>>();
+
+/** 标记一次本端配置写入开始。 */
+export function beginSelfSave(name: string): void {
+  selfSaveCounts.set(name, (selfSaveCounts.get(name) ?? 0) + 1);
+}
+
+/** 标记一次本端配置写入结束（含其生效动作）；结束时唤醒等待者。 */
+export function endSelfSave(name: string): void {
+  const next = (selfSaveCounts.get(name) ?? 1) - 1;
+  if (next > 0) {
+    selfSaveCounts.set(name, next);
+    return;
+  }
+  selfSaveCounts.delete(name);
+  const waiters = selfSaveWaiters.get(name) ?? [];
+  selfSaveWaiters.delete(name);
+  for (const resolve of waiters) {
+    resolve();
+  }
+}
+
+/** 等待当前在途的本端自写完成；没有在途写入立即返回。 */
+export function waitForSelfSave(name: string): Promise<void> {
+  if ((selfSaveCounts.get(name) ?? 0) === 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const list = selfSaveWaiters.get(name) ?? [];
+    list.push(resolve);
+    selfSaveWaiters.set(name, list);
+  });
 }
 
 /** 订阅一份草稿（页面用）。 */

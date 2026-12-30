@@ -240,7 +240,7 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 | `DELETE /api/v1/configs/{name}` | 删除设备（软删，先停掉它的会话） |
 | `PUT /api/v1/configs/{name}/sections` | 按段保存配置（支持 `If-Match`） |
 | `POST /api/v1/configs/{name}/validate` | 只校验不落盘，回 `{"valid":bool,"problems":[...]}` |
-| `POST /api/v2/devices/{id}/apply-sections` | 把刚落盘的配置段应用到这台设备（分段生效） |
+| `POST /api/v2/devices/{id}/apply-sections` | 把刚落盘的配置段应用到这台设备（热段直接生效；session 仅改超时/Trace 时不断链热更新） |
 | `GET/PUT /api/v1/ui/regions` | 设备/主机的区域分组（落 config.db，与设备配置同库备份） |
 | `GET /api/v1/config-templates` | 内置设备模板目录（新建设备时的模板清单） |
 | `GET/POST /api/v1/templates` | 设备模板列表（内置 + 自定义）/ 新建自定义模板 |
@@ -278,7 +278,8 @@ READY mode=integrated http=53466 utf8=true sessions=1 hsms=5000 work=C:\Users\..
 - **先校验再原子落盘**：校验判据与真实启动路径一致（解析 → 编译设备模型 → 建模板图），不过则原文件一个字节不动；
   写盘先写临时文件再整体替换。`GET` 返回 `modifiedMs`，`PUT`/分段保存可带 `If-Match`，别人先存过就回 409。
 - **分段保存**：界面按「链接 / 结构 / 曲线与变量 / 事件与报告 / 计划」分区编辑，`PUT .../sections` 只写回改动段，
-  再 `POST /api/v2/devices/{id}/apply-sections` 切运行态。改配置不会让已在跑的会话自动改变，存完要「重载」或「应用分段」。
+  再 `POST /api/v2/devices/{id}/apply-sections` 切运行态。改配置不会让已在跑的会话自动改变，存完要「重载」或「应用分段」；
+  连接段里仅改超时（T3–T8）或 Trace 容量会原地热更新、不断开主机连接，改端口/绑定地址/Device ID 才断链重建。
 - **断开 ≠ 销毁**：`link/disconnect` 只断链路（会话、端口、运行态都留着），`DELETE /api/v2/devices/{id}` 才释放端口并清运行态；
   设备实体与配置**永不**被链路操作删除。
 - **报文日志**：全量追加到 `<work-dir>/logs/messages.jsonl`（方向统一按设备视角记），并按**对象**拆成两份：

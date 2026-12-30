@@ -494,6 +494,33 @@ public final class ConfigSectionPatcher {
         return text != null && !text.isEmpty() && text.charAt(0) == '\uFEFF' ? text.substring(1) : text;
     }
 
+    /**
+     * session 段改动是否只涉及可热应用项（timeouts / trace）或非身份的 id。
+     *
+     * <p>端口、绑定地址、Device ID、seed、protocol、secs1 任一变化都仍需断链重建。</p>
+     */
+    static boolean sessionHotOnly(String oldText, String nextText) {
+        JsonHub left = reconnectSessionView(parseRoot(oldText).get("session"));
+        JsonHub right = reconnectSessionView(parseRoot(nextText).get("session"));
+        return canonical(left).equals(canonical(right));
+    }
+
+    /** 去掉可热更新/非身份键后的 session 视图。 */
+    private static JsonHub reconnectSessionView(JsonHub session) {
+        if (session == null || !session.isObject()) {
+            return nodeOrNull(session);
+        }
+        JsonHubBuilder b = JsonHub.getBuilder();
+        List<JsonObjectPair> pairs = new ArrayList<>();
+        for (JsonString key : session.keySet()) {
+            String name = key.unescaped();
+            if (!"id".equals(name) && !"timeouts".equals(name) && !"trace".equals(name)) {
+                pairs.add(b.pair(name, session.get(name)));
+            }
+        }
+        return b.object(pairs);
+    }
+
     /** 规范 JSON：键排序、数组保序 —— 用来判定"这一段到底变没变"。 */
     static String canonical(JsonHub node) {
         if (node == null || node.isNull()) {

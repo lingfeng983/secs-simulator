@@ -94,6 +94,30 @@ class HostAndExecutionStoreTest {
     }
 
     /**
+     * appendWithFire 把台账与计数作为一个队列元素入队：
+     * 即使查询端一看到台账落库就立刻检查计数，也绝读不到「有台账无计数」的中间态。
+     */
+    @Test
+    void appendWithFireLandsLedgerAndCounterAtomically() throws Exception {
+        try (Db db = Db.open(this.workDir);
+             PlanExecutionRepository repo = new PlanExecutionRepository(db)) {
+            RuntimeStateRepository runtime = new RuntimeStateRepository(db);
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < 50; i++) {
+                repo.appendWithFire(
+                        new PlanExecutionRepository.Execution("devAtomic", "pa", 2001,
+                                "devAtomic|pa|" + i, false, now + i, now + i, "SENT", "[]", "[]", ""),
+                        new PlanExecutionRepository.FireRecord("devAtomic", "pa", true, ""));
+            }
+            com.shimizukenta.secssim.testsupport.Await.until("devAtomic 50 行台账落库", 2_500, 50,
+                    () -> repo.query("devAtomic", null, null, true, 100).size() == 50);
+            List<RuntimeStateRepository.PlanStateRow> states = runtime.planStates("devAtomic");
+            assertEquals(1, states.size());
+            assertEquals(50, states.get(0).fireCount(), "台账可见时 fire_count 必须已同批落库");
+        }
+    }
+
+    /**
      * fire 计数与台账共用一条异步队列：批内按 (deviceId, planId) 聚合后一次 upsert，
      * 发送线程既不 INSERT 台账也不抢写锁。
      */

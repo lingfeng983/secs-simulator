@@ -55,17 +55,16 @@ export function OnboardingGuide({
 
   const hasDevice = rows.length > 0;
   const started = rows.some((row) => deviceStatus(row) !== 'stopped');
-  const connected = rows.some((row) => {
-    const status = deviceStatus(row);
-    return status === 'offline' || status === 'online';
-  });
+  /* 主机连上后设备是「离线」，还不能上报事件——这一步必须等用户点「上线」到 ONLINE 才完成 */
+  const connected = rows.some((row) => deviceStatus(row) === 'online');
   if (hasDevice && started && connected) {
-    /* 三步都走完了：引导自己退场 */
     return null;
   }
   const firstStopped = rows.find(
     (row) => deviceStatus(row) === 'stopped' && (row.config ?? '') !== '',
   );
+  const firstOffline = rows.find((row) => deviceStatus(row) === 'offline');
+  const linkedButOffline = !connected && firstOffline !== undefined;
 
   const dismiss = () => {
     try {
@@ -103,7 +102,7 @@ export function OnboardingGuide({
           <div className="onboarding-body">
             <p className="onboarding-step-title">启动设备</p>
             <p className="onboarding-step-text">
-              启动后设备开始监听端口，等主机连上来。清单里状态从「停止」变成「启动」。
+              启动后设备开始监听端口，等主机连上来。清单里状态从「未启动」变成「监听中」。
             </p>
             {!started && firstStopped !== undefined && (
               <button
@@ -120,13 +119,16 @@ export function OnboardingGuide({
         <li className={connected ? 'done' : 'todo'}>
           <span className="onboarding-index" aria-hidden="true">3</span>
           <div className="onboarding-body">
-            <p className="onboarding-step-title">让主机连上来</p>
+            <p className="onboarding-step-title">{linkedButOffline ? '让设备上线' : '让主机连上来'}</p>
             <p className="onboarding-step-text">
-              在「主机清单」里新建一台主机，端口填这台设备的端口，连接后设备变成「离线」，
-              再点「上线」就能正常上报事件。
+              {linkedButOffline
+                ? '主机已经连上设备，当前设备状态是「离线」（离线时不能上报事件）。点下方按钮进入设备页点「上线」，状态变成「在线」后本引导即完成。'
+                : '在「主机清单」里新建一台主机，端口填这台设备的端口，连接后设备变成「离线」，再点「上线」就能正常上报事件。'}
             </p>
             {!connected && goTo !== undefined && (
-              <button type="button" onClick={() => goTo('hosts')}>去主机清单</button>
+              linkedButOffline
+                ? <button type="button" className="primary" onClick={() => goTo(`device-open:${firstOffline.id}`)}>去上线</button>
+                : <button type="button" onClick={() => goTo('hosts')}>去主机清单</button>
             )}
           </div>
         </li>

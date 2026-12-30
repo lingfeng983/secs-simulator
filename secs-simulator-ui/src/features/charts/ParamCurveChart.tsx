@@ -1,3 +1,4 @@
+import { niceScale } from './niceScale';
 import { useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { formatSimTime, formatSimValue, type SimSample } from '../editors/paramTemplateSimulation';
@@ -80,7 +81,8 @@ export function ParamCurveChart({
     const area = samples.length === 0
       ? ''
       : `${line} L${x(samples[samples.length - 1].tMs).toFixed(2)},${baseline} L${x(samples[0].tMs).toFixed(2)},${baseline} Z`;
-    const yTicks = Array.from({ length: 5 }, (_, index) => max - ((max - min) * index) / 4);
+    const nice = niceScale(min, max, 4);
+    const yTicks = [...nice.values].reverse();
     const xTicks = Array.from({ length: 6 }, (_, index) => (durationMs * index) / 5);
     return { x, y, line, area, baseline, yTicks, xTicks };
   }, [samples, durationMs]);

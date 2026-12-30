@@ -440,9 +440,18 @@ public final class HostSimulator {
         HsmsConnectionTarget current = this.target;
         SessionProtocol proto = this.protocol;
 
-        SecsCommunicator comm = proto.isSecs1()
-                ? HostProtocolOpener.openSecs1(current, this.secs1Options)
-                : HostProtocolOpener.openHsms(current);
+        SecsCommunicator comm;
+        try {
+            comm = proto.isSecs1()
+                    ? HostProtocolOpener.openSecs1(current, this.secs1Options)
+                    : HostProtocolOpener.openHsms(current);
+        } catch (IOException | RuntimeException e) {
+            /* 建通信器阶段就失败（例如参数/地址异常）：同样要落 FAILED 与 lastError，
+               不能停在 CONNECTING 且错误列一片空白 */
+            String message = "主机连接失败: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+            this.failConnect(null, message, e instanceof Exception ex ? ex : new IOException(message, e));
+            throw e;
+        }
         comm.addSecsMessageReceiveListener(this::onPrimary);
         /* 链路相位的事件源（设计 §2.4.2）：communicatable 是唯一权威 */
         comm.addSecsCommunicatableStateChangeListener(communicatable -> {
@@ -527,18 +536,22 @@ public final class HostSimulator {
         /* 建链等待线程必须收回来：它挂在 openAndWaitUntilCommunicating() 里，
            不打断就永远占着一条线程（autoReconnect 每轮退避漏一条）。 */
         this.interruptOpener();
-        try {
-            comm.close();
-        } catch (IOException | RuntimeException e) {
-            Log.warn("关闭建链失败的连接出错: " + this.hostId + ": " + e);
-        } finally {
-            if (this.communicator == comm) {
-                this.communicator = null;
+        if (comm != null) {
+            try {
+                comm.close();
+            } catch (IOException | RuntimeException e) {
+                Log.warn("关闭建链失败的连接出错: " + this.hostId + ": " + e);
+            } finally {
+                if (this.communicator == comm) {
+                    this.communicator = null;
+                }
             }
         }
         this.open.set(false);
-        this.changePhase(HostLinkPhase.FAILED);
+        /* 先写 lastError 再切相位：相位切换会同步触发 SSE host-link 推送，
+           前端收到推送立刻拉状态时读到的必须是带原因的版本（否则显示「重连中」且错误为空） */
         this.lastError = message;
+        this.changePhase(HostLinkPhase.FAILED);
         if (cause != null) {
             Log.warn("主机 " + this.hostId + " 建链失败: " + message);
         }

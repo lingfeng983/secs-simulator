@@ -19,6 +19,9 @@ export interface DiagnosisStep {
   detail: string;
   /** 下一步做什么；这一步已经通过时为空。 */
   next: string;
+  /** 徽标文案与是否按故障红渲染：用户主动未启动只是「未启动」，不是故障。 */
+  badge: string;
+  fault: boolean;
   /** 这一步能直接点的动作；没有就留空。 */
   action: 'start' | 'relisten' | 'hosts' | 'online' | '';
 }
@@ -41,6 +44,25 @@ export interface DiagnosisInput {
   /** 这台设备配置的设备编号（device-id）。 */
   deviceId: number;
 }
+
+/** 给每一步补徽标文案与故障标记：单纯「未启动」与前置未完成不标红。 */
+function withBadge(step: StepDraft): DiagnosisStep {
+  if (step.status === 'ok') {
+    return { ...step, badge: '正常', fault: false };
+  }
+  if (step.status === 'wait') {
+    return { ...step, badge: '待前置项完成', fault: false };
+  }
+  const benignNotStarted = step.key === 'started'
+    && (step.detail === '设备还没有启动'
+      || (!step.detail.includes('启动失败') && step.detail !== '设备没有在跑（当前：正在启动）' && !step.detail.includes('，')));
+  if (benignNotStarted) {
+    return { ...step, badge: '未启动', fault: false };
+  }
+  return { ...step, badge: '卡在这里', fault: true };
+}
+
+type StepDraft = Omit<DiagnosisStep, 'badge' | 'fault'>;
 
 /** 会话状态的中文说法。 */
 function sessionStateLabel(state: string): string {
@@ -73,11 +95,11 @@ function sessionStateLabel(state: string): string {
 export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
   const running = input.state === 'OPEN' || input.state === 'OPENING';
 
-  const started: DiagnosisStep = running
-    ? { key: 'started', title: '设备已启动', status: 'ok', detail: '设备在跑', next: '', action: '' }
+  const started: StepDraft = running
+    ? { key: 'started', title: '设备启动', status: 'ok', detail: '设备在跑', next: '', action: '' }
     : {
       key: 'started',
-      title: '设备已启动',
+      title: '设备启动',
       status: 'fail',
       detail: input.hasSession
         ? `设备没有在跑（当前：${sessionStateLabel(input.state)}${input.lastError === '' ? '' : `，${input.lastError}`}）`
@@ -87,11 +109,11 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
     };
 
   const listeningOk = running && (input.phase === 'LISTENING' || input.phase === 'CONNECTED');
-  let listening: DiagnosisStep;
+  let listening: StepDraft;
   if (!running) {
     listening = {
       key: 'listening',
-      title: '端口在监听',
+      title: '端口监听',
       status: 'wait',
       detail: '设备启动后才会去监听端口',
       next: '先完成上一步',
@@ -100,7 +122,7 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
   } else if (listeningOk) {
     listening = {
       key: 'listening',
-      title: '端口在监听',
+      title: '端口监听',
       status: 'ok',
       detail: `正在监听端口 ${input.port}`,
       next: '',
@@ -109,7 +131,7 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
   } else if (input.phase === 'STARTING') {
     listening = {
       key: 'listening',
-      title: '端口在监听',
+      title: '端口监听',
       status: 'wait',
       detail: '正在绑定端口',
       next: '稍等一下再点「刷新」',
@@ -118,7 +140,7 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
   } else if (input.phase === 'FAILED') {
     listening = {
       key: 'listening',
-      title: '端口在监听',
+      title: '端口监听',
       status: 'fail',
       detail: `端口 ${input.port} 没绑上${input.lastError === '' ? '' : `：${input.lastError}`}`,
       next: `端口可能被别的程序占用：停掉占用端口 ${input.port} 的程序后点「重新监听」，或换一个新端口后重载这台设备`,
@@ -127,7 +149,7 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
   } else {
     listening = {
       key: 'listening',
-      title: '端口在监听',
+      title: '端口监听',
       status: 'fail',
       detail: input.phase === '' ? '读不到端口监听状态' : `端口 ${input.port} 没有在监听`,
       next: '点「重新监听」重新绑定端口',
@@ -136,31 +158,31 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
   }
 
   const connectedOk = listeningOk && (input.phase === 'CONNECTED' || input.hasPeer);
-  const connected: DiagnosisStep = !listeningOk
+  const connected: StepDraft = !listeningOk
     ? {
       key: 'connected',
-      title: '主机已连接',
+      title: '主机连接',
       status: 'wait',
       detail: '端口监听起来之后，主机才连得上',
       next: '先完成上一步',
       action: '',
     }
     : connectedOk
-      ? { key: 'connected', title: '主机已连接', status: 'ok', detail: '主机已建立连接', next: '', action: '' }
+      ? { key: 'connected', title: '主机连接', status: 'ok', detail: '主机已建立连接', next: '', action: '' }
       : {
         key: 'connected',
-        title: '主机已连接',
+        title: '主机连接',
         status: 'fail',
         detail: '还没有主机连上来',
         next: `在「主机清单」里新建一台主机：地址填这台设备所在的机器，端口 ${input.port}${input.deviceId > 0 ? `，设备编号 ${input.deviceId}` : ''}；确认主机侧填的与这里一致`,
         action: 'hosts',
       };
 
-  let online: DiagnosisStep;
+  let online: StepDraft;
   if (input.controlState === 'ONLINE') {
     online = {
       key: 'online',
-      title: '设备在线',
+      title: '设备上线',
       status: 'ok',
       detail: '设备在线，事件与报警会正常上报',
       next: '',
@@ -169,7 +191,7 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
   } else if (!connectedOk) {
     online = {
       key: 'online',
-      title: '设备在线',
+      title: '设备上线',
       status: 'wait',
       detail: '主机连上之后才能上线',
       next: '先完成上一步',
@@ -178,7 +200,7 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
   } else {
     online = {
       key: 'online',
-      title: '设备在线',
+      title: '设备上线',
       status: 'fail',
       detail: input.controlState === 'COMMUNICATING' ? '主机已连上，但设备还没上线' : '设备当前是离线',
       next: '让主机发上线请求，或点「上线」',
@@ -186,5 +208,5 @@ export function diagnose(input: DiagnosisInput): DiagnosisStep[] {
     };
   }
 
-  return [started, listening, connected, online];
+  return [started, listening, connected, online].map(withBadge);
 }

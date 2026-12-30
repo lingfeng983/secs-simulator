@@ -110,6 +110,14 @@
 
 /* 行内校验错误（名称重名 / 端口重复）：挂在控件列下方，标题列留空，
    两列栅格不被撑乱；错误出现时该行自动变成"标题 + 控件 + 一行红字"。 */
+.field-constraint {
+  grid-column: 2;
+  margin-top: -0.1rem;
+  color: var(--muted);
+  font-size: var(--fs-aux);
+  line-height: 1.45;
+}
+
 .modal-field-error {
   grid-column: 2;
   margin-top: -0.15rem;
@@ -129,7 +137,8 @@
     text-align: left;
   }
 
-  .modal-field-error {
+  .modal-field-error,
+  .field-constraint {
     grid-column: 1;
   }
 }

@@ -55,4 +55,40 @@ describe('useToasts · 引用稳定', () => {
     expect(hook.result.current.error).toBe(error);
     hook.unmount();
   });
+
+  it('同类型同标题重复提示合并成一条并刷新补充说明，不同标题各自保留', async () => {
+    const hook = renderHook(() => useToasts());
+    const n = hook.result.current;
+    actSync(() => n.error('连不上后端', '第一次'));
+    actSync(() => n.error('连不上后端', '第二次'));
+    actSync(() => n.success('连不上后端'));
+    await flush();
+
+    expect(hook.result.current.toasts).toHaveLength(2);
+    const err = hook.result.current.toasts.find((t) => t.kind === 'error');
+    expect(err?.detail).toBe('第二次');
+    /* dismiss 后再弹同标题会生成新提示 */
+    if (err !== undefined) {
+      actSync(() => n.dismiss(err.id));
+    }
+    expect(hook.result.current.toasts).toHaveLength(1);
+    hook.unmount();
+  });
+
+  it('同时最多保留 3 条提示，超出顶掉最旧的；dismissAll 清空', async () => {
+    const hook = renderHook(() => useToasts());
+    const n = hook.result.current;
+    actSync(() => {
+      n.info('第1条');
+      n.info('第2条');
+      n.info('第3条');
+      n.info('第4条');
+      n.info('第5条');
+    });
+    await flush();
+    expect(hook.result.current.toasts.map((t) => t.title)).toEqual(['第3条', '第4条', '第5条']);
+    actSync(() => n.dismissAll());
+    expect(hook.result.current.toasts).toHaveLength(0);
+    hook.unmount();
+  });
 });

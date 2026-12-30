@@ -228,9 +228,9 @@ export function TemplatePage({ backend, notifier }: PanelBaseProps): JSX.Element
     { key: 'label', header: '名称', sortValue: (row) => row.label },
     { key: 'source', header: '来源', width: '80px', sortValue: (row) => row.source ?? '', render: (row) => <span className={`badge ${row.source === 'builtin' ? 'tone-muted' : 'tone-info'}`}>{row.source === 'builtin' ? '内置' : '自定义'}</span> },
     { key: 'description', header: '说明', sortValue: (row) => row.description },
-    { key: 'actions', header: '操作', width: '120px', render: (row) => (
+    { key: 'actions', header: '操作', width: '150px', render: (row) => (
       <div className="row-actions">
-        <button type="button" onClick={() => void openEditor(row)} disabled={busy}>编辑</button>
+        <button type="button" onClick={() => void openEditor(row)} disabled={busy}>{row.source === 'builtin' ? '查看 / 另存' : '编辑'}</button>
         {row.source !== 'builtin' && <button type="button" className="danger" disabled={busy} onClick={() => setDeleteId(row.id)}>删除</button>}
       </div>
     ) },
@@ -260,9 +260,9 @@ export function TemplatePage({ backend, notifier }: PanelBaseProps): JSX.Element
           toolbarEnd={<button type="button" className="primary" disabled={busy || client === null} onClick={() => void openEditor()}>＋ 新建模板</button>} />
       )}
 
-      <Modal open={editor !== null} title={creating ? '新建设备模板' : `编辑设备模板 · ${editor?.id ?? ''}`}
+      <Modal open={editor !== null} title={creating ? '新建设备模板' : builtin ? `查看设备模板 · ${editor?.id ?? ''}（可另存）` : `编辑设备模板 · ${editor?.id ?? ''}`}
         hint="各页修改汇总到同一份模板，点底部「保存」后才生效；已创建的设备不会随模板改变。"
-        onClose={requestClose} width="min(1240px, 96vw)"
+        onClose={requestClose} width="min(1560px, 97vw)"
         footer={
           <>
             <span className="hint-inline template-editor-status" role="status">{busy ? '处理中…' : creating ? '尚未创建' : dirty ? '有未保存改动' : builtin ? '内置模板 · 只能另存' : '已保存'}</span>

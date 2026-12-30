@@ -198,6 +198,12 @@ function executions(): unknown[] {
  */
 export async function mockApi(page: Page): Promise<MockState> {
   const state = initialState();
+  /* 分段保存与整份保存共用同一份内存原文：保存后再读能拿到新内容与新修改时间。 */
+  const savedConfigTexts = new Map<string, string>();
+  const savedConfigModMs = new Map<string, number>();
+  const baseConfigText = (name: string): string => name.startsWith('line2')
+    ? CONFIG_TEXT.replace('"port": 5000', '"port": 5001')
+    : CONFIG_TEXT;
 
   /* 无头 Chromium 里 showSaveFilePicker 存在但没有真实对话框：
      统一去掉，让导出走"浏览器下载"这条可断言的回退路径。 */
@@ -499,16 +505,62 @@ export async function mockApi(page: Page): Promise<MockState> {
       state.sessions = state.sessions.filter((item) => `${item.id}.json` !== name);
       return ok({ ok: true, name });
     }
+    if (/^\/api\/v1\/configs\/[^/]+\/sections$/.test(path) && method === 'PUT') {
+      const name = decodeURIComponent(path.split('/')[4] ?? '');
+      const body = request.postDataJSON() as { sections?: Record<string, unknown> } | null;
+      const sections = body?.sections ?? {};
+      const oldText = savedConfigTexts.get(name) ?? baseConfigText(name);
+      const doc = JSON.parse(oldText) as Record<string, unknown>;
+      for (const [key, value] of Object.entries(sections)) {
+        doc[key] = value;
+      }
+      const nextText = JSON.stringify(doc, null, 2);
+      const stripSession = (text: string): string => {
+        const parsed = (JSON.parse(text) as { session?: Record<string, unknown> }).session ?? {};
+        const copy = { ...parsed };
+        delete copy.id;
+        delete copy.timeouts;
+        delete copy.trace;
+        return JSON.stringify(copy);
+      };
+      const changed = Object.keys(sections);
+      const sessionHot = changed.includes('session') && stripSession(nextText) === stripSession(oldText);
+      const nonHot = changed.some((key) => key === 'session' ? !sessionHot : ['structure', 'svids', 'reports', 'ceids'].includes(key));
+      savedConfigTexts.set(name, nextText);
+      savedConfigModMs.set(name, (savedConfigModMs.get(name) ?? 1) + 1);
+      return ok({
+        ok: true,
+        revision: 1,
+        modifiedMs: savedConfigModMs.get(name),
+        changed,
+        effect: nonHot ? 'reconnect' : 'hot',
+      });
+    }
     if (/^\/api\/v1\/configs\/[^/]+$/.test(path)) {
       if (method === 'GET') {
         const name = decodeURIComponent(path.split('/').pop() ?? '');
-        /* line2 的配置端口与总览里的 5001 对齐，端口列读配置也不会串台 */
-        const text = name.startsWith('line2')
-          ? CONFIG_TEXT.replace('"port": 5000', '"port": 5001')
-          : CONFIG_TEXT;
-        return ok({ name, text, modifiedMs: 1 });
+        const text = savedConfigTexts.get(name) ?? baseConfigText(name);
+        return ok({ name, text, modifiedMs: savedConfigModMs.get(name) ?? 1 });
+      }
+      if (method === 'PUT') {
+        const name = decodeURIComponent(path.split('/').pop() ?? '');
+        const body = request.postDataJSON() as string | null;
+        if (typeof body === 'string') {
+          savedConfigTexts.set(name, body);
+        } else if (request.postData() !== null) {
+          savedConfigTexts.set(name, request.postData() as string);
+        }
+        savedConfigModMs.set(name, (savedConfigModMs.get(name) ?? 1) + 1);
+        return ok({ ok: true, modifiedMs: savedConfigModMs.get(name) });
       }
       return ok({ ok: true });
+    }
+    if (path.endsWith('/apply-sections') && method === 'POST') {
+      const body = request.postDataJSON() as { sections?: string[] } | null;
+      return ok({
+        ok: true, effect: 'hot', changed: body?.sections ?? [],
+        reset: [], preserved: [], plansKept: 0, pinsDropped: 0,
+      });
     }
     if (/^\/api\/v1\/configs\/[^/]+\/validate$/.test(path)) {
       return ok({ ok: true, valid: true, problems: [] });

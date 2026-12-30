@@ -560,13 +560,15 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
   return (
     /* 标题行已删：新建/批量这些页面级动作统一落在表格工具条上，一页只有"一行操作 + 一张表" */
     <Panel id="panel-sessions" title="设备与会话" headless>
-      <OnboardingGuide
-        rows={rows}
-        busy={batchBusy}
-        onCreateDemo={() => void createDemoDevices()}
-        onStartDevice={(config) => void backend.createSession(config)}
-        goTo={goTo}
-      />
+      {(backend.backendError ?? '') === '' && (
+        <OnboardingGuide
+          rows={rows}
+          busy={batchBusy}
+          onCreateDemo={() => void createDemoDevices()}
+          onStartDevice={(config) => void backend.createSession(config)}
+          goTo={goTo}
+        />
+      )}
       <DataTable
         tableKey="sessions"
         tableLabel="设备清单"
@@ -574,11 +576,13 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
         rows={visible}
         rowKey={(row) => (row.configOnly !== undefined ? `config:${row.configOnly}` : row.id)}
         searchPlaceholder="搜索设备名 / 会话 id / 状态"
-        /* 首轮清单还没回来：显示骨架。轮询刷新期间 sessionsReady 恒为 true，不会闪。 */
-        loading={!backend.sessionsReady}
-        error={backend.sessionsError
-          ? { message: `读不到设备清单：${backend.sessionsError}`, onRetry: () => void backend.refreshSessions() }
-          : undefined}
+        /* 首轮清单还没回来且后端可达才显示骨架；后端不可达不播假加载骨架 */
+        loading={!backend.sessionsReady && (backend.backendError ?? '') === ''}
+        error={(backend.backendError ?? '') !== ''
+          ? { message: '连不上后端，设备清单暂时读不到', onRetry: () => void backend.refreshAll() }
+          : backend.sessionsError
+            ? { message: `读不到设备清单：${backend.sessionsError}`, onRetry: () => void backend.refreshSessions() }
+            : undefined}
         /* 会话列已从表格里去掉，但仍要能按会话 id 搜到这台设备：
            搜索文本自己拼，顺带把中文状态（在线/离线…）也纳进来。 */
         searchText={(row) => [
@@ -629,7 +633,7 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
             notifier.success(`已按配置导入 ${done} 个会话`, tail);
           }
         }}
-        emptyText="暂无设备:点「新建设备」创建;已保存的设备会显示为「停止」状态,点「启动」开始"
+        emptyText="暂无设备：点「新建设备」创建；已保存的设备会显示为「未启动」状态，点「启动」开始监听"
         defaultSort={{ key: 'device', direction: 'asc' }}
         toolbar={
           <>
@@ -676,16 +680,16 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
               type="button"
               className="primary"
               onClick={openCreate}
-              disabled={batchBusy}
-              title="新增设备：填写连接信息并选择设备模板"
+              disabled={batchBusy || (backend.backendError ?? '') !== ''}
+              title={(backend.backendError ?? '') !== '' ? '后端未连通，恢复后才能新建设备' : '新增设备：填写连接信息并选择设备模板'}
             >
               新建设备
             </button>
             <button
               type="button"
               onClick={() => void createDemoDevices()}
-              disabled={batchBusy}
-              title="用内置演示配置建一台设备：名字与端口自动避开已占用的，只保存不启动"
+              disabled={batchBusy || (backend.backendError ?? '') !== ''}
+              title={(backend.backendError ?? '') !== '' ? '后端未连通，恢复后才能创建演示设备' : '用内置演示配置建一台设备：名字与端口自动避开已占用的，只保存不启动'}
             >
               创建演示设备
             </button>
@@ -750,7 +754,6 @@ export function DeviceOpsPanel({ backend, notifier, goTo, regions }: PanelBasePr
           { header: '状态', value: (row) => DEVICE_STATUS_LABEL[deviceStatus(row)] },
           { header: '会话状态', value: (row) => row.state },
           { header: '控制状态', value: (row) => controlStateLabel(row.controlState) },
-          { header: '角色', value: (row) => (row.hostSim ? '主机模拟' : '设备') },
           { header: '单元', value: (row) => row.units },
           { header: '报文/分钟', value: (row) => row.msgsPerMin },
           { header: '事件/分钟', value: (row) => row.s6f11PerMin },

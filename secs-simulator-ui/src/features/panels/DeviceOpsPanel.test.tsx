@@ -106,8 +106,8 @@ describe('DeviceOpsPanel 渲染契约', () => {
     expect(html).not.toContain('>会话</th>');
     /* 状态筛选改成四态下拉（启动 / 停止 / 离线 / 在线），不再是三个按钮 */
     expect(html).toContain('按状态筛选设备');
-    expect(html).toContain('<option value="started">启动</option>');
-    expect(html).toContain('<option value="stopped">停止</option>');
+    expect(html).toContain('<option value="started">监听中</option>');
+    expect(html).toContain('<option value="stopped">未启动</option>');
     expect(html).toContain('<option value="offline">离线</option>');
     expect(html).toContain('<option value="online">在线</option>');
     /* 表头与内容一律左对齐：列上不再有 align-right / align-center */

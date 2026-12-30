@@ -45,7 +45,7 @@ public final class HsmsSessionRuntime implements SessionRuntime {
     private static final long RATE_WINDOW_MS = 1_000L;
     private static final int DEFAULT_MAX_EVENTS_PER_SEC = 50;
 
-    final SessionSpec spec;
+    volatile SessionSpec spec;
     /** 设备模型：热生效时可整体替换（改单元/变量不再需要重建连接）。 */
     volatile ResolvedEquipment model;
     private final ValueStore store;
@@ -60,7 +60,7 @@ public final class HsmsSessionRuntime implements SessionRuntime {
     final HostReportTable hostReports = new HostReportTable();
 
     /** Trace（S2F23）容量限制，来自 session.trace 配置段。 */
-    private final TraceLimits traceLimits;
+    private volatile TraceLimits traceLimits;
     /** S6F11 组装器：随设备模型热替换。 */
     volatile S6F11Assembler assembler;
 
@@ -742,6 +742,20 @@ public final class HsmsSessionRuntime implements SessionRuntime {
         this.eventReporter.emit(ceid, null);
     }
 
+    /**
+     * 压测专用 CEID 触发：同步发送、唯一序号幂等键，返回真实发出或跳过原因。
+     *
+     * @param ceid 采集事件号
+     * @param seq  全局递增的压测条目序号（避免同毫秒撞幂等键）
+     */
+    public CeidBurstOutcome emitCeidBurst(int ceid, long seq) throws IOException {
+        /* GEM 离线时 S6F11 本来就不该上链路：在这里直接挡住，未挂编排执行器的测试/演示路径也适用 */
+        if (this.control.state() != com.shimizukenta.secssim.app.session.EquipmentControlState.ONLINE) {
+            return CeidBurstOutcome.SKIPPED_OFFLINE;
+        }
+        return this.eventReporter.emitBurst(ceid, seq);
+    }
+
     /** 调度器触发：带计划身份，效果只施加该计划。 */
     void emitCeid(int ceid, String planId) throws IOException {
         this.eventReporter.emit(ceid, planId);
@@ -750,6 +764,26 @@ public final class HsmsSessionRuntime implements SessionRuntime {
     /** 单步试跑计划（v2 runtime/plans/{planId}/step）；计划不存在或发送失败抛 IOException。 */
     public void stepPlan(String planId) throws IOException {
         this.eventReporter.step(planId);
+    }
+
+    /** 当前会话参数快照（热更新超时/Trace 后会同步刷新）。 */
+    public SessionSpec sessionSpec() {
+        return this.spec;
+    }
+
+    /** 热应用连接段中的非断链参数（T3–T8 超时、Trace 容量），主机连接与运行态全部保留。 */
+    public void applySessionHot(com.shimizukenta.secssim.app.session.HsmsTimeouts timeouts, TraceLimits traceLimits) {
+        synchronized (this.pumpLock) {
+            TraceLimits nextLimits = traceLimits == null ? TraceLimits.DEFAULTS : traceLimits;
+            com.shimizukenta.secssim.app.session.HsmsTimeouts nextTimeouts =
+                    timeouts == null ? com.shimizukenta.secssim.app.session.HsmsTimeouts.DEFAULTS : timeouts;
+            this.spec = new SessionSpec(this.spec.id(), this.spec.passive(), this.spec.bindHost(), this.spec.port(),
+                    this.spec.deviceId(), this.spec.seed(), this.spec.equipment(), nextTimeouts,
+                    nextLimits, this.spec.protocol(), this.spec.secs1());
+            this.traceLimits = nextLimits;
+            this.connector.applyHotSession(nextTimeouts, nextLimits);
+            this.modelViews.traceLimits(nextLimits);
+        }
     }
 
     /**

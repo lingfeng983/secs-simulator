@@ -52,6 +52,22 @@ public final class PlanExecutor {
         void recordFire(String planId, boolean succeeded, String error);
 
         /**
+         * 台账与非 dry-run 触发计数一起交付（生产实现合并成同一队列元素入队，保证同批落库）。
+         *
+         * <p>默认退化为先 {@code commit} 再 {@code recordFire}，内存测试桩无需覆写。</p>
+         *
+         * @param execution 台账行
+         * @param fire      触发计数；为 {@code null} 表示本次不计 fire（如 dryRun）
+         */
+        default void commitWithFire(PlanExecutionRepository.Execution execution,
+                                    PlanExecutionRepository.FireRecord fire) {
+            commit(execution);
+            if (fire != null) {
+                recordFire(fire.planId(), fire.succeeded(), fire.error());
+            }
+        }
+
+        /**
          * 发布一条 {@code plan-fired} 通知（由装配层做 200ms 合并节流）。
          *
          * @param payloadJson 单条执行摘要（JSON 对象文本）
@@ -148,6 +164,66 @@ public final class PlanExecutor {
     }
 
     /**
+     * 压测触发：在调用线程（压测后台线程，非事件心跳线程）同步发送。
+     *
+     * <p>与常规触发的两点区别：</p>
+     * <ul>
+     *   <li>幂等键带每次压测唯一的 {@code seq}，且不写入 60 秒幂等预留表——
+     *       零间隔连发同 CEID 时不会撞键被静默吞掉；</li>
+     *   <li>同步调用 {@code comm.send} 而不走 ACK 队列——压测线程本来就是后台线程，
+     *       同步等待 W 回复（或同步写完 socket）既能让延迟统计反映真实往返，
+     *       也能避免瞬时几千条把 ACK 队列塞满后丢失。</li>
+     * </ul>
+     *
+     * @return 实际发出 / 离线跳过（台账均已记录）
+     * @throws IOException 组装或发送失败（失败台账已记，由压测统计 failed 计数）
+     */
+    public CeidBurstOutcome burst(EventPlan plan, String planId, int ceid, long atMs, long seq,
+                                  Dependencies deps) throws IOException {
+        String ledgerPlanId = planId == null ? "manual" : planId;
+        String key = this.deviceId + "|" + ledgerPlanId + "|" + ceid + "|" + atMs + "|burst|" + seq;
+
+        if (deps.comm() == null || !deps.online()) {
+            commit(key, ledgerPlanId, ceid, atMs, false, Status.SKIPPED,
+                    "[]", "[]", "设备离线（压测未发送）", "device-offline");
+            return CeidBurstOutcome.SKIPPED_OFFLINE;
+        }
+
+        List<PlanAction> actions = plan.hasCustomActions() ? plan.actions() : List.of(PlanAction.s6f11());
+        List<String> messages = new ArrayList<>();
+        int sent = 0;
+        int failed = 0;
+        String lastError = "";
+        for (PlanAction action : actions) {
+            long t0 = System.nanoTime();
+            try {
+                SmlParser.Message message = resolve(action, ceid, atMs, deps);
+                deps.comm().send(message.stream(), message.function(), message.wbit(), message.body());
+                long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+                messages.add(messageEntry(action.kind(), message.stream(), message.function(),
+                        message.wbit(), elapsedMs, "", ""));
+                sent++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                failed++;
+                lastError = "发送被中断";
+                messages.add(failedEntry(action.kind(), lastError));
+            } catch (Exception e) {
+                failed++;
+                lastError = e.getMessage() == null ? e.toString() : e.getMessage();
+                messages.add(failedEntry(action.kind(), lastError));
+            }
+        }
+        Status status = failed == 0 ? Status.SENT : (sent > 0 ? Status.PARTIAL : Status.FAILED);
+        commit(key, ledgerPlanId, ceid, atMs, false, status,
+                messages.toString(), "[]", lastError, lastError);
+        if (sent == 0 || failed > 0) {
+            throw new IOException(lastError.isEmpty() ? "压测发送未成功" : lastError);
+        }
+        return CeidBurstOutcome.SENT;
+    }
+
+    /**
      * 单步试跑：走完整执行器，台账 {@code dry_run=1}、幂等键追加
      * {@code |step|<seq>}；不计 fire_count、不推进调度倒计时（设计 §2.5）。
      */
@@ -231,7 +307,7 @@ public final class PlanExecutor {
                 SmlParser.Message message = resolve(action, ceid, buildAtMs, deps);
                 send(deps.comm(), message, ledgerPlanId, ceid, scheduledAt, dryRun);
                 messages.add(messageEntry(action.kind(), message.stream(), message.function(),
-                        message.wbit(), startedAt, "", ""));
+                        message.wbit(), System.currentTimeMillis() - startedAt, "", ""));
                 sent++;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -336,23 +412,23 @@ public final class PlanExecutor {
                         String error, String fireError) {
         PlanExecutionRepository.Execution ledger = execution(key, planId, ceid, atMs, dryRun,
                 status, messagesJson, effectsJson, error);
-        this.sink.commit(ledger);
-        if (!dryRun) {
-            this.sink.recordFire(planId, status == Status.SENT, fireError);
-        }
+        PlanExecutionRepository.FireRecord fire = dryRun ? null
+                : new PlanExecutionRepository.FireRecord(this.deviceId, planId,
+                        status == Status.SENT, fireError == null ? "" : fireError);
+        this.sink.commitWithFire(ledger, fire);
         /* FAILED 立即推，其余交给装配层的 200ms 合并窗口（设计 §2.4.3） */
         this.sink.publish(noticePayload(ledger), status == Status.FAILED);
     }
 
     private static String messageEntry(String kind, int stream, int function, boolean wbit,
-                                       long startedAt, String note, String ack) {
+                                       long elapsedMs, String note, String ack) {
         StringBuilder sb = new StringBuilder("{");
         sb.append("\"kind\":\"").append(kind).append('"')
                 .append(",\"stream\":").append(stream)
                 .append(",\"function\":").append(function)
                 .append(",\"wbit\":").append(wbit)
                 .append(",\"sentAt\":").append(System.currentTimeMillis())
-                .append(",\"elapsedMs\":").append(System.currentTimeMillis() - startedAt);
+                .append(",\"elapsedMs\":").append(elapsedMs);
         if (!ack.isEmpty()) {
             sb.append(",\"ack\":\"").append(escape(ack)).append('"');
         }

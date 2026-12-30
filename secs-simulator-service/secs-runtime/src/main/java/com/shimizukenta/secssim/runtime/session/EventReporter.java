@@ -168,31 +168,8 @@ final class EventReporter {
            计划动作列表为空时执行器发送默认 S6F11,语义与 2.x 一致 */
         PlanExecutor executor = this.planExecutor;
         if (executor != null) {
-            EventPlan firedPlan = null;
-            for (EventPlan plan : this.schedule.get().plans()) {
-                if (plan.ceid() != ceid) {
-                    continue;
-                }
-                if (planId != null && !plan.id().equals(planId)) {
-                    continue;
-                }
-                firedPlan = plan;
-                break;
-            }
-            /* 找不到计划(手动触发/编排表漂移)时按无动作 = 默认 S6F11 处理 */
-            EventPlan effective = firedPlan != null ? firedPlan
-                    : new EventPlan(planId == null ? "manual" : planId, ceid,
-                            new com.shimizukenta.secssim.core.event.Trigger.Periodic(60_000L, 0L));
-            /*
-             * 台账/幂等键上的计划标识：手动触发（planId 为 null）必须落到"实际匹配到的那条计划"上。
-             * 否则两次手动触发（不同 CEID）在同一毫秒会撞上同一个幂等键 deviceId|manual|atMs，
-             * 后一条被静默丢弃 —— 现场就是"点了两个启动事件，只有第一个上报了"，
-             * 两份采集计划里第二份永远等不到它的启动 CEID。没有匹配计划时按 CEID 兜底区分。
-             */
-            String ledgerPlanId = planId != null
-                    ? planId
-                    : (firedPlan != null ? firedPlan.id() : "manual-" + ceid);
-            executor.execute(effective, ledgerPlanId, ceid, atMs, comm, this.onlineCheck.getAsBoolean(),
+            ManualTarget target = this.resolveManualPlan(ceid, planId);
+            executor.execute(target.plan(), target.ledgerPlanId(), ceid, atMs, comm, this.onlineCheck.getAsBoolean(),
                     (ceidArg, atMsArg) -> this.assembler.get().build(ceidArg, atMsArg),
                     this.wbit.getAsBoolean());
             this.publishS6f11Notice(ceid, planId);
@@ -252,6 +229,72 @@ final class EventReporter {
             this.wbitDropped.incrementAndGet();
             throw new IOException("S6F11 发送队列已满: " + ceid, e);
         }
+    }
+
+    private record ManualTarget(EventPlan plan, String ledgerPlanId) {
+    }
+
+    /** 手动/压测触发对应的计划与台账标识（与幂等键区分规则保持一致）。 */
+    private ManualTarget resolveManualPlan(int ceid, String planId) {
+        EventPlan firedPlan = null;
+        for (EventPlan plan : this.schedule.get().plans()) {
+            if (plan.ceid() != ceid) {
+                continue;
+            }
+            if (planId != null && !plan.id().equals(planId)) {
+                continue;
+            }
+            firedPlan = plan;
+            break;
+        }
+        EventPlan effective = firedPlan != null ? firedPlan
+                : new EventPlan(planId == null ? "manual" : planId, ceid,
+                        new com.shimizukenta.secssim.core.event.Trigger.Periodic(60_000L, 0L));
+        String ledgerPlanId = planId != null
+                ? planId
+                : (firedPlan != null ? firedPlan.id() : "manual-" + ceid);
+        return new ManualTarget(effective, ledgerPlanId);
+    }
+
+    /**
+     * 压测专用触发（{@code BurstRunner} 的后台线程同步调用）。
+     *
+     * <p>不走手动触发的同毫秒幂等键（每次带递增 {@code seq}），也不入 ACK 队列；
+     * S2F37 禁用与设备非 ONLINE 分别返回跳过结果，不虚报成 sent。</p>
+     */
+    CeidBurstOutcome emitBurst(int ceid, long seq) throws IOException {
+        SecsCommunicator comm = this.communicator.get();
+        if (comm == null || !this.onlineCheck.getAsBoolean()) {
+            return CeidBurstOutcome.SKIPPED_OFFLINE;
+        }
+        if (!this.ceidEnabled.test(ceid)) {
+            this.recordSkipped.run();
+            return CeidBurstOutcome.SKIPPED_DISABLED;
+        }
+
+        ManualTarget target = this.resolveManualPlan(ceid, null);
+        PlanExecutor executor = this.planExecutor;
+        if (executor != null) {
+            return executor.burst(target.plan(), target.ledgerPlanId(), ceid,
+                    this.clock.getAsLong(), seq,
+                    new PlanExecutor.Dependencies(comm, true,
+                            (ceidArg, atMsArg) -> this.assembler.get().build(ceidArg, atMsArg),
+                            this.wbit.getAsBoolean()));
+        }
+
+        Secs2 body;
+        try {
+            body = this.assembler.get().build(ceid, this.clock.getAsLong());
+            comm.send(6, 11, this.wbit.getAsBoolean(), body);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("压测发送 S6F11 被中断: " + ceid, e);
+        } catch (Exception e) {
+            throw new IOException("压测发送 S6F11 失败: " + ceid, e);
+        }
+        this.emitted.incrementAndGet();
+        this.recordFire.run();
+        return CeidBurstOutcome.SENT;
     }
 
     /**

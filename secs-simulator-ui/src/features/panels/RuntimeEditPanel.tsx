@@ -91,6 +91,8 @@ export function RuntimeEditPanel({ backend, notifier, sessionId }: PanelBaseProp
   const [deleting, setDeleting] = useState<RuntimeRow | null>(null);
   /** 每行的「设定值」输入；不预填，点了设定才写。 */
   const [pinDrafts, setPinDrafts] = useState<Record<number, string>>({});
+  /** 正在进入「设定值」编辑态的 SVID 行：只有这一行显示输入框与保存/取消。 */
+  const [pinEditingId, setPinEditingId] = useState<number | null>(null);
 
   const reload = useCallback(async () => {
     if (client === null || sessionId === '') {
@@ -124,7 +126,7 @@ export function RuntimeEditPanel({ backend, notifier, sessionId }: PanelBaseProp
         id: item.svid,
         slot: item.slot,
         owner: item.owner,
-        detail: `${item.type}${item.unit === '' ? '' : ` · ${item.unit}`}${item.pinned ? ' · 已设定' : ''}`,
+        detail: `${item.type}${item.unit === '' ? '' : ` · ${item.unit}`}`,
         source: '本地配置',
         pinned: item.pinned === true,
         type: item.type,
@@ -197,7 +199,7 @@ export function RuntimeEditPanel({ backend, notifier, sessionId }: PanelBaseProp
       notifier.error('设定值必须是数字', '例如 12.5；设定后这个变量不再按配置的值定义变化');
       return;
     }
-    void runEdit(`设定 SVID ${row.id}`, () => client.pinSvidValue(sessionId, row.id, value));
+    void runEdit(`设定 SVID ${row.id}`, () => client.pinSvidValue(sessionId, row.id, value)).then(() => setPinEditingId(null));
   };
 
   const unpinValue = (row: RuntimeRow) => {
@@ -222,53 +224,79 @@ export function RuntimeEditPanel({ backend, notifier, sessionId }: PanelBaseProp
   ];
   if (kind === 'svid') {
     columns.push({
-      key: 'pin',
-      header: '设定值',
-      width: '230px',
-      render: (row) => (
-        <div className="row-actions">
-          <input
-            type="number"
-            step="any"
-            aria-label={`SVID ${row.id} 的设定值`}
-            value={pinDrafts[row.id] ?? ''}
-            placeholder="数值"
-            disabled={busy}
-            onChange={(event) => setPinDrafts((previous) => ({ ...previous, [row.id]: event.target.value }))}
-          />
-          <button type="button" disabled={busy} onClick={() => pinValue(row)}>设定</button>
-          <button type="button" disabled={busy || row.pinned !== true} onClick={() => unpinValue(row)}>取消</button>
-        </div>
-      ),
+      key: 'pinState',
+      header: '设定状态',
+      width: '110px',
+      sortValue: (row) => (row.pinned ? '已设定' : '未设定'),
+      render: (row) => (row.pinned ? <span className="badge tone-warn">已设定</span> : <span className="hint-inline">未设定</span>),
     });
   }
   columns.push({
     key: 'actions',
     header: '操作',
-    width: '130px',
-    render: (row) => (
-      <div className="row-actions">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => setEditing({
-            kind: row.kind,
-            key: row.id,
-            initial: {
-              id: String(row.id),
-              slot: row.slot,
-              owner: row.owner,
-              refs: (row.refs ?? []).join(', '),
-              type: row.type ?? '',
-              unit: row.unit ?? '',
-            },
-          })}
-        >
-          改
-        </button>
-        <button type="button" className="danger" disabled={busy} onClick={() => setDeleting(row)}>删</button>
-      </div>
-    ),
+    width: '230px',
+    render: (row) => {
+      const pinning = kind === 'svid' && pinEditingId === row.id;
+      return (
+        <div className="row-actions">
+          {kind === 'svid' && !pinning && (
+            <button
+              type="button"
+              disabled={busy}
+              title="临时固定这个 SVID 的值（设定后不再随曲线变化）"
+              onClick={() => {
+                setPinDrafts((previous) => ({ ...previous, [row.id]: '' }));
+                setPinEditingId(row.id);
+              }}
+            >
+              设定值
+            </button>
+          )}
+          {pinning && (
+            <>
+              <input
+                type="number"
+                step="any"
+                aria-label={`SVID ${row.id} 的设定值`}
+                value={pinDrafts[row.id] ?? ''}
+                placeholder="数值"
+                disabled={busy}
+                onChange={(event) => setPinDrafts((previous) => ({ ...previous, [row.id]: event.target.value }))}
+              />
+              <button type="button" className="primary" disabled={busy} onClick={() => pinValue(row)}>保存</button>
+              <button type="button" disabled={busy} onClick={() => setPinEditingId(null)}>取消</button>
+            </>
+          )}
+          {kind === 'svid' && !pinning && row.pinned === true && (
+            <button type="button" disabled={busy} title="取消设定，恢复按配置定义变化" onClick={() => unpinValue(row)}>取消设定</button>
+          )}
+          {!pinning && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                title="修改这条目录定义的槽位、类型或引用"
+                onClick={() => setEditing({
+                  kind: row.kind,
+                  key: row.id,
+                  initial: {
+                    id: String(row.id),
+                    slot: row.slot,
+                    owner: row.owner,
+                    refs: (row.refs ?? []).join(', '),
+                    type: row.type ?? '',
+                    unit: row.unit ?? '',
+                  },
+                })}
+              >
+                编辑
+              </button>
+              <button type="button" className="danger" disabled={busy} onClick={() => setDeleting(row)}>删除</button>
+            </>
+          )}
+        </div>
+      );
+    },
   });
 
   const hint = client === null

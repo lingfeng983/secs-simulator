@@ -347,6 +347,63 @@ public final class SessionLauncher {
     }
 
     /**
+     * 连接段保存是否只需热应用（即正在运行的会话与磁盘新配置只有 timeouts / trace 不同）。
+     * 未在运行的会话无需重建，返回 true。
+     */
+    public boolean sessionSectionHotOnly(String id) {
+        try {
+            SessionSource source = this.sources.get(id);
+            if (source == null) {
+                return false;
+            }
+            SessionRuntime current = this.sessions.find(id).orElse(null);
+            if (!(current instanceof HsmsSessionRuntime running)) {
+                return true;
+            }
+            String body = this.configStore.read(source.configName());
+            Prepared prepared = prepare(source.configName(), body, source.overrides(), id);
+            return reconnectSpecEquals(running.sessionSpec(), prepared.spec);
+        } catch (IOException | RuntimeException e) {
+            Log.warn("判断 session 段能否热应用失败，按断链重建处理（" + id + "）: " + e);
+            return false;
+        }
+    }
+
+    /** 只热应用连接段里的超时与 Trace 容量（不断链、不清运行态），并同步来源快照。 */
+    public boolean applySessionHot(String id) throws ConfigException, IOException {
+        ReentrantLock lock = lifecycleLockOf(id);
+        lock.lock();
+        try {
+            SessionSource source = this.sources.get(id);
+            if (source == null) {
+                return false;
+            }
+            String body = this.configStore.read(source.configName());
+            Prepared prepared = prepare(source.configName(), body, source.overrides(), id);
+            long revision = configRevisionOf(source.configName());
+            SessionRuntime current = this.sessions.find(id).orElse(null);
+            if (current instanceof HsmsSessionRuntime running) {
+                running.applySessionHot(prepared.spec.timeouts(), prepared.spec.traceLimits());
+            }
+            this.sources.put(id, source.withLastGood(prepared, structureFingerprint(body), revision));
+            Log.info("会话 " + id + " 已热应用连接超时/Trace 容量（链路保持不断）");
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static boolean reconnectSpecEquals(SessionSpec left, SessionSpec right) {
+        return left.passive() == right.passive()
+                && left.bindHost().equals(right.bindHost())
+                && left.port() == right.port()
+                && left.deviceId() == right.deviceId()
+                && left.seed() == right.seed()
+                && left.protocol() == right.protocol()
+                && java.util.Objects.equals(left.secs1(), right.secs1());
+    }
+
+    /**
      * 同端口/同目标的重建：先关旧，再开新；失败时用上一次成功的快照恢复旧会话。
      *
      * @param id          会话标识

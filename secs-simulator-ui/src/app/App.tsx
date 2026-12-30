@@ -9,8 +9,9 @@ import { useInputDraftCache } from '../state/useInputDraftCache';
 import { useMessageFeed } from '../state/useMessageFeed';
 import { useVisibilityInterval } from '../state/useVisibilityInterval';
 import { useToasts } from '../state/useToasts';
+import { OPEN_MONITOR_EVENT } from '../shared/lib/monitorEvents';
 import { useEventStream, type NoticeWire } from '../state/useEventStream';
-import { useDirtyDraftNames, getDraftSnapshot, isDirtySnapshot, loadDraft, DRAFT_SAVE_EVENT } from '../state/configDraftStore';
+import { useDirtyDraftNames, getDraftSnapshot, isDirtySnapshot, loadDraft, setDraftModifiedMs, waitForSelfSave, DRAFT_SAVE_EVENT } from '../state/configDraftStore';
 import { ToastHost } from '../shared/ui/ToastHost';
 import { CommandPalette } from '../shared/ui/CommandPalette';
 import { ShortcutHelp, type ShortcutHint } from '../shared/ui/ShortcutHelp';
@@ -19,6 +20,7 @@ import { ConfirmModal } from '../shared/ui/ConfirmModal';
 import { FieldRow } from '../shared/ui/FieldLabel';
 import { useHotkeys } from '../shared/ui/useHotkeys';
 import { errorReason } from '../shared/lib/errorReason';
+import { CONFIG_SECTION_NAMES, sectionsFromText } from '../shared/lib/configSections';
 import type { CommandItem } from '../shared/lib/command';
 
 import { NAV_ITEMS, routeTitle } from './layout/navigation';
@@ -119,7 +121,10 @@ export function App(): JSX.Element {
   const [route, navigate] = useRoute(preferences.activeTab);
   /* 明细轮询按页面需要：设备页才 3 秒一拉目录与事件计划，其余页面降到 30 秒
      （命令面板的「查看 SVID」也从目录取条目，所以不是完全停掉）。 */
-  const backend = useBackend(client, notifier, { sessionDetailHot: route.name === 'device' });
+  const backend = useBackend(client, notifier, {
+    sessionDetailHot: route.name === 'device',
+    auditHot: route.name === 'system' && route.page === 'audit',
+  });
   /* 启动后自动查一次 GitHub 最新版本；后端可用后才查，失败不主动打扰 */
   const updateCheck = useUpdateCheck(client, backend.health !== null);
 
@@ -248,20 +253,37 @@ export function App(): JSX.Element {
    *   <li>磁盘变了且本地有改动：只提示，绝不覆盖——覆盖就等于替用户丢改动。</li>
    * </ul>
    */
+  /* 首轮健康检查还没回包时，config 请求先失败也会落在 configError：
+     这类网络错误本质是「连不上后端」，不能误导成文件系统目录权限。 */
+  const backendUnreachableFromConfig = backend.configError !== ''
+    && errorReason(backend.configError, '') === '连不上后端';
   const handleConfigChanged = useCallback(async (name: string) => {
     if (name === '') {
       return;
     }
+    /* 本端自写触发的 SSE 可能先于保存响应到达：等在途自写完成后再读最新快照，
+       不能拿 await 之前的旧快照去判「别处更新」（会把自己刚存的内容误报成别人改的）。 */
+    await waitForSelfSave(name);
     const snapshot = getDraftSnapshot(name);
     if (snapshot.status !== 'ready') {
       return;
     }
     try {
       const fresh = await readConfigRef.current(name);
-      if (fresh === null || fresh.text === snapshot.baselineText) {
+      const latest = getDraftSnapshot(name);
+      if (fresh === null || latest.status !== 'ready' || fresh.text === latest.baselineText) {
         return;
       }
-      if (isDirtySnapshot(snapshot)) {
+      /* 按段比较磁盘与基线：后端 prettyPrint 后的键序/缩进差异不算外部更新 */
+      const disk = sectionsFromText(fresh.text);
+      const sectionDiffers = disk.ok && latest.parseable
+        ? CONFIG_SECTION_NAMES.some((section) => disk.canonicals[section] !== latest.baseline[section])
+        : true;
+      if (!sectionDiffers) {
+        setDraftModifiedMs(name, fresh.modifiedMs, fresh.text);
+        return;
+      }
+      if (isDirtySnapshot(latest)) {
         notifierRef.current.warn(
           `${name} 已在别处更新`,
           '你本地的草稿仍保留。可在「版本历史 → 对比当前草稿」先看差异，保存时会提示冲突。',
@@ -454,6 +476,13 @@ export function App(): JSX.Element {
     void refreshRef.current();
   }, [routeKey, client]);
 
+
+  useEffect(() => {
+    const open = () => setMonitorOpen(true);
+    window.addEventListener(OPEN_MONITOR_EVENT, open);
+    return () => window.removeEventListener(OPEN_MONITOR_EVENT, open);
+  }, [setMonitorOpen]);
+
   /* 页面范围内缓存所有表单输入：切页签/切页面回来后草稿还在。 */
   useInputDraftCache(routeKey);
 
@@ -508,6 +537,7 @@ export function App(): JSX.Element {
     },
     update,
     openShortcuts: () => setHelpOpen(true),
+    configs: backend.configList,
   }), [backend, hostV2.hosts, goTo, preferences.density, preferences.sidebarCollapsed,
     preferences.theme, resolvedTheme, update]);
 
@@ -790,19 +820,21 @@ export function App(): JSX.Element {
             dirtyIds={dirtyTabIds}
           />
 
-          {backend.backendError !== '' && (
+          {(backend.backendError !== '' || backendUnreachableFromConfig) && (
             <div className="alert-bar" role="alert">
-              <span>后端不可达：{errorReason(backend.backendError, '连接失败，请检查后端地址')}；请确认服务已启动</span>
-              <button type="button" onClick={() => void backend.refreshAll()} title="立即重试">
+              <span>
+                {backendUnreachableFromConfig && backend.backendError === ''
+                  ? '连不上后端：读取配置目录时网络请求失败'
+                  : `后端不可达：${errorReason(backend.backendError, '连接失败，请检查后端地址')}`}
+                ；请确认后端服务已启动，或在「连接设置」里核对后端地址
+              </span>
+              <button type="button" onClick={() => void backend.refreshAll()} title="立即重新连接后端">
                 重试
               </button>
-              <button
-                type="button"
-                onClick={openConnection}
-              >
-                修改地址
+              <button type="button" onClick={openConnection} title="打开连接设置，修改后端服务地址">
+                连接设置
               </button>
-              <button type="button" onClick={() => copyErrorDetail(backend.backendError)} title="复制原始错误给支持人员">
+              <button type="button" onClick={() => copyErrorDetail(backend.backendError || backend.configError)} title="复制原始错误给支持人员">
                 复制详情
               </button>
             </div>
@@ -810,7 +842,7 @@ export function App(): JSX.Element {
 
           {/* health 正常但配置目录读不到时，侧栏会是一片"没有设备"；
               不给一句解释的话，用户只能怀疑是自己没建。 */}
-          {backend.backendError === '' && backend.configError !== '' && (
+          {backend.backendError === '' && !backendUnreachableFromConfig && backend.configError !== '' && (
             <div className="alert-bar" role="alert">
               <span>读取配置目录失败：{errorReason(backend.configError, '目录暂时读不到')}；请检查配置目录权限</span>
               <button type="button" onClick={() => void backend.refreshConfigs()} title="立即重试">

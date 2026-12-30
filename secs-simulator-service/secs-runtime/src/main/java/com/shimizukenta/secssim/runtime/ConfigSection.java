@@ -16,7 +16,7 @@ import java.util.Optional;
  */
 public enum ConfigSection {
 
-    /** 连接参数：端口 / 绑定地址 / Device ID / seed —— 只有它需要断链重建。 */
+    /** 连接参数：默认需断链重建；仅改 timeouts / trace 子键时由 RuntimeApi 判定为 hot。 */
     SESSION("session", Effect.RECONNECT, "连接参数"),
 
     /** 设备结构与号段：增删单元、unitId、名称。要求设备不在线。 */

@@ -489,7 +489,7 @@ export function EventsForm({ root, edit, onMutated }: { root: JsonObject; edit: 
     const rawType = trigger.type;
     const type = TRIGGER_TYPES.find((item) => item === rawType);
     if (type === undefined) {
-      return `未知触发方式：${String(rawType ?? '(缺失)')}`;
+      return `未知触发方式：${String(rawType ?? '（缺失）')}`;
     }
     switch (type) {
       case 'at':
@@ -732,7 +732,7 @@ export function EventsForm({ root, edit, onMutated }: { root: JsonObject; edit: 
                     {(() => {
                       const rawType = objectField(plan, 'trigger').type;
                       const type = TRIGGER_TYPES.find((item) => item === rawType);
-                      return type === undefined ? String(rawType ?? '(缺失)') : TRIGGER_LABELS[type];
+                      return type === undefined ? String(rawType ?? '（缺失）') : TRIGGER_LABELS[type];
                     })()}
                   </td>
                   <td>{summaryOf(plan)}</td>

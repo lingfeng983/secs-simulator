@@ -181,7 +181,7 @@
   background: var(--surface);
 }
 
-.diagnosis-step.fail {
+.diagnosis-step.fault {
   border-color: color-mix(in srgb, var(--danger) 35%, transparent);
   background: var(--danger-soft);
 }
